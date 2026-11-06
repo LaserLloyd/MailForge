@@ -662,6 +662,8 @@ def match_category_rule(
     for rule in rules or ():
         if not _rule_value(rule, "enabled", True):
             continue
+        if _rule_value(rule, "match_any_sender", False):
+            continue  # subject rules: see match_subject_rule (later, safer stage)
         sites = [str(s).lower() for s in (_rule_value(rule, "sites") or ())]
         if sites and site not in sites:
             continue
@@ -690,6 +692,67 @@ def match_category_rule(
             str(headers.get("github_reason") or "").lower() in reasons
         )
         return rule, exempt
+    return None
+
+
+def _sender_authenticated(from_addr: str, headers: Mapping[str, Any]) -> bool:
+    """The From: domain itself authenticated (aligned), nothing contradicts it.
+
+    DMARC pass, a passing DKIM signature by the sender's domain, or SPF pass
+    for a return path in the sender's domain. A bare SPF pass for some bulk
+    sender's bounce domain does not count.
+    """
+    domain = sender_domain(str(from_addr or "").lower())
+    if not domain or not headers:
+        return False
+    domains = [registrable_domain(domain), domain]
+    checked = dict(headers)
+    if str(checked.get("dkim") or "").lower() == "none":
+        checked.pop("dkim")  # unsigned is not a failed signature
+    if _auth_failed_for(domains, checked):
+        return False
+    if str(headers.get("spf") or "").lower() in {"fail", "softfail", "permerror"}:
+        return False
+    if str(headers.get("dmarc") or "").lower() == "pass":
+        return True
+    if any(_domain_matches(str(d), domains) for d in headers.get("dkim_pass_domains") or ()):
+        return True
+    rp = str(headers.get("return_path_domain") or "")
+    return (
+        str(headers.get("spf") or "").lower() == "pass"
+        and bool(rp)
+        and registrable_domain(rp) == registrable_domain(domain)
+    )
+
+
+def match_subject_rule(
+    rules: Iterable[Any],
+    *,
+    site_id: str,
+    from_addr: str,
+    subject: str,
+    headers: Mapping[str, Any] | None = None,
+) -> Any | None:
+    """First enabled ``match_any_sender`` rule whose subject matches, for an
+    authenticated sender — or None. Callers apply it only after the forgery,
+    phishing and spam checks found nothing."""
+    headers = headers or {}
+    site = str(site_id or "").lower()
+    subject = str(subject or "")
+    if not _sender_authenticated(from_addr, headers):
+        return None
+    for rule in rules or ():
+        if not _rule_value(rule, "enabled", True) or not _rule_value(
+            rule, "match_any_sender", False
+        ):
+            continue
+        sites = [str(s).lower() for s in (_rule_value(rule, "sites") or ())]
+        if sites and site not in sites:
+            continue
+        regex = str(_rule_value(rule, "subject_regex", "") or "")
+        exempt = str(_rule_value(rule, "exempt_subject_regex", "") or "")
+        if regex and re.search(regex, subject) and not (exempt and re.search(exempt, subject)):
+            return rule
     return None
 
 
@@ -833,6 +896,13 @@ def assess_inbound(
             return ScreeningResult(
                 "POTENTIAL_SPAM", f"spam rules: {score_reason}", "AUTO_RULE"
             )
+        if phish is None and not learned:  # a label you taught wins
+            subject_rule = match_subject_rule(
+                category_rules, site_id=site_id, from_addr=from_addr, subject=subject,
+                headers=headers,
+            )
+            if subject_rule is not None:
+                return _category_result(subject_rule, False, learned)
         return ScreeningResult("UNSCREENED", "standard site screening")
 
     body = (text or "")[:_BODY_SCAN_CHARS]
@@ -846,6 +916,22 @@ def assess_inbound(
     brand_only = (
         brand_terms is not None and bool(brand_terms.search(both)) and not topical
     )
+
+    # 3b. Subject rules (receipts, payments, logins) for an authenticated
+    #     sender with no spam signal: sorted into their own bucket, still
+    #     withheld from AI. Anything weaker falls through to review below.
+    if (
+        phish is None
+        and not learned  # a label you taught (spam or content) wins
+        and score < POTENTIAL_SCORE
+        and not unsolicited
+    ):
+        subject_rule = match_subject_rule(
+            category_rules, site_id=site_id, from_addr=from_addr, subject=subject,
+            headers=headers,
+        )
+        if subject_rule is not None:
+            return _category_result(subject_rule, False, learned)
 
     # 4. Account/security/payment claims in the SUBJECT always require
     #    direct-site verification, even from a previously-trusted sender.

@@ -166,7 +166,7 @@ def test_category_rule_validation():
 
 def test_settings_default_and_toml_round_trip():
     settings = Settings(imap_accounts=[])
-    assert [r.name for r in settings.category_rules] == ["github"]
+    assert [r.name for r in settings.category_rules] == ["github", "receipts", "payments", "logins"]
     assert settings.category_label("github") == "GitHub"
     assert "category_rules" not in settings.to_toml()
     custom = Settings(

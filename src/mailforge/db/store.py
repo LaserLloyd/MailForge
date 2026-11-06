@@ -2307,6 +2307,24 @@ class Store:
         tid = str(thread_id or "").strip()
         if not tid:
             return False
+        if self._sent_thread_root(tid, sender):
+            return True
+        # Some clients thread a reply off the correspondent's OWN previous
+        # message (In-Reply-To = their mail, no References to ours). Follow that
+        # one hop: the referenced message must be from the same sender and sit
+        # in a thread we started with them.
+        if sender is None:
+            return False
+        want = _addr_set(sender)
+        row = self.conn.execute(
+            "SELECT thread_id, from_addr FROM messages WHERE message_id=? LIMIT 1", (tid,)
+        ).fetchone()
+        if row is None or not want or not (want & _addr_set(row["from_addr"])):
+            return False
+        parent = str(row["thread_id"] or "").strip()
+        return bool(parent and parent != tid and self._sent_thread_root(parent, sender))
+
+    def _sent_thread_root(self, tid: str, sender: str | None) -> bool:
         rows = self.conn.execute(
             "SELECT to_addrs FROM sent_messages WHERE smtp_message_id=? AND outcome='SENT'",
             (tid,),

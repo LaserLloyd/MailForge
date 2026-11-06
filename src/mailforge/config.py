@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import tomli_w
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -228,7 +228,11 @@ class CategoryRule(BaseModel):
     account notices) are NOT filed: they get ``exempt_status`` instead so a
     human sees them. Mail whose provider authentication contradicts the
     sender domain never matches. A ``[[category_rules]]`` table in config.toml
-    REPLACES the default list (which holds only the GitHub rule).
+    REPLACES the default list (GitHub, receipts, payments, site logins).
+
+    ``match_any_sender`` rules match on the subject alone, for any sender
+    whose own domain authenticated, and only after the forgery, phishing,
+    learned-label and spam checks found nothing.
     """
 
     name: str
@@ -246,6 +250,17 @@ class CategoryRule(BaseModel):
     require_authenticated: bool = True
     sites: list[str] = Field(default_factory=list)  # empty = every site
     enabled: bool = True
+    # Subject rules (receipts, payments, logins) match ANY sender by
+    # ``subject_regex``. They are weaker evidence than a sender rule, so they
+    # only file mail that already passed the forgery, phishing and spam checks
+    # and whose sender domain authenticated (SPF/DKIM/DMARC pass).
+    match_any_sender: bool = False
+
+    @model_validator(mode="after")
+    def _any_sender_needs_subject(self) -> "CategoryRule":
+        if self.match_any_sender and not self.subject_regex:
+            raise ValueError("a match_any_sender rule needs a subject_regex")
+        return self
 
     @field_validator("name")
     @classmethod
@@ -294,8 +309,57 @@ GITHUB_RULE = CategoryRule(
 )
 
 
+#: Never file a reply or forward someone wrote to you.
+_NOT_A_REPLY = r"(?i)^(?!\s*(?:re|fw|fwd|aw|wg|回复|答复|転送)\s*[:：])"
+
+RECEIPTS_RULE = CategoryRule(
+    name="receipts",
+    label="Receipts",
+    category="RECEIPTS",
+    match_any_sender=True,
+    subject_regex=_NOT_A_REPLY + (
+        r".*\b(?:receipt|invoice|order\s+(?:confirm(?:ed|ation)|#|no\.?|number|received"
+        r"|shipped|has\s+shipped)|your\s+order|purchase\s+confirm(?:ed|ation)"
+        r"|thanks?\s+(?:you\s+)?for\s+your\s+(?:order|purchase))"
+    ),
+    priority=1,
+)
+PAYMENTS_RULE = CategoryRule(
+    name="payments",
+    label="Payments",
+    category="PAYMENTS",
+    match_any_sender=True,
+    subject_regex=_NOT_A_REPLY + (
+        r".*\b(?:payments?\s+(?:received|sent|confirm(?:ed|ation)|successful|processed"
+        r"|failed|declined|due|reminder|scheduled|method)|you(?:'ve|\s+have)?\s+(?:been\s+)?paid"
+        r"|payout|refund(?:ed)?|you(?:r)?\s+(?:were|was|have\s+been)\s+charged|billing"
+        r"|subscription\s+(?:renew|confirm|cancel|receipt)|auto-?renew|upcoming\s+(?:charge|renewal)"
+        r"|direct\s+debit|bank\s+transfer)"
+    ),
+    priority=2,
+)
+LOGINS_RULE = CategoryRule(
+    name="logins",
+    label="Site logins",
+    category="LOGINS",
+    match_any_sender=True,
+    subject_regex=_NOT_A_REPLY + (
+        r".*(?:\bsign(?:ed)?[ -]?in\b|\blog(?:ged)?[ -]?in\b|verification\s+code"
+        r"|verify\s+your\s+(?:email|e-mail|account|device|identity|address)"
+        r"|confirm\s+your\s+(?:email|e-mail|account|address)|one[- ]time\s+(?:code|pass)"
+        r"|security\s+code|\bOTP\b|\b2FA\b|two[- ]factor|password\s+reset"
+        r"|reset\s+your\s+password|magic\s+link|new\s+device|\buse\s+\d{4,8}\s+to\b"
+        r"|login\s+code|access\s+code)"
+    ),
+    priority=3,
+)
+
+
 def default_category_rules() -> list[CategoryRule]:
-    return [GITHUB_RULE.model_copy(deep=True)]
+    return [
+        rule.model_copy(deep=True)
+        for rule in (GITHUB_RULE, RECEIPTS_RULE, PAYMENTS_RULE, LOGINS_RULE)
+    ]
 
 
 class StyleSettings(BaseModel):

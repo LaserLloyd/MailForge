@@ -5,6 +5,10 @@ Published by Laser Lloyd — https://www.laserlloyd.com
 
 ## Unreleased (dev)
 
+- Subject filters (default rules, any sender): **Receipts**, **Payments** and **Site logins**. They file mail only when the sender's own domain authenticated (DMARC, aligned DKIM or aligned SPF), after the forgery, phishing, learned-label and spam checks found nothing, and never replies/forwards. Filed mail stays out of the Inbox and away from AI (login codes never reach a model).
+- A reply threaded off the correspondent's own earlier reply (no reference to your mail) is now recognized as part of your thread.
+- Reader: **Not spam — this one only** / **Allow — this one only** clears one message for reply and AI drafts without learning anything; **Translate** button on any message the translator may see.
+
 - **Run on an API model.** Settings → AI model: keep the local model server, or pick a hosted
   OpenAI-compatible provider (presets: MiniMax, DeepSeek, OpenAI, OpenRouter, or any other) as the
   primary model for triage, drafts, revisions and translation, with the local server as an

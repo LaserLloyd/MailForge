@@ -646,6 +646,12 @@ def _message_reader(
                     "sender/subject patterns will be filtered locally; nothing was deleted "
                     "on the mail server."
                 )
+            elif label == "CONTENT" and not learn_similar:
+                _notify_then_navigate(
+                    "Cleared — this message only. Reply and AI drafts are available for it; "
+                    "nothing was learned, so similar mail is screened as before.",
+                    _message_url(message_id, **filters),
+                )
             elif label == "CONTENT":
                 _notify_then_navigate(
                     "Marked content-related. Similar messages may proceed to normal triage; "
@@ -825,10 +831,21 @@ def _message_reader(
                         on_click=lambda: _record_screening("SPAM", True),
                     ).props("outline no-caps color=negative")
                 ui.button(
-                    "Mark as content",
+                    "Not spam — this one only"
+                    if screening_status in {"SPAM", "POTENTIAL_SPAM"} else "Allow — this one only",
+                    icon="check_circle_outline",
+                    on_click=lambda: _record_screening("CONTENT", False),
+                ).props("outline no-caps color=positive").tooltip(
+                    "Clear just this message so you can reply and use AI on it. Nothing is "
+                    "learned: similar mail is still screened."
+                )
+                ui.button(
+                    "Mark as content & learn",
                     icon="verified",
                     on_click=lambda: _record_screening("CONTENT", True),
-                ).props("outline no-caps color=positive")
+                ).props("outline no-caps color=positive").tooltip(
+                    "Clear this message and let similar mail from this sender through."
+                )
 
     with ui.card().classes("w-full bb-card").style("padding: 10px; gap: 4px"):
         with ui.row().classes("items-center").style("gap: 7px"):
@@ -881,7 +898,7 @@ def _message_reader(
         ),
     )
 
-    _translation_card(store, settings, bridge, msg)
+    run_translation = _translation_card(store, settings, bridge, msg)
 
     _attachments_card(store, message_id, bool(_value(msg, "has_attachments", 0)))
 
@@ -928,6 +945,17 @@ def _message_reader(
         if quarantined or screening_withheld:
             reply_btn.props("disable")
             template_btn.props("disable")
+        if screening_withheld and not quarantined:
+            # Clear just this one so Reply and AI drafts work; learns nothing.
+            ui.button(
+                "Not spam — this one only"
+                if screening_status in {"SPAM", "POTENTIAL_SPAM"} else "Allow — this one only",
+                icon="check_circle_outline",
+                on_click=lambda: _record_screening("CONTENT", False),
+            ).props("flat no-caps color=positive").tooltip(
+                "Clear just this message so you can reply and use AI on it. Nothing is "
+                "learned: similar mail is still screened."
+            )
         if screening_status != "SPAM":
             ui.button(
                 "Spam & learn",
@@ -938,6 +966,12 @@ def _message_reader(
             ui.button("Flag for review", icon="flag", on_click=review_dialog.open).props(
                 "flat no-caps"
             )
+        if run_translation is not None:
+            # Always on offer: the automatic pass only picks up mail its quick
+            # language check flags, and only recent mail.
+            ui.button("Translate", icon="translate", on_click=run_translation).props(
+                "flat no-caps"
+            ).tooltip("Translate this message into English")
 
 
 def render(
@@ -1524,7 +1558,9 @@ def render(
             ui.run_javascript(f"history.replaceState(null, '', {json.dumps(list_url)})")
 
 
-def _translation_card(store: object, settings: object, bridge: object | None, msg: Any) -> None:
+def _translation_card(
+    store: object, settings: object, bridge: object | None, msg: Any
+) -> Callable[[], Any] | None:
     """The English translation of a non-English message, under the original.
 
     Only the translated text is shown (no model chatter), as plain text — never
@@ -1537,7 +1573,7 @@ def _translation_card(store: object, settings: object, bridge: object | None, ms
     subject = str(_value(msg, "subject", "") or "")
     body = str(_value(msg, "sanitized_text", "") or "")
     if not may_translate(msg, settings, on_request=True):
-        return
+        return None
     busy = {"on": False}
 
     async def _run() -> None:
@@ -1639,6 +1675,7 @@ def _translation_card(store: object, settings: object, bridge: object | None, ms
             )
 
     _card()
+    return _run
 
 
 def _empty_pane() -> None:
