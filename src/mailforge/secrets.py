@@ -18,6 +18,8 @@ import threading
 import time
 
 import keyring
+import keyring.backend
+import keyring.core
 from keyring.errors import KeyringError
 from pydantic import SecretStr
 
@@ -25,6 +27,7 @@ log = logging.getLogger(__name__)
 
 _SERVICE_ROOT = "mailforge"
 _fallback_configured = False
+_installed_fallback: set[int] = set()  # id() of cryptfile fallbacks we installed
 
 # A locked Secret Service (e.g. at boot before the login keyring is unlocked)
 # makes keyring calls block forever on an unlock prompt. Bound the wait so
@@ -172,6 +175,7 @@ def _ensure_backend() -> None:
 
             kr = CryptFileKeyring()
             keyring.set_keyring(kr)
+            _installed_fallback.add(id(kr))
             log.info("Using encrypted cryptfile keyring fallback.")
         except Exception as e:  # pragma: no cover - environment dependent
             log.warning("No usable keyring backend and cryptfile unavailable: %s", e)
@@ -214,10 +218,75 @@ def get_secret(kind: str, account: str) -> SecretStr | None:
     except KeyringError as e:  # pragma: no cover - environment dependent
         log.error("Keyring read failed for %s/%s: %s", kind, account, e)
         return None
+    if v is None and _redetect_backend():
+        try:
+            v = _get_password_bounded(service, account)
+        except KeyringError:
+            v = None
+        if v is not None:
+            log.info("Credential store found after re-detecting the keyring backend for %s/%s",
+                     kind, account)
     if wkey in _warned:
         _warned.discard(wkey)
         log.info("Credential store reachable again for %s/%s", kind, account)
     return SecretStr(v) if v is not None else None
+
+
+# keyring decides which backends are viable ONCE per process
+# (keyring.backend.get_all_keyring is @once). A service started by the user
+# manager before the desktop login has no Secret Service yet, so it caches a
+# backend list without it and every later read returns None — even after the
+# login keyring is up and unlocked (2026-11-20 boot: all four IMAP listeners
+# stayed in backoff until a restart). A miss re-detects the backend, at most
+# once per REDETECT_MIN_S.
+REDETECT_MIN_S = 30.0
+_last_redetect = float("-inf")
+_redetect_lock = threading.Lock()
+
+
+def _auto_detected(backend: object) -> bool:
+    """True for the backends keyring's own detection (or our fallback) yields."""
+    from keyring.backends import chainer, fail
+
+    return isinstance(backend, (chainer.ChainerBackend, fail.Keyring)) or (
+        id(backend) in _installed_fallback
+    )
+
+
+def _redetect_backend() -> bool:
+    """Rebuild keyring's viable-backend list and active backend. True if done."""
+    global _last_redetect, _fallback_configured
+    with _redetect_lock:
+        now = time.monotonic()
+        if now - _last_redetect < REDETECT_MIN_S:
+            return False
+        _last_redetect = now
+    current = keyring.get_keyring()
+    if not _auto_detected(current):
+        return False  # a backend someone set on purpose (config, tests): leave it
+    before = type(current).__name__
+
+    def _redo() -> None:
+        reset = getattr(keyring.backend.get_all_keyring, "reset", None)
+        if callable(reset):
+            try:
+                reset()
+            except (AttributeError, KeyError):  # nothing cached yet
+                pass
+        keyring.core.init_backend()
+
+    try:
+        _run_bounded("redetect", "", "", _redo, join=True)
+    except Exception as e:  # noqa: BLE001 — a failed probe just means "no change"
+        log.debug("keyring backend re-detect failed: %s", e)
+        return False
+    with _redetect_lock:
+        _fallback_configured = False
+    _ensure_backend()
+    after = type(keyring.get_keyring()).__name__
+    if after != before:
+        log.info("keyring backend re-detected: %s -> %s", before, after)
+    return True
 
 
 def delete_secret(kind: str, account: str) -> None:
