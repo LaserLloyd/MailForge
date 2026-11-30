@@ -337,7 +337,7 @@ class _FailOnDrop:
 def _old_notes_store(store):
     store.conn.execute("DROP TABLE agent_notes")
     store.conn.execute(_OLD_NOTES)
-    store.conn.execute("INSERT INTO agent_notes VALUES(1,'main','bits','observation','t','b',NULL,'x')")
+    store.conn.execute("INSERT INTO agent_notes VALUES(1,'main','agent-a','observation','t','b',NULL,'x')")
     store.conn.commit()
 
 
