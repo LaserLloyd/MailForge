@@ -49,7 +49,7 @@ def _inbound(store, uid=1) -> int:
     )
 
 
-REPLY = "Hello,\n\nThanks for writing; we will look into it.\n\nJake"
+REPLY = "Hello,\n\nThanks for writing; we will look into it.\n\nSam"
 PURGED_AT = "2026-10-01T00:00:00+00:00"
 
 

@@ -29,7 +29,7 @@ def _inbound(store, uid=1) -> int:
 
 def _draft(store, mid, state="PENDING") -> int:
     return store.create_draft(mid, f"t{mid}", "customer@example.test", "Re: Question",
-                              "Hello,\n\nThanks.\n\nJake", state, {})
+                              "Hello,\n\nThanks.\n\nSam", state, {})
 
 
 # --- 1. the re-type gate is gone ---------------------------------------------

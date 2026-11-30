@@ -18,7 +18,7 @@ from mailforge.db.store import open_store, register_sites
 from mailforge.ui import presend
 
 H = triage_ops.HANDLERS
-REPLY = "Hello Vicky,\n\nMy order number is 249-0000000-0000000. Thank you!\n\nJake"
+REPLY = "Hello Vicky,\n\nMy order number is 249-0000000-0000000. Thank you!\n\nSam"
 
 
 @pytest.fixture(autouse=True)

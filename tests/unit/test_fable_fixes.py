@@ -46,7 +46,7 @@ def _inbound(store, uid=1, sender="customer@example.test") -> int:
     )
 
 
-BODY = "Hello,\n\nThanks for writing; we will look into it.\n\nJake"
+BODY = "Hello,\n\nThanks for writing; we will look into it.\n\nSam"
 
 
 class _DownBridge:
