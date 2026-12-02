@@ -116,7 +116,8 @@ def test_policy_save_writes_regenerates_and_reports_offline_index(env):
     assert out["reason"]
     handbook = env.home / "data" / "handbooks" / "main-site-handbook.md"
     assert "Never promise delivery dates." in handbook.read_text(encoding="utf-8")
-    assert stat.S_IMODE(os.stat(env.policy).st_mode) in (0o600, 0o644)  # not widened
+    if os.name == "posix":  # Windows has no owner-only mode bits to check
+        assert stat.S_IMODE(os.stat(env.policy).st_mode) in (0o600, 0o644)  # not widened
 
 
 def test_policy_save_writes_a_backup_of_the_old_text(env):
@@ -127,7 +128,8 @@ def test_policy_save_writes_a_backup_of_the_old_text(env):
     files = list((env.home / "data" / "guidance-history" / "main" / "policy" / "policy").iterdir())
     assert len(files) == 1
     assert files[0].read_text(encoding="utf-8") == POLICY_V1
-    assert stat.S_IMODE(files[0].stat().st_mode) == 0o600
+    if os.name == "posix":  # Windows has no owner-only mode bits to check
+        assert stat.S_IMODE(files[0].stat().st_mode) == 0o600
 
 
 def test_policy_save_is_audited(env):
@@ -371,7 +373,8 @@ def test_reference_create_read_update_delete(env):
     path = row["stored_path"]
     assert path.startswith(str(env.home / "data" / "references" / "main"))
     assert os.path.basename(path).endswith("-faq.md")
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    if os.name == "posix":  # Windows has no owner-only mode bits to check
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
     full = call(env, "reference", {"id": rid})
     assert "worldwide" in full["text"] and full["sha256"]
     listing = call(env, "references")["references"]

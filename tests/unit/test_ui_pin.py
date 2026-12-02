@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 
 import pytest
@@ -44,7 +45,8 @@ def test_set_stores_only_a_salted_hash_0600():
     assert not pin_auth.pin_is_set()
     assert pin_auth.set_secret("482913") == "pin"
     f = runtime_file("ui_pin")
-    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    if os.name == "posix":  # Windows has no owner-only mode bits to check
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
     raw = f.read_text(encoding="utf-8")
     assert "482913" not in raw
     rec = json.loads(raw)
