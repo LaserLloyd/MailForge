@@ -1,4 +1,4 @@
-"""Regression tests for the independent review (REVIEW-OPUS.md): S1-S4, S6-S8."""
+"""Regression tests for the independent code review: S1-S4, S6-S8."""
 
 from __future__ import annotations
 
@@ -381,7 +381,7 @@ def test_stranded_agent_notes_old_is_recovered_at_start(tmp_path):
 
 # ---- S7: rule (b)'s reply exemption does not cover flagged senders -----------
 def test_flagged_sender_does_not_get_the_domain_rule_exemption(tmp_path):
-    from tests.unit.test_guardrail_false_positives import _check, _settings as gs, _thread
+    from test_guardrail_false_positives import _check, _settings as gs, _thread
 
     s = gs()
     with open_store(tmp_path / "p.db") as store:

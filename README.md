@@ -3,7 +3,7 @@
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/readme/dashboard.png" alt="MailForge dashboard on the Glacier theme: counts of new, unread, quarantined and filtered mail, one card per inbox, and what needs your action"><br><sub><b>Dashboard.</b> Every mailbox at a glance: what is new, what needs a reply, what was quarantined or filtered.</sub></td>
-    <td width="50%"><img src="docs/screenshots/readme/draft-approval.png" alt="MailForge draft approval screen: the incoming message, provenance and guardrail checks, a new-recipient confirmation field and the Approve and Send button"><br><sub><b>Approval.</b> Nothing sends without you: edit the draft, retype a new recipient to confirm it, then Approve &amp; Send.</sub></td>
+    <td width="50%"><img src="docs/screenshots/readme/draft-approval.png" alt="MailForge draft approval screen: the incoming message, provenance and guardrail checks, a new-recipient confirmation field and the Approve and Send button"><br><sub><b>Approval.</b> Nothing sends without you: edit the draft, read the pre-send checks, then Approve &amp; Send.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/readme/inbox.png" alt="MailForge inbox listing messages with their screening status and site"><br><sub><b>Inbox.</b> Screened mail with its status and site, bulk actions and keyboard shortcuts.</sub></td>
@@ -53,13 +53,17 @@ bypassed, the worst case stays bounded — the only thing the model can do is
 - **Hostile mail is QUARANTINED.** A message whose ingest-time injection score
   crosses `security.quarantine_threshold` is locked: no LLM can read it and the
   machine bridge returns metadata only, until a human releases it in the UI.
-  Reading it yourself is always safe (plain text, no AI, links inert).
+  Reading it yourself is always safe (plain text, no AI, links inert unless you
+  choose Show links).
 - **Public inboxes can be cynical.** A site may set
   `screening_mode = "content_only"`: mail related to the site's subject matter
   proceeds, unknown/off-topic mail becomes *Potential spam*, and account, login,
   payment, renewal, or legal claims become *Potential issue*. Those bodies stay
-  human-only until reviewed. **Inbound links are never clickable** — open the
-  provider's known site directly.
+  human-only until reviewed. **Inbound links are inert by default.** *Show links*
+  first lists each real destination with warnings (look-alike hosts, text that
+  does not match the target, bare IPs); only after you confirm do they become
+  clickable, for that view only. For account notices, open the provider's known
+  site directly.
 - **Spam learning is narrow and reversible.** "Spam & learn" applies to an exact
   sender or a stable multi-word subject pattern only. It never blocks a whole
   public domain, and labelling a message never deletes it — deleting is always a
@@ -122,7 +126,7 @@ winget install --id astral-sh.uv -e --source winget
 # close and reopen PowerShell, then:
 uv tool install --python 3.12 "mailforge[llm,rag] @ git+https://github.com/LaserLloyd/MailForge"   # scrub-check: allow (public repo URL)
 uv tool update-shell        # puts uv's tool folder on PATH; close and reopen PowerShell if it says so
-mailforge version           # prints: mailforge 0.7.1
+mailforge version           # prints: mailforge 0.8.0
 ```
 
 Then look around with fictional data (no mailbox, nothing sent), and set up your real account:
@@ -203,7 +207,7 @@ sudo apt-get update && sudo apt-get install -y git curl ca-certificates
 curl -LsSf https://astral.sh/uv/install.sh | sh
 source "$HOME/.local/bin/env"       # puts uv (and mailforge) on PATH for this shell
 uv tool install --python 3.12 "mailforge[llm,rag] @ git+https://github.com/LaserLloyd/MailForge"   # scrub-check: allow (public repo URL)
-mailforge version                   # prints: mailforge 0.7.1
+mailforge version                   # prints: mailforge 0.8.0
 ```
 
 Then look around with fictional data (no mailbox, nothing sent), and set up your real account:
@@ -307,7 +311,7 @@ The code is plain Python, so a native install should work as on Linux; there is 
 brew install git uv
 uv tool install --python 3.12 "mailforge[llm,rag] @ git+https://github.com/LaserLloyd/MailForge"   # scrub-check: allow (public repo URL)
 uv tool update-shell        # then open a new Terminal window
-mailforge version           # prints: mailforge 0.7.1
+mailforge version           # prints: mailforge 0.8.0
 mailforge demo              # look around with fictional data
 ```
 
@@ -400,6 +404,7 @@ garak/promptfoo CI). In Docker, set `EXTRAS="llm rag security-ml"` in `.env` and
 | `mailforge users list\|add\|passwd\|delete` | The same mailbox logins under the verbs every forge uses; `account-passwd <name>` replaces one mailbox password |
 | `mailforge unlock status\|reset` | Credential store: where it is and whether it opens; wipe it when its password is lost |
 | `mailforge token show\|rotate` | Web-UI launcher URL; new keys that sign every browser out |
+| `mailforge ui-pin set\|clear\|status` | PIN or password sign-in for the web UI (see [Sign in with a PIN or password](#sign-in-with-a-pin-or-password)) |
 | `mailforge serve` | Run the listener + agent + web UI |
 | `mailforge serve --no-ui` | Headless (e.g. under the service) |
 | `mailforge open` | Start the background service if needed, then open an authenticated browser session |
@@ -602,8 +607,10 @@ new mail (IMAP IDLE)
 
 ## The approval UI
 
-A localhost-only NiceGUI app in a dark slate + indigo system (design tokens and
-component conventions live in **`docs/STYLE-GUIDE.md`**):
+A localhost-only NiceGUI app with a theme picker in the sidebar (default Midnight
+Gold; design tokens and component conventions live in **`docs/STYLE-GUIDE.md`**).
+It fits phones, tablets and foldables (below 1100 px the sidebar becomes a drawer)
+and can be installed as an app from the browser (PWA; nothing is cached offline):
 
 - **Dashboard** — the triage home: Received today / Unread / Needs reply / Needs
   action / AI drafts to review (plus Quarantined, Questionable and Filtered spam
@@ -616,15 +623,20 @@ component conventions live in **`docs/STYLE-GUIDE.md`**):
 - **Draft detail** — chat-style review: the original email as an inbound bubble
   (links inert `[link_N]` symbols), thread provenance and guardrail flags as
   expansions, the editable draft as an outbound bubble, and the Approve /
-  Edit-and-re-guardrail / Reject bar. A new external recipient must be re-typed
-  exactly.
+  Edit-and-re-guardrail / Reject bar. Send opens a pre-send check popup: hard
+  failures (empty body, placeholders, an invalid or blocked recipient) hide Send;
+  warnings, including an address you have never written to, need an explicit
+  "I've read these warnings" tick.
 - **Mail + Compose** — a normal mail view with triage tabs, account filtering, a
   reading pane with Formatted (Markdown) / Plain text toggle, multi-select bulk
-  Read / Unread / Archive / Delete / Restore (Delete is reversible until its
-  retention period is up — see **Spam** below), an attachments card
-  (download-only, never read by any AI), replies, persistent manual drafts,
-  explicit send confirmation, and sent history. Replies always go out through
-  the mailbox that received the original.
+  Read / Unread / Save / Delete / Restore (Save moves mail to the **Saved** box,
+  never auto-deleted; Delete is reversible until its retention period is up — see
+  **Spam** below), an attachments card (download-only, never read by any AI),
+  click-to-copy addresses, *Show links*, a machine translation under non-English
+  mail (plain text, display only), replies, persistent manual drafts, the
+  pre-send check popup, and sent history. Read/unread syncs with the mail server.
+  Replies always go out through the mailbox that received the original, with
+  that mailbox's signature.
 - **Spam** — everything the screener held back from the AI, in three boxes
   ordered by how likely a message is to be a scam (*Potential spam* → *Likely
   scam or phishing* → *Confirmed spam*), plus the **Scheduled for deletion**
@@ -634,8 +646,11 @@ component conventions live in **`docs/STYLE-GUIDE.md`**):
   `off`, removes the provider's copy too; if the mail server refuses or cannot
   be reached, the page says so and the next sweep retries.
 - **Categories** — `[[category_rules]]` in `config.toml` file notification
-  mail by sender (GitHub by default) into its own View/Tag entry, out of the
-  Inbox and away from every model, with a "Delete all" action. Security and
+  mail into its own View/Tag entry, out of the Inbox and away from every model,
+  with a "Delete all" action. Defaults: GitHub (by sender), and Receipts,
+  Payments and Site logins (by subject, only when the sender's domain
+  authenticated and no forgery, phishing or spam check fired; never replies or
+  forwards). A `[[category_rules]]` table replaces the default list. Security and
   account notices (new keys, tokens, sign-ins) are never filed; they stay
   visible for review.
 - **Outbox** — every outgoing message in one list: drafts an agent staged for
@@ -655,8 +670,10 @@ component conventions live in **`docs/STYLE-GUIDE.md`**):
   a handful of neutral examples per site; edit or delete them freely — existing
   databases are never re-seeded.
 - **Settings** — listener coverage per site (a site with no mailbox is flagged),
-  security posture, and mailbox management. Credentials stay in the keyring and
-  are never displayed.
+  security posture, mailbox management with per-mailbox signatures, the **AI
+  model** (the local server, or a hosted OpenAI-compatible provider with the local
+  server as fallback; *Test connection*) and **Translation**. Credentials and the
+  API key stay in the keyring and are never displayed.
 - **Activity** — the chained-hash audit log, verified live on page load, plus
   the agent-notes log.
 - **Models** — LLM server health and served models, with recovery guidance.
@@ -670,7 +687,7 @@ Everything lives in one TOML file:
 | OS | Path |
 |---|---|
 | Linux | `~/.config/mailforge/config.toml` (data in `~/.local/share/mailforge/`) |
-| Windows | `%APPDATA%\mailforge\config.toml` (data in `%LOCALAPPDATA%`) |
+| Windows | `%LOCALAPPDATA%\mailforge\config.toml` (data in the same folder) |
 
 Set `MAILFORGE_HOME=/some/dir` to relocate both (`<dir>/config`,
 `<dir>/data`) — that is how demo mode isolates itself. Any setting can also come
@@ -692,6 +709,7 @@ poll_interval_s = 30
 smtp_host = ""
 smtp_port = 587
 smtp_starttls = true
+signature = ""                   # this mailbox's signature; empty = the [compose] one
 
 [smtp]                           # global relay used when an account has no override
 host = "smtp.example.com"
@@ -716,6 +734,12 @@ embedding_model = "your-embedding-model"
 # Against StudioForge both ids are `publisher/repo/stem`; run `mailforge llm-check` to verify them.
 ttl_seconds = 1800
 context_length = 8192
+primary = "local"                 # or "api": a hosted model does chat work (set in Settings → AI model)
+api_preset = ""                   # minimax | deepseek | openai | openrouter | custom
+api_base_url = ""                 # https (plain http only on loopback or a private network)
+api_model = ""
+cloud_key_env = "MAILFORGE_CLOUD_API_KEY"  # optional override; the key normally lives in the keyring
+fallback_to_local = true          # use the local server when the API fails (e.g. 402)
 
 [security]
 require_human_approval = true    # invariant: must stay true
@@ -746,6 +770,13 @@ heavy_lift_base_url = ""         # any OpenAI-compatible endpoint; "" => local o
 heavy_lift_model = ""
 heavy_lift_key_env = "MAILFORGE_HEAVY_KEY"
 agent_send_enabled = false       # no longer used: the bridge has no send action
+
+[translation]                    # non-English mail, translated for display only
+enabled = true
+include_held = true              # also mail held for review (never quarantined mail)
+backfill_days = 14
+max_chars = 4000
+local_only = false               # true: never send mail text to an API model for this
 ```
 
 `db_path` may be set at the top level to move the SQLite database.
@@ -793,10 +824,16 @@ fully functional on your local LLM server. When one is present:
 - **The bridge** — `mailforge bridge <action> --site <id>` speaks JSON on
   stdin/stdout: `status`, `list`, `get`, `propose`, `revise`, `daily-brief`,
   `weekly-summary`, `reference-search`, `notes`, `note-add`, the draft
-  actions and triage actions. The bridge cannot send. Quarantined and
-  screened-out messages are **metadata only**; eligible bodies come wrapped in
-  explicit untrusted-content markers with a content-policy field. There is no
-  delete, archive, move, forward, credential, filesystem or shell tool.
+  actions (`drafts`, `draft`, `reply`, `edit-draft`, `withdraw-draft`), triage
+  actions (`mark-read`, `archive` = Saved, `trash` = the local, restorable Trash,
+  `flag`, plus read-only `attachments`, `outbox`, `sent`, `trash-queue`,
+  `config-summary`, `activity`) and the site guidance (policy, references,
+  templates; versioned writes). Quarantined and screened-out messages are
+  **metadata only**; eligible bodies come wrapped in explicit untrusted-content
+  markers with a content-policy field. Triage writes are audited and capped
+  (200 a day). The bridge cannot send, delete permanently (spam and scam that
+  would be deleted at the provider at once are refused), release quarantine,
+  mark spam, forward, or reach credentials, the filesystem or a shell.
 - **Agent compose** — `compose` (`to`, `subject`, `body`, optional `from` =
   one of the site's mailboxes) saves a *new* email as a draft in Compose →
   Drafts and never sends it. Content guardrails apply (an explicitly blocked
@@ -828,13 +865,14 @@ installer; none is released yet, so use the Windows methods under Install.
 
 ## Roadmap / known limits
 
-- **UIDVALIDITY is not tracked.** If the server renumbers UIDs, re-ingestion can
-  duplicate or skip messages; delete the account's rows and re-backfill.
+- **A UIDVALIDITY reset is detected, not repaired.** If the server renumbers
+  UIDs, the sync chip says so and new mail in that folder may be missed until you
+  re-sync it (delete the account's rows and re-backfill).
 - **Only the first configured folder is watched** per account (`folders[0]`).
 - **Reply-all, forward and Cc are not implemented** — replies go to the sender
   through the receiving mailbox.
-- **Agent-relayed send is a prompt-gated opt-in that ships OFF**, and always
-  requires an explicit human confirmation round-trip.
+- **Agents cannot send.** The bridge has no send action; every email is sent by
+  a person in the web UI.
 - Attachments are stored and downloadable but are never read by any model.
 - Threading is heuristic (`In-Reply-To`/`References`, then normalized subject).
 - **Retrieval covers your documents, not yet past mail.** The vector store and

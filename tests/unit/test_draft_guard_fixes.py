@@ -1,4 +1,4 @@
-"""Fable review fixes H1-H4 and M1 (2026-11-02), each with its repro."""
+"""Review fixes H1-H4 and M1 (2026-11-02), each with its repro."""
 
 from __future__ import annotations
 

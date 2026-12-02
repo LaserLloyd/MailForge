@@ -68,7 +68,7 @@ def test_an_explicit_lm_studio_host_wins_and_unset_means_untouched():
 def test_the_privilege_drop_needs_no_passwd_entry_for_puid():
     """compose.puid.yml keeps read_only: true, so usermod cannot add PUID to /etc/passwd;
     `setpriv --init-groups` then aborts ("uid ... not found") for every PUID but 1000.
-    Verified against the built image in reviews/MailForge.opus.md."""
+    Verified against the built image during review."""
     text = ENTRYPOINT.read_text(encoding="utf-8")
     drop = [ln for ln in text.splitlines() if ln.strip().startswith("exec setpriv")]
     assert len(drop) == 1, drop

@@ -11,7 +11,7 @@ from mailforge.security.presidio import _heuristic_detect
 
 
 def test_order_numbers_are_not_phone_numbers():
-    for text in ("Order # 249-5011686-7907863", "ref 123-4567890-1234567", "id 555-123-4567-89"):
+    for text in ("Order # 123-4567890-7654321", "ref 123-4567890-1234567", "id 555-123-4567-89"):
         assert "PHONE_NUMBER" not in _heuristic_detect(text), text
 
 

@@ -3,12 +3,9 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
-## Unreleased (dev)
+## 0.8.0 — 2026-12-02
 
-- Subject filters (default rules, any sender): **Receipts**, **Payments** and **Site logins**. They file mail only when the sender's own domain authenticated (DMARC, aligned DKIM or aligned SPF), after the forgery, phishing, learned-label and spam checks found nothing, and never replies/forwards. Filed mail stays out of the Inbox and away from AI (login codes never reach a model).
-- A reply threaded off the correspondent's own earlier reply (no reference to your mail) is now recognized as part of your thread.
-- Reader: **Not spam — this one only** / **Allow — this one only** clears one message for reply and AI drafts without learning anything; **Translate** button on any message the translator may see.
-
+### Added
 - **Run on an API model.** Settings → AI model: keep the local model server, or pick a hosted
   OpenAI-compatible provider (presets: MiniMax, DeepSeek, OpenAI, OpenRouter, or any other) as the
   primary model for triage, drafts, revisions and translation, with the local server as an
@@ -17,7 +14,6 @@ Published by Laser Lloyd — https://www.laserlloyd.com
   config.toml or logged. Hosted URLs must be https. Changes apply without a restart, and a
   "Test connection" button checks URL, model and key. Embeddings stay on the local server.
   Translation follows the chosen model; `translation.local_only` keeps it local.
-
 - **Automatic translation of non-English mail.** Settings → Translation (on by default): mail
   that is not in English is translated by the chosen AI model and the English text is shown under the
   original as plain text (no Markdown/HTML, links stay disabled), labelled as a machine translation.
@@ -26,12 +22,10 @@ Published by Laser Lloyd — https://www.laserlloyd.com
   with the message on purge. Quarantined mail is never translated; mail held for review is
   translated unless `translation.include_held = false`; SPAM/FILED only on request (Translate
   button). Frame markers in the email are defanged, output control/bidi characters stripped.
-- **Delete, Save and Spam take effect at once.** The row (and the open message) disappears
-  immediately instead of after a 2.6 s toast-then-reload, and marking spam no longer takes you to
-  the spam page — the message just leaves the list, like Delete.
+- Subject filters (default rules, any sender): **Receipts**, **Payments** and **Site logins**. They file mail only when the sender's own domain authenticated (DMARC, aligned DKIM or aligned SPF), after the forgery, phishing, learned-label and spam checks found nothing, and never replies/forwards. Filed mail stays out of the Inbox and away from AI (login codes never reach a model).
 - **Saved box.** "Archive" is now **Saved** (bookmark icon, sidebar entry, `?filter=saved`):
   mail you want to keep but not see in the inbox. Saved mail is never auto-deleted.
-
+- Reader: **Not spam — this one only** / **Allow — this one only** clears one message for reply and AI drafts without learning anything; **Translate** button on any message the translator may see.
 - **Click an email address to copy it.** Addresses in the inbox list, the reading pane and detail
   page (From, To, Cc), Outbox, Drafts, the sent history and Settings' mailbox list copy the bare
   address on click, with a "Copied" toast, a pointer cursor and a "Click to copy" tooltip. The
@@ -47,7 +41,6 @@ Published by Laser Lloyd — https://www.laserlloyd.com
   look-alike hosts; stronger red warning for suspicious or quarantined mail). After confirming,
   `[link_N]` become clickable (http, https, mailto only; new tab, no referrer) for that view only,
   with a copy button per link. Audited as `links_revealed` (count, no URLs). Agents still see tokens only.
-
 - Read/unread now syncs with the mail server. Marking mail read or unread in
   MailForge (opening it, bulk Read/Unread, the agent `mark-read` action) sets
   or clears `\Seen` at the provider through the listener's session, in the
@@ -56,15 +49,6 @@ Published by Laser Lloyd — https://www.laserlloyd.com
   at ingest); an unpushed local change always wins. Sending a reply marks the
   mail it answers, and the thread before it, as read. New columns
   `messages.seen_sync_pending` / `seen_sync_error` (idempotent migration).
-
-### Changed
-- **No more re-typing the recipient.** Approve & Send no longer waits for the address to be typed
-  again. The pre-send popup shows the recipient large, and an address you have never written to (not
-  allowlisted, not in the thread) adds an overridable "You haven't emailed this address before" row,
-  covered by the usual "I've read these warnings" tick. Invalid or blocked recipients still stop the
-  send.
-
-### Added
 - **Install MailForge as an app (PWA).** A web app manifest (`/manifest.webmanifest`: name, standalone,
   dark theme colours, 192/512/maskable gold-envelope icons), a pass-through service worker (`/sw.js`;
   it never caches or answers anything, so no mail is stored) and the head tags let Chrome offer
@@ -82,7 +66,33 @@ Published by Laser Lloyd — https://www.laserlloyd.com
   sign-in, failure, lockout and sign-out is written to the audit log. Changing or clearing the PIN
   signs every browser out. The launcher key and one-shot token keep working, and with no PIN set
   nothing changes.
+- **Agents can work with drafts** through the OpenClaw bridge: `drafts` (list), `draft` (read one),
+  `reply` (save the agent's own reply text under a message, PENDING for human approval; shares the
+  compose daily cap) and `edit-draft` (replace a draft's text; refused unchanged if the guardrails
+  fail; the old text stays in the revision history). None of them can send.
+- **Agent triage and guidance actions on the bridge.** `mark-read`, `archive` (Saved), `trash` (the local,
+  restorable Trash; spam and scam that would be deleted at the provider at once are refused), `flag`
+  (Potential spam / Potential issue), `withdraw-draft`, `attachments`, `outbox`, `sent`, `trash-queue`,
+  `config-summary` and `activity`, plus the guidance reads (`guidance`, `references`, `reference`, `templates`,
+  `template`) and versioned writes (`policy-save`, `reference-save` / `-delete` / `-reindex`,
+  `template-save` / `-delete`, `guidance-history` / `-refresh` / `-revert`). All are site-bound, audited and capped at 200 message
+  writes a day; none can send, delete permanently, release quarantine or change settings. `get` also
+  returns parsed header facts.
+- **Pre-send check popup.** Send (AI Review and Compose) opens a dialog listing every check. Soft
+  warnings (possible secrets or personal details, links, text from another thread, recipient rules, a
+  guardrail that could not run) can be sent anyway after ticking "I've read these warnings"; the
+  override is audited. Hard gates (empty body, placeholders, an invalid or blocked recipient, the rate
+  limit, a trashed source) hide Send. Compose now runs the content guardrails too.
+
 ### Changed
+- **No more re-typing the recipient.** Approve & Send no longer waits for the address to be typed
+  again. The pre-send popup shows the recipient large, and an address you have never written to (not
+  allowlisted, not in the thread) adds an overridable "You haven't emailed this address before" row,
+  covered by the usual "I've read these warnings" tick. Invalid or blocked recipients still stop the
+  send.
+- **Delete, Save and Spam take effect at once.** The row (and the open message) disappears
+  immediately instead of after a 2.6 s toast-then-reload, and marking spam no longer takes you to
+  the spam page — the message just leaves the list, like Delete.
 - **The web UI now fits phones, tablets and foldables.** Below 1100 px the sidebar becomes a drawer
   (hamburger in the header) so pages get the full width. In the Inbox the list and the reading pane
   sit side by side only when the page is at least 780 px wide (the pane never drops under about
@@ -93,6 +103,8 @@ Published by Laser Lloyd — https://www.laserlloyd.com
   tall under 1100 px. Layout and CSS only; desktop widths look the same. New `tests/ui/` check
   (`check_responsive.py`, see its README) measures horizontal scroll, one-letter-per-line text and
   overlapping buttons at five viewport sizes against a scratch instance.
+- **New MailForge mark** (ivory envelope outline with "MF"), used for the favicon, sidebar logo,
+  desktop launcher and app icons.
 
 ### Removed
 - **The bridge no longer has `prepare-send` and `send`.** Agents can read, draft, edit and triage;
@@ -113,13 +125,14 @@ Published by Laser Lloyd — https://www.laserlloyd.com
   answer to your own email was marked POTENTIAL SPAM (and hidden from agents) because it doesn't talk
   about the site's topics. Mail in a thread you started is now trusted, unless a human marked the sender
   as spam or the sender's authentication failed. Run `mailforge rescreen` to re-check existing mail.
-- **Order and reference numbers such as `249-5011686-7907863` are no longer flagged as phone numbers.**
-
-### Added
-- **Agents can work with drafts** through the OpenClaw bridge: `drafts` (list), `draft` (read one),
-  `reply` (save the agent's own reply text under a message, PENDING for human approval; shares the
-  compose daily cap) and `edit-draft` (replace a draft's text; refused unchanged if the guardrails
-  fail; the old text stays in the revision history). None of them can send.
+- A reply threaded off the correspondent's own earlier reply (no reference to your mail) is now recognized as part of your thread.
+- **Order and reference numbers such as `123-4567890-7654321` are no longer flagged as phone numbers.**
+- **A keyring that was locked at service start no longer needs a restart.** A missed credential read now
+  re-detects the keyring backend (at most every 30 s), so IMAP logins recover once the login keyring is
+  unlocked.
+- **A bad SMTP reply to QUIT after a delivered message** no longer reports the mail as not sent.
+- **Draft writes are compare-and-swap.** Approve, Sent, Restore, Save, Reject and Revise only act on the
+  state the page showed, so two tabs or an agent edit can no longer overwrite each other or send twice.
 
 ## 0.7.1 — 2026-11-01
 
