@@ -3,7 +3,7 @@
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/readme/dashboard.png" alt="MailForge dashboard on the Glacier theme: counts of new, unread, quarantined and filtered mail, one card per inbox, and what needs your action"><br><sub><b>Dashboard.</b> Every mailbox at a glance: what is new, what needs a reply, what was quarantined or filtered.</sub></td>
-    <td width="50%"><img src="docs/screenshots/readme/draft-approval.png" alt="MailForge draft approval screen: the incoming message, provenance and guardrail checks, a new-recipient confirmation field and the Approve and Send button"><br><sub><b>Approval.</b> Nothing sends without you: edit the draft, read the pre-send checks, then Approve &amp; Send.</sub></td>
+    <td width="50%"><img src="docs/screenshots/readme/draft-approval.png" alt="MailForge draft approval screen: the incoming message, provenance and guardrail checks, a new-external-recipient notice and the Approve and Send button"><br><sub><b>Approval.</b> Nothing sends without you: edit the draft, read the pre-send checks, then Approve &amp; Send.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/readme/inbox.png" alt="MailForge inbox listing messages with their screening status and site"><br><sub><b>Inbox.</b> Screened mail with its status and site, bulk actions and keyboard shortcuts.</sub></td>
