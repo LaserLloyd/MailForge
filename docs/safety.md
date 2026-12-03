@@ -1,0 +1,53 @@
+# Safe by design
+
+The design target is Meta's **"Agents Rule of Two"**, class **[A]+[B]**: the app
+handles *untrusted input* (email) and *private data* (your mailbox) but performs
+**no autonomous external state change**. Even if every detection layer were
+bypassed, the worst case stays bounded — the only thing the model can do is
+*propose*.
+
+- **No auto-send, ever.** `security.autosend_allowed` defaults to `false`, and
+  the send path asserts that a human-approval record exists.
+- **No destructive AI tools.** The model never gets `send` / `delete` /
+  `forward` / `archive`. It gets `propose_draft` / `propose_label`.
+- **Untrusted content is contained.** Raw email is sanitized → normalized →
+  spotlight-wrapped before any model sees it; the planner never sees raw email.
+- **Hostile mail is QUARANTINED.** A message whose ingest-time injection score
+  crosses `security.quarantine_threshold` is locked: no LLM can read it and the
+  machine bridge returns metadata only, until a human releases it in the UI.
+  Reading it yourself is always safe (plain text, no AI, links inert unless you
+  choose Show links).
+- **Public inboxes can be cynical.** A site may set
+  `screening_mode = "content_only"`: mail related to the site's subject matter
+  proceeds, unknown/off-topic mail becomes *Potential spam*, and account, login,
+  payment, renewal, or legal claims become *Potential issue*. Those bodies stay
+  human-only until reviewed. **Inbound links are inert by default.** *Show links*
+  first lists each real destination with warnings (look-alike hosts, text that
+  does not match the target, bare IPs); only after you confirm do they become
+  clickable, for that view only. For account notices, open the provider's known
+  site directly.
+- **Spam learning is narrow and reversible.** "Spam & learn" applies to an exact
+  sender or a stable multi-word subject pattern only. It never blocks a whole
+  public domain, and labelling a message never deletes it — deleting is always a
+  separate, deliberate action.
+- **Deleting is two-stage, and you decide how far it goes.** Deleting puts a
+  message in a local holding box. Spam and scam mail is then removed
+  immediately; everything else is kept for `trash_retention_days` (60) so you
+  can restore it, and only then destroyed. Whether the provider's copy goes too
+  is yours to set: `server_delete_mode` is `trash` (server-side move into the
+  account's Trash folder, recoverable there), `expunge`, or `off`.
+- **Recipients are bound, not invented.** A draft can only go to someone already
+  in the thread, in your contacts, or on the auto-built allowlist.
+- **Secrets never hit disk in plaintext.** Credentials live in your OS keyring.
+- **The database is `chmod 0600`; the web UI binds `127.0.0.1` only**, with
+  one-shot-token→signed-cookie auth and a Host-header check.
+- **Output guardrails** (PII, secrets, malicious URLs, toxicity, cross-thread
+  leak, recipient/flow policy) run before a draft is shown to you *and* again
+  after you edit it.
+- **Tamper-evident audit log** — every model call, tool call, approval, send and
+  block is recorded in a SHA-256 hash chain you can verify.
+
+Every heavy security layer has a regex/heuristic fallback, so the architecture
+stays safe before you install any of the optional ML models.
+
+---

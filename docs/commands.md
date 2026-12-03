@@ -1,0 +1,38 @@
+# Commands and demo mode
+
+| Command | What it does |
+|---|---|
+| `mailforge demo` | Throwaway install seeded with fictional mail — nothing real is touched |
+| `mailforge setup-wizard` | Interactive account / credential / config / DB setup |
+| `mailforge account-add` | Add another mailbox without replacing existing configuration |
+| `mailforge account-list` / `account-remove <name>` | Inspect / detach mailboxes (history is kept) |
+| `mailforge users list\|add\|passwd\|delete` | The same mailbox logins under the verbs every forge uses; `account-passwd <name>` replaces one mailbox password |
+| `mailforge unlock status\|reset` | Credential store: where it is and whether it opens; wipe it when its password is lost |
+| `mailforge token show\|rotate` | Web-UI launcher URL; new keys that sign every browser out |
+| `mailforge ui-pin set\|clear\|status` | PIN or password sign-in for the web UI (see [Sign in with a PIN or password](accounts.md#sign-in-with-a-pin-or-password)) |
+| `mailforge serve` | Run the listener + agent + web UI |
+| `mailforge serve --no-ui` | Headless (e.g. under the service) |
+| `mailforge open` | Start the background service if needed, then open an authenticated browser session |
+| `mailforge ingest` | Embed your style guides / context docs for retrieval |
+| `mailforge references-refresh` | Rebuild the managed per-site knowledge handbooks |
+| `mailforge bridge <action> --site <id>` | Site-bound JSON stdin/stdout bridge for a local agent |
+| `mailforge purge-trash` | Report the deletion queue; `--yes` runs the sweep now (`--now` ignores the holding period) |
+| `mailforge rescreen [--site <id>] [--apply]` | Re-apply spam screening and category rules (e.g. GitHub) to stored mail; dry run by default |
+| `mailforge audit-verify` | Verify the audit hash chain is intact |
+| `mailforge health` | Print the running service's `/healthz` JSON (exit 0 only when every mailbox is healthy; a fresh install with no mailbox is `degraded`, 503) |
+| `mailforge llm-check` | Is the LLM server reachable, is the API key accepted, are the configured model ids served? (exit 0 / 1 fix needed / 2 unreachable; default ids and overrides: see [Install](install.md)) |
+| `mailforge eval-screening` | Leave-one-out replay of your own screening labels against the current rules |
+| `mailforge service install\|start\|stop\|desktop` | Manage the background service / launcher |
+| `mailforge redteam` | Run offline red-team suites (garak / promptfoo) |
+| `mailforge version` | Print the installed version |
+
+### Demo mode
+
+`mailforge demo [--port N] [--no-browser] [--keep]` creates a temporary
+application home (config + database) under your system temp directory, seeds ~25
+fictional messages across two sites, and starts the normal UI against it. It
+configures **no** IMAP account, so no mail is ever fetched or sent, and it never
+opens your real config or database. The directory is deleted when you stop it.
+
+---
+

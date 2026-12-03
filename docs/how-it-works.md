@@ -1,0 +1,120 @@
+# How it works
+
+How a message flows, the approval UI and the architecture.
+
+## How a message flows
+
+```
+new mail (IMAP IDLE)
+  → sanitize HTML → normalize unicode → strip invisibles → decode nested base64
+  → symbolize links → save attachments (size-capped, disk-only, never to AI)
+  → ingest injection score → QUARANTINE if >= threshold (no AI until released)
+  → site screening → CONTENT, POTENTIAL SPAM, POTENTIAL ISSUE, or SPAM
+       questionable/spam → sanitized human review only; no AI, no body over the bridge
+       content/standard  → continue
+  → spotlight-wrap (untrusted = data, never instructions)
+  → plan freeze (policy + symbolic facts only — never raw content)
+  → classify (typed category)
+  → retrieve context (site-scoped: style guides, context docs, Knowledge library)
+  → draft reply (recipient bound to the thread)
+  → output guardrails (PII / secrets / URLs / toxicity / cross-thread / policy)
+       PASS → PENDING  →  you Approve/Edit/Reject in the UI  →  SMTP send
+       FAIL → BLOCKED  →  you are notified, nothing is sendable
+  (LLM server down? → DEFERRED_NO_LLM, resumes automatically — no mail is lost)
+```
+
+---
+
+## The approval UI
+
+A localhost-only NiceGUI app with a theme picker in the sidebar (default Midnight
+Gold; design tokens and component conventions live in **`docs/STYLE-GUIDE.md`**).
+It fits phones, tablets and foldables (below 1100 px the sidebar becomes a drawer)
+and can be installed as an app from the browser (PWA; nothing is cached offline):
+
+- **Dashboard** — the triage home: Received today / Unread / Needs reply / Needs
+  action / AI drafts to review (plus Quarantined, Questionable and Filtered spam
+  when non-zero), then *Needs a reply*, *Needs your action* and *Recent inbox*
+  lists with bulk actions. Every chip and row is clickable.
+- **AI Review** — state chips (Pending / Blocked / Deferred / Sent), tabs, live
+  search over sender/subject/recipient/category, category and injection-risk
+  badges, and red flags on external or first-time recipients. Updates push live
+  over the WebSocket as mail arrives.
+- **Draft detail** — chat-style review: the original email as an inbound bubble
+  (links inert `[link_N]` symbols), thread provenance and guardrail flags as
+  expansions, the editable draft as an outbound bubble, and the Approve /
+  Edit-and-re-guardrail / Reject bar. Send opens a pre-send check popup: hard
+  failures (empty body, placeholders, an invalid or blocked recipient) hide Send;
+  warnings, including an address you have never written to, need an explicit
+  "I've read these warnings" tick.
+- **Mail + Compose** — a normal mail view with triage tabs, account filtering, a
+  reading pane with Formatted (Markdown) / Plain text toggle, multi-select bulk
+  Read / Unread / Save / Delete / Restore (Save moves mail to the **Saved** box,
+  never auto-deleted; Delete is reversible until its retention period is up — see
+  **Spam** below), an attachments card (download-only, never read by any AI),
+  click-to-copy addresses, *Show links*, a machine translation under non-English
+  mail (plain text, display only), replies, persistent manual drafts, the
+  pre-send check popup, and sent history. Read/unread syncs with the mail server.
+  Replies always go out through the mailbox that received the original, with
+  that mailbox's signature.
+- **Spam** — everything the screener held back from the AI, in three boxes
+  ordered by how likely a message is to be a scam (*Potential spam* → *Likely
+  scam or phishing* → *Confirmed spam*), plus the **Scheduled for deletion**
+  queue with a countdown per message. Select-all, shift-click ranges, an inline
+  preview on row click, and bulk *Mark as spam & learn* / *Not spam* / *Delete*.
+  A delete here skips the holding period and, unless `server_delete_mode` is
+  `off`, removes the provider's copy too; if the mail server refuses or cannot
+  be reached, the page says so and the next sweep retries.
+- **Categories** — `[[category_rules]]` in `config.toml` file notification
+  mail into its own View/Tag entry, out of the Inbox and away from every model,
+  with a "Delete all" action. Defaults: GitHub (by sender), and Receipts,
+  Payments and Site logins (by subject, only when the sender's domain
+  authenticated and no forgery, phishing or spam check fired; never replies or
+  forwards). A `[[category_rules]]` table replaces the default list. Security and
+  account notices (new keys, tokens, sign-ins) are never filed; they stay
+  visible for review.
+- **Outbox** — every outgoing message in one list: drafts an agent staged for
+  approval and mail that was actually transmitted. Each row carries exactly one
+  status (*not sent — awaiting approval*, *expired*, *sent*, *failed*, or an
+  explicit "result unknown"); none of the uncertain states ever reads as sent.
+  The page has no send control of its own.
+- **AI response workshop** — a right-side chat drawer: ask for a first response,
+  give feedback ("shorter", "warmer"), review revisions, apply one explicitly.
+  Applying never sends, and the applied text is re-checked by the guardrails.
+- **Knowledge** (reference library) — upload TXT / Markdown / PDF / DOCX per site.
+  Retrieval is bound to the receiving mailbox's persisted site, never to
+  addresses or instructions inside an email.
+- **Templates** — per-site response templates with a small, validated
+  placeholder set (`{{first_name}}`, `{{site_name}}`, `{{signature}}`,
+  `{{today}}`, `{{question}}`, `{{next_step}}`). A fresh database is seeded with
+  a handful of neutral examples per site; edit or delete them freely — existing
+  databases are never re-seeded.
+- **Settings** — listener coverage per site (a site with no mailbox is flagged),
+  security posture, mailbox management with per-mailbox signatures, the **AI
+  model** (the local server, or a hosted OpenAI-compatible provider with the local
+  server as fallback; *Test connection*) and **Translation**. Credentials and the
+  API key stay in the keyring and are never displayed.
+- **Activity** — the chained-hash audit log, verified live on page load, plus
+  the agent-notes log.
+- **Models** — LLM server health and served models, with recovery guidance.
+
+---
+
+## Architecture
+
+`src/mailforge/`: `config.py`/`secrets.py` (settings + keyring),
+`accounts.py` (the single add/remove-mailbox path), `db/`
+(schema + the only place SQL lives), `mail/` (IMAP/SMTP, sanitize, normalize),
+`llm/` (bridge + structured output), `rag/` (chunk/embed/retrieve), `agent/`
+(deterministic graph, planner, quarantined worker, restricted tools),
+`security/` (the guardrail stack), `ui/` (NiceGUI app), `audit/` (hash-chain log
++ anomaly monitor), `knowledge/` (per-site handbooks), `bridge_cli.py` (the
+agent bridge), `service/` (systemd + WinSW), `demo.py` (demo dataset).
+
+Paths resolve per-OS through `platformdirs`, so the same build behaves correctly
+on Linux and Windows. `packaging/pyinstaller.spec` (folder mode, never one-file)
+plus `installer/inno/mailforge.iss` are build skeletons for a Windows
+installer; none is released yet, so use the Windows methods under Install.
+
+---
+
