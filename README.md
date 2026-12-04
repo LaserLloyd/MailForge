@@ -76,16 +76,16 @@ To use your own mail, run `mailforge setup-wizard`, then `mailforge llm-check`, 
 
 As of December 2026, from each product's own documentation.
 
-| | MailForge | Inbox Zero | Gmail's built-in AI |
-|---|---|---|---|
-| Self-hosted | Yes, local only | Yes, plus a hosted version | No, runs in Google's service |
-| Mail providers | Any IMAP/SMTP mailbox | Gmail and Outlook | Gmail |
-| Drafts replies | Yes | Yes | Yes (Help me write, suggested replies) |
-| Summarizes mail | Yes (daily brief, weekly summary) | Not stated | Yes (thread summaries) |
-| Human approval before send | Required, cannot be turned off | Not stated | You press Send |
-| Model choice | Local server or any OpenAI-compatible API | Not stated | Google's Gemini |
+| | MailForge | Inbox Zero | Gmail's built-in AI | Copilot in Outlook |
+|---|---|---|---|---|
+| Self-hosted | Yes, local only | Yes, plus a hosted version | No, runs in Google's service | No, part of Microsoft 365 |
+| Mail providers | Any IMAP/SMTP mailbox | Gmail and Outlook | Gmail | Outlook with a work or school account; other accounts not stated in the pages we read |
+| Drafts replies | Yes | Yes | Yes (Help me write, suggested replies) | Yes (Draft with Copilot) |
+| Summarizes mail | Yes (daily brief, weekly summary) | Not stated | Yes (thread summaries) | Yes (thread summaries) |
+| Human approval before send | Required, cannot be turned off | Not stated | You press Send | Not stated |
+| Model choice | Local server or any OpenAI-compatible API | Not stated | Google's Gemini | Not stated |
 
-Inbox Zero is the better pick if you use Gmail or Outlook and want a hosted, polished service. Gmail's own AI is the better pick if you live in Gmail and want no setup.
+Inbox Zero is the better pick if you use Gmail or Outlook and want a hosted, polished service. Gmail's own AI is the better pick if you live in Gmail and want no setup. Copilot in Outlook is the better pick if your mail is in Outlook on a work or school account that has a Microsoft 365 Copilot licence. [Proton Scribe](https://proton.me/support/proton-scribe-writing-assistant) is a writing assistant built into Proton Mail that drafts and improves emails and can run on your own device; it is the better pick if your mailbox is Proton Mail.
 
 ## License and contact
 
