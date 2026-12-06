@@ -34,6 +34,7 @@ FICTIONAL_MAIL = {
             "from": "Example Shop <orders@example.test>",
             "subject": "Invoice 1042 due 20 December",
             "attachments": ["invoice-1042.pdf"],
+            "screening_status": "CONTENT",
             "excerpt": "Hello, your invoice for 12,000 JPY is attached. Please pay by 20 December.",
         }
     ]
@@ -99,7 +100,7 @@ class HttpBackend:
 
     # -- shared ------------------------------------------------------------
     async def run(self, task: Task, payload: dict[str, Any]) -> TaskResult:
-        messages = build_messages(task, payload)
+        messages = build_messages(task, payload, remote=self.remote)
         if messages is None:
             return TaskResult(None, "nothing_to_send", self.name, self.model)
         calls = 0
@@ -132,7 +133,7 @@ class HttpBackend:
 
     async def test(self) -> TestResult:
         task = get_task("needs")
-        messages = build_messages(task, FICTIONAL_MAIL)
+        messages = build_messages(task, FICTIONAL_MAIL, remote=self.remote)
         assert messages is not None
         res = TestResult(model=self.model)
         t0 = time.monotonic()

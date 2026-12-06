@@ -136,3 +136,23 @@ def test_platform_level_uses_the_platform_endpoint(monkeypatch):
         assert run(b.chat([{"role": "user", "content": "x"}])) != ""
         assert len(plat.requests) == 1 and hosted.requests == []
         assert plat.requests[0]["headers"]["Authorization"] == "Bearer k-plat"
+
+
+# 5 ------------------------------------------------------------------------
+def test_unlabelled_mail_is_withheld_from_remote_backends():
+    from mailforge.ai import prompt_rules
+    from mailforge.ai.openai_compat import OpenAICompatBackend
+    from mailforge.ai.tasks import get_task
+
+    bare = {"id": 1, "from": "a@example.test", "subject": "s", "excerpt": "text"}  # no screening_status
+    task = get_task("needs")
+    assert prompt_rules.build_messages(task, {"items": [bare]}) is None  # fail closed by default
+    assert prompt_rules.build_messages(task, {"items": [bare]}, remote=True) is None
+    assert prompt_rules.build_messages(task, {"items": [bare]}, remote=False) is not None  # local: as before
+    with FakeAI() as srv:
+        hosted = OpenAICompatBackend(level="hosted", remote=True, base_url=srv.url + "/v1", model="m", key="k")
+        res = run(hosted.run(task, {"items": [bare]}))
+        assert res.reason == "nothing_to_send" and srv.requests == []
+        # the connection test sends only its own fictional mail, which is labelled
+        srv.push("/v1/chat/completions", 200, openai_answer({"items": [{"id": 1, "label": "pay", "confidence": 0.5}]}))
+        assert run(hosted.test()).passed and len(srv.requests) == 1

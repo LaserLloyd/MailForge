@@ -32,6 +32,7 @@ MAIL = {
     "subject": "Invoice 12 due 20 Dec",
     "attachments": ["inv.pdf"],
     "excerpt": "Please pay 12,000 JPY by 20 December.",
+    "screening_status": "CONTENT",
 }
 NEEDS_OK = {"items": [{"id": 7, "label": "pay", "confidence": 0.9, "reason": "invoice"}]}
 PAYLOAD = {"items": [MAIL]}

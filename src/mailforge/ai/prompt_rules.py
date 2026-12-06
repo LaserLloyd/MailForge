@@ -63,19 +63,24 @@ def disclosed_fields(task: Task) -> tuple[str, ...]:
     return tuple(fields)
 
 
-def _item_withheld(item: dict[str, Any]) -> bool:
+def _item_withheld(item: dict[str, Any], remote: bool = True) -> bool:
+    """Held, quarantined or (for a remote backend) unscreened-by-omission mail.
+    An item that carries no ``screening_status`` at all counts as withheld when
+    the text would leave the machine: the caller must say what the mail is."""
     if item.get("quarantined"):
         return True
     status = item.get("screening_status")
-    return status is not None and not ai_may_read(status)
+    if status is None:
+        return remote
+    return not ai_may_read(status)
 
 
-def usable_items(task: Task, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def usable_items(task: Task, items: list[dict[str, Any]], *, remote: bool = True) -> list[dict[str, Any]]:
     """Items that may be sent, trimmed to the disclosed caps. Held and
     quarantined mail is dropped here, whatever the caller passed."""
     out: list[dict[str, Any]] = []
     for it in items:
-        if not isinstance(it, dict) or _item_withheld(it):
+        if not isinstance(it, dict) or _item_withheld(it, remote):
             continue
         out.append(
             {
@@ -108,7 +113,7 @@ def _owner_block(label: str, text: str, limit: int) -> str:
     return f"<OWNER_TEXT label={label}>\n{clean}\n</OWNER_TEXT>"
 
 
-def build_messages(task: Task, payload: dict[str, Any]) -> list[dict[str, str]] | None:
+def build_messages(task: Task, payload: dict[str, Any], *, remote: bool = True) -> list[dict[str, str]] | None:
     """The chat messages for ``task``, or None when nothing may be sent."""
     blocks: list[str] = []
     if task.name == "learn":
@@ -118,7 +123,7 @@ def build_messages(task: Task, payload: dict[str, Any]) -> list[dict[str, str]] 
             if offered and sent:
                 blocks.append(f"<UNTRUSTED_EMAIL id=pair>\nOffered: {offered}\nSent: {sent}\n</UNTRUSTED_EMAIL>")
     else:
-        for it in usable_items(task, list(payload.get("items") or ())):
+        for it in usable_items(task, list(payload.get("items") or ()), remote=remote):
             blocks.append(_email_block(it))
     if not blocks:
         return None
