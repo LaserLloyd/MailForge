@@ -156,7 +156,7 @@ def test_l1_localized_special_names_are_not_move_targets(name):
 
 
 def test_l1_special_use_flags_refuse_grant_and_move(tmp_path):
-    from _fake_imap import FakeServer, raw_mail
+    from _fake_imap import FakeServer
 
     from mailforge.agents import store as astore
     from mailforge.config import IMAPAccount
@@ -352,7 +352,6 @@ def test_l7_notspam_reports_each_id_truthfully(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- L8
 def test_l8_key_file_temp_is_removed_when_the_write_fails(tmp_path, monkeypatch):
-    import os
 
     from mailforge.agents import cli as acli
 
