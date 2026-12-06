@@ -59,7 +59,7 @@ with open_store(sys.argv[1]) as store:
                         client=("127.0.0.1", 50001))
     r = client.get("/api/v1/messages")
     assert r.status_code == 401 and r.json()["ok"] is False, r.text
-    assert client.get("/api/v1/nope").json()["error"]["code"] == "not_found"
+    assert client.get("/api/v1/nope").json()["error"]["code"] == "unauthorized"  # no key, no route list
     r = client.get("/api/v1/messages", headers={"host": "evil.example"})
     assert r.status_code == 403, r.text  # the UI's guard, before the API ...
     assert r.json()["error"]["code"] == "remote_refused"  # ... in the API's error shape
