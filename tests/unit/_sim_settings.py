@@ -194,6 +194,29 @@ async def test_ai_pane_no_ai_locks_the_model_features(tmp_path):
     store.close()
 
 
+async def test_models_page_under_no_ai_says_so_instead_of_lm_studio_down(tmp_path):
+    from types import SimpleNamespace
+
+    from mailforge.config import AiSettings
+
+    s = _settings()
+    s.ai = AiSettings(backend="none")
+    store = open_store(tmp_path / "models.db")
+    bridge = SimpleNamespace(ai_disabled=True, model_id="m", embed_id="e", use_cloud=False)
+
+    def root():
+        settings_page.render_page("ai", "models", "", {}, store, s, bridge)
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        await user.should_see("No AI is chosen: nothing is sent to a model.")
+        els = list(user.client.elements.values())
+        text = " ".join(str(getattr(e, "_text", "") or "") for e in els)
+        assert "LM Studio is DOWN" not in text and "Settings → AI model" not in text
+        assert any(e._props.get("href") == "/settings/ai" for e in els)
+    store.close()
+
+
 async def test_form_fields_keep_their_starting_value_out_of_the_props(tmp_path):
     """A starting value kept in the props is re-applied by the browser on every later update
     of the page, wiping what a person typed since (found driving the AI pane: a Test result

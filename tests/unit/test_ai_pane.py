@@ -150,7 +150,7 @@ def test_switching_levels_persists_across_reload(home, level, kw):
         assert again.ai.fallback == "local" and again.llm.primary == "api" and again.llm.api_preset == "deepseek"
     if level == "local":
         assert again.llm.lm_studio_host == "models.example.test:1234" and again.llm.chat_model == "qwen"
-    assert again.tagging.model_route == ("api" if level in ("hosted", "platform") else "local")
+    assert again.tagging.model_route == "local"  # saving a level never moves the owner's tagging route
     # and the page's own choice of what to show agrees
     assert ch.hosted_choice_of(again.ai) == kw.get("hosted", ch.hosted_choice_of(again.ai))
 
@@ -301,3 +301,27 @@ def test_status_line_says_where_text_goes(home):
     plat = AiSettings(backend="platform")
     plat.platform.base_url = "https://p.example.com/v1"
     assert "sessions and memory" in pane.status_line(plat)[1]
+
+
+def test_a_visit_to_a_level_without_fallback_keeps_the_stored_fallback(home):
+    s = Settings()
+    ch.apply(s, ch.candidate(s, ch.Choice(level="hosted", hosted="deepseek", fallback="local")))
+    for level in ("local", "none"):
+        ch.apply(s, ch.candidate(s, ch.Choice(level=level, fallback=s.ai.fallback, local_url="http://m.example.test:1/v1",
+                                              local_model="q")))
+        assert s.ai.fallback == "local", level
+    ch.apply(s, ch.candidate(s, ch.Choice(level="hosted", hosted="deepseek", fallback=s.ai.fallback)))
+    assert s.ai.fallback == "local"
+    ch.apply(s, ch.candidate(s, ch.Choice(level="hosted", hosted="deepseek", fallback="none")))
+    assert s.ai.fallback == "none"  # a remote level still honours an explicit "none"
+
+
+@pytest.mark.parametrize("route", ["local", "api"])
+def test_saving_a_level_never_changes_the_tagging_route(home, route):
+    s = Settings()
+    s.tagging.model_route = route
+    for kw in ({"level": "hosted", "hosted": "deepseek"}, {"level": "none"},
+               {"level": "local", "local_url": "http://m.example.test:1/v1", "local_model": "q"},
+               {"level": "platform", "platform_url": "https://p.example.com/v1", "platform_model": "a"}):
+        ch.apply(s, ch.candidate(s, ch.Choice(**kw)))
+        assert s.tagging.model_route == route, kw["level"]

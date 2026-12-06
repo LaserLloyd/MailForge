@@ -55,6 +55,14 @@ def render(bridge: object | None) -> None:
             ).classes("text-body2")
         return
 
+    if getattr(bridge, "ai_disabled", False):  # [ai] backend = "none": no server is asked about anything
+        with ui.card().classes("bb-card w-full"):
+            ui.label("No AI is chosen: nothing is sent to a model.").classes("text-weight-bold")
+            ui.label("Rules sort your mail. Pick a model under Settings > AI to see its models here.").classes(
+                "text-body2")
+            ui.link("Open Settings > AI", "/settings/ai").classes("btn-secondary")
+        return
+
     chat_id = getattr(bridge, "model_id", None)
     embed_id = getattr(bridge, "embed_id", None)
 
@@ -71,7 +79,7 @@ def render(bridge: object | None) -> None:
         else:
             ui.label(f"Chat: {chat_id or '?'}")
         ui.label(f"Embedding: {embed_id or '?'} (local server)")
-        ui.label("Change the AI model in Settings → AI model.").style(
+        ui.label("Change the AI model in Settings > AI.").style(
             "font-size: 12px; color: var(--text-secondary)"
         )
 

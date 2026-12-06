@@ -72,7 +72,8 @@ def candidate(settings: Any, c: Choice) -> AiSettings:
         raise ValueError("choose one of the four levels")
     ai = effective_ai(settings).model_copy(deep=True)
     ai.backend = c.level  # type: ignore[assignment]
-    ai.fallback = "local" if (c.fallback == "local" and c.level in REMOTE_LEVELS) else "none"
+    if c.level in REMOTE_LEVELS:  # the other levels have no fallback: the stored choice waits for the way back
+        ai.fallback = "local" if c.fallback == "local" else "none"
     if c.timeout_s is not None:
         ai.timeout_s = float(c.timeout_s)
     if c.level == "local":
@@ -204,12 +205,11 @@ def sync_llm_from_ai(settings: Any) -> None:
 
 
 def apply(settings: Any, ai: AiSettings) -> None:
-    """Make ``ai`` the live choice: ``[ai]``, the older keys and the tagging route."""
+    """Make ``ai`` the live choice: ``[ai]``, the older keys and the tagging switch (never the tagging route)."""
     settings.ai = ai
     sync_llm_from_ai(settings)
     tg = getattr(settings, "tagging", None)
     if tg is not None:
-        tg.model_route = "api" if ai.backend in REMOTE_LEVELS else "local"
         tg.model_enabled = bool(ai.features.tags)
     tr = getattr(settings, "translation", None)
     if tr is not None:

@@ -63,12 +63,12 @@ def test_settings_page_save_keeps_ai_table_in_step(home):
     s = Settings()
     assert s.ai is not None and s.ai.backend == "hosted"
     assert LMStudioBridge.from_settings(s).primary == "api"
-    # the owner turns the hosted provider off on the page (Local model, no fallback)
+    # the owner turns the hosted provider off on the page (Local model); what they did not touch is kept
     ch.apply(s, ch.candidate(s, ch.Choice(level="local", local_url="http://localhost:1234/v1", local_model="m")))
     s.save(home)
     again = Settings()  # a restart
     assert again.llm.primary == "local"
-    assert again.ai.backend == "local" and again.ai.fallback == "none"
+    assert again.ai.backend == "local" and again.ai.fallback == "local"
     b = LMStudioBridge.from_settings(again)
     assert b.primary == "local" and not b.use_cloud and b.cloud_base_url == ""
     # and back on: the hosted values reach [ai] and [llm] too
