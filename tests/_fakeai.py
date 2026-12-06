@@ -30,7 +30,8 @@ def describe(body):
 
     msgs = body.get("messages") or [{}, {}]
     system, user = str(msgs[0].get("content", "")), str(msgs[-1].get("content", ""))
-    kind = ("summary" if "one-line summary" in system else "needs" if "what each email needs" in system
+    kind = ("learn" if "study how a person edits" in system else
+            "summary" if "one-line summary" in system else "needs" if "what each email needs" in system
             else "tag" if "label emails" in system else "other")
     return {"task": kind, "ids": [int(i) for i in re.findall(r"<UNTRUSTED_EMAIL id=(\d+)>", user)]}
 

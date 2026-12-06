@@ -168,6 +168,10 @@ ROUTES: tuple[RouteSpec, ...] = (
     _r("POST", "/drafts/{id}/revise", "revise", "draft",
        "Ask MailForge's own model to revise a draft.", path_params=(("id", "draft_id"),),
        body=(("feedback", "str", ""),)),
+    _r("GET", "/style", "style", "mailbox",
+       "The owner's style notes that apply to one recipient (needs draft_reply or draft_new). "
+       "Short lines only: never the edits they came from or any sent text; empty while learning is off.",
+       query=(("recipient", "str", "The one address the draft is for."),)),
     # ---------------------------------------------------------------- knowledge (the site's)
     _r("GET", "/knowledge/guidance", "guidance", "mailbox", "Policy or handbook text.",
        query=(("kind", "str", "policy, handbook or full-text"), ("max_chars", "int", ""))),

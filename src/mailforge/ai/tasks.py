@@ -95,8 +95,18 @@ class DraftOut(_Out):
     body: Body = Field(min_length=1)
 
 
+class LearnNote(_Out):
+    """One style note a model proposes. ``pair_ids`` must name pairs it was shown; the scope's key
+    (a person, a company, a kind of mail) is worked out by MailForge from those pairs, never taken
+    from the model, so the answer never needs an address."""
+
+    scope: Literal["recipient", "domain", "kind", "global"]
+    text: Line
+    pair_ids: list[int] = Field(default_factory=list, max_length=10)
+
+
 class LearnOut(_Out):
-    notes: list[Line] = Field(max_length=6)
+    notes: list[LearnNote] = Field(max_length=6)
 
 
 def tag_system() -> str:

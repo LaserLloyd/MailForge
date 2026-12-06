@@ -51,7 +51,7 @@ def _features(settings: Any) -> Any:
 
 
 _CAP_FIELDS = {"needs": ("needs_daily_cap", 100), "summaries": ("summaries_daily_cap", 100),
-               "arrival": ("arrival_daily_cap", 300)}
+               "arrival": ("arrival_daily_cap", 300), "learning": ("learning_daily_cap", 2)}
 
 
 def cap_for(settings: Any, feature: str) -> int:
@@ -230,6 +230,12 @@ async def run_forever(store: Any, settings: Any, stop_event: Any) -> None:
         try:
             N.backfill_all(store)
             results = [await run_needs_pass(store, settings), await run_summary_pass(store, settings)]
+            try:
+                from ..drafting import learn_model
+
+                await learn_model.run_learning_pass(store, settings)
+            except Exception:  # noqa: BLE001 - learning is a nicety; the loop goes on
+                log.exception("Model-assisted learning pass failed")
             states = {r.status for r in results}
             if "done" in states:
                 delay = 5

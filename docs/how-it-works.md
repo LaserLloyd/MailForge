@@ -123,6 +123,17 @@ person; a habit across two people at one domain, three edits across people in on
 or everywhere make a broader note. Up to 600 characters of the notes that apply (narrowest
 first), and your last two replies to that person, go into the next draft prompt.
 
+- **Model-assisted notes (optional, rare, capped).** When an AI model is set up, one request
+  may be sent after 10 new edits (or after a day with at least 3), carrying up to 10 edits as
+  short removed/added pieces: never a whole mail, an address, a greeting name or any mail that is
+  held, quarantined or (for a hosted or platform model) not yet screened. A model note must cite
+  at least two of the edits it was shown, passes the same privacy filter as every note, is
+  dropped when it reads as an instruction, and is shown as *Model-made*. Notes are only added:
+  yours and the rules' are never changed, a model note is used last, and a deleted one does not
+  come back. `[ai.features] learning_daily_cap` (default 2) limits the requests a day; hosted and
+  platform calls are counted, a model server of your own is not, and 0 means never ask a model.
+  Agents with `draft_reply` or `draft_new` can read the notes that apply to one recipient
+  (`GET /api/v1/style`, see `docs/api.md`).
 - **Visible and yours.** Settings > Drafting > *What drafting has learned* lists every note
   with how many edits it came from; each can be changed, pinned, turned off or deleted (a
   deleted note does not come back), an edit can be excluded, and *Forget everything* removes

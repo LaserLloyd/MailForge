@@ -95,7 +95,8 @@ def test_grant_matrix_enforced(tmp_path, op):
     with open_store(tmp_path / "g.db") as store:
         mine = inbound(store, "sales", uid=1)
         theirs = inbound(store, "shop", uid=2)
-        others = [c for c in ALL if c != cap]
+        alt = {c.value for c in OPS[op].also}  # an op that two capabilities open (style) needs both missing
+        others = [c for c in ALL if c != cap and c not in alt]
         key = agent(store, "bot", {"sales": [cap], "support": [cap], "shop": others},
                     folders=["Projects"] if cap == "move_folder" else None)
         # The capability is missing on "shop": refused, naming the capability.

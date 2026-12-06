@@ -3816,6 +3816,71 @@
     "x-mailforge-op": "status"
    }
   },
+  "/api/v1/style": {
+   "get": {
+    "operationId": "style",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "The one address the draft is for.",
+      "in": "query",
+      "name": "recipient",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "The owner's style notes that apply to one recipient (needs draft_reply or draft_new). Short lines only: never the edits they came from or any sent text; empty while learning is off.",
+    "x-mailforge-capability": "draft_reply",
+    "x-mailforge-op": "style"
+   }
+  },
   "/api/v1/trash": {
    "get": {
     "operationId": "trash_queue",

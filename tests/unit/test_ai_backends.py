@@ -48,7 +48,7 @@ def test_none_backend_everything_works():
     chain = resolve(settings)
     assert isinstance(chain.primary, NoneBackend)
     for name in TASK_NAMES:
-        res = run(chain.run_task(name, PAYLOAD if name != "learn" else {"pairs": [{"offered": "a", "sent": "b"}]}))
+        res = run(chain.run_task(name, PAYLOAD if name != "learn" else {"pairs": [{"id": 1, "removed": ["a"], "added": ["b"]}]}))
         assert res.data is None and res.reason in ("none", "disabled"), name
     assert run(chain.primary.test()).passed
     d = chain.primary.disclosure()
@@ -231,7 +231,7 @@ def test_output_schema_rejects():
     tag = get_task("tag")
     assert v(tag, {"items": [{"id": 1, "tags": [{"tag": "not-a-tag", "confidence": 0.5}]}]}) is None
     assert get_task("draft") and v(get_task("draft"), {"body": ""}) is None
-    assert len(v(get_task("learn"), {"notes": ["n" * 900]})["notes"][0]) == 200
+    assert len(v(get_task("learn"), {"notes": [{"scope": "global", "text": "n" * 900, "pair_ids": [1, 2]}]})["notes"][0]["text"]) == 200
     # a failing answer gets exactly one retry, then no result
     with FakeAI() as srv:
         srv.push("/v1/chat/completions", 200, openai_answer(None, raw=json.dumps({"items": [{"id": 1, "label": "bad", "confidence": 1}]})))

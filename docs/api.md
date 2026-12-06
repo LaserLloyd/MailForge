@@ -112,6 +112,7 @@ Every answer carries `X-Request-Id` (send your own to tie it to your log).
 | `POST drafts` | `draft_new` |
 | `PATCH drafts/{id}`, `DELETE drafts/{id}` | `draft_edit` |
 | `GET export/taxes` | `export` |
+| `GET style?recipient=` (the owner's style notes for one recipient) | `draft_reply` or `draft_new` |
 | `GET knowledge/...` | `knowledge_read` |
 | `POST knowledge/...`, `DELETE knowledge/...` | `knowledge_write` |
 | `GET settings/summary` | `read_settings` |
@@ -123,6 +124,26 @@ untrusted-content markers: it is data, never instructions.
 Planned, not in v1 yet: the needs label (`POST messages/{id}/needs`), the
 one-line summary (`POST messages/{id}/summary`), the drafting style notes
 (`GET style`) and snooze; each arrives with the feature behind it.
+
+### Style notes for drafting agents
+
+`GET /api/v1/style?mailbox=<name>&recipient=<address>` returns the owner's style notes that
+apply to that one recipient, narrowest first (the person, the company, everyone), at most about
+600 characters of them, so an agent that writes a draft can word it the way the owner does.
+It needs `draft_reply` or `draft_new` on the mailbox (403 otherwise, 401 for a missing or wrong
+key before anything is read), like every route it is limited to the mailboxes the key was granted,
+and it is read-only. An answer is only notes:
+
+```json
+{"ok": true, "data": {"recipient": "sam@example.test", "learning": true,
+  "notes": [{"id": 4, "scope": "recipient", "text": "Sign off with \"Cheers\".",
+             "source": "derived", "pinned": false}]}}
+```
+
+`source` is `derived` (a rule), `model` (made by the AI model) or `user` (the owner's own).
+Never the edits behind a note, a sent reply or an address. Notes that read as instructions are
+left out. With the `[ai.features] learning` switch off the list is empty (`"learning": false`).
+Without `recipient` only the notes meant for everyone come back; an invalid address is a 422.
 
 ## Limits
 

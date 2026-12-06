@@ -225,6 +225,9 @@ class AiFeatures(_WarnsOnUnknown):
     arrival_daily_cap: int = Field(default=300, ge=0, le=100000)
     auto_drafts: bool = False
     learning: bool = True
+    #: Most model requests per day for the model-assisted learning pass (one request carries up
+    #: to 10 edits). Counts hosted and platform calls only. 0 = never ask a model to learn.
+    learning_daily_cap: int = Field(default=2, ge=0, le=1000)
     translation: bool = True
 
 

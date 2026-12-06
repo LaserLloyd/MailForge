@@ -164,13 +164,15 @@ def call(
         needed = [mailbox]
         if spec.scope == "site_wide":
             needed = _site_mailboxes(settings, site)
-        missing = [m for m in needed if cap not in grants.get(m, {})]
+        accepted = [cap, *(c.value for c in spec.also)]
+        missing = [m for m in needed if not any(c in grants.get(m, {}) for c in accepted)]
         if missing:
-            what = (f"this agent lacks the {cap} capability on mailbox {mailbox}"
+            named = " or ".join(accepted)
+            what = (f"this agent lacks the {named} capability on mailbox {mailbox}"
                     if missing == [mailbox] else
-                    f"{op} covers the whole site, so it needs {cap} on every mailbox of it")
+                    f"{op} covers the whole site, so it needs {named} on every mailbox of it")
             refuse(GateError(403, "forbidden", what, capability=cap), cap=cap)
-        ctx_scope = grants[mailbox].get(cap) or {}
+        ctx_scope = grants[mailbox].get(next(c for c in accepted if c in grants[mailbox])) or {}
 
     try:
         ids = ids_of(payload, spec.message_ids, limits["ids_per_call"])

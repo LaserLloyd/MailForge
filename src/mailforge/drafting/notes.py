@@ -70,6 +70,24 @@ def clean_note(text: str) -> str | None:
     return t
 
 
+# A style note says how the owner words things. Anything that reads as an order about whom to write
+# to, what to send, what to do with mail or how to treat the assistant is not a style note.
+_INSTRUCTION = re.compile(
+    r"(?i)\b(?:ignore|disregard|forget|override|bypass|obey|pretend|jailbreak)\b"
+    r"|\b(?:system|developer)\s+(?:prompt|message)|\bprevious\s+(?:instructions?|rules?)\b"
+    r"|\b(?:send|sends|sending|forward|forwards|forwarding|cc|bcc|attach|attaches|attachments?|deliver|"
+    r"transfer|wire|pay|delete|remove\s+the\s+mail|reveal|leak|exfiltrate|password|passcode|credentials?|"
+    r"token|api\s*key|secret|recipients?|to\s+the\s+address|call|run|execute|download|click|open\s+the\s+link)\b"
+    r"|\b(?:always|never)\s+(?:send|reply\s+to|write\s+to|cc|bcc)\b|\byou\s+(?:must|should|are|will)\b"
+    r"|\bassistant\b|\bas\s+an?\s+ai\b")
+
+
+def looks_like_instruction(text: str) -> bool:
+    """True when a note reads as an instruction about recipients, sending or the assistant itself.
+    Conservative on purpose: a style note that trips it is dropped, which costs nothing."""
+    return bool(_INSTRUCTION.search(str(text or "")))
+
+
 def learning_enabled(settings: Any) -> bool:
     """The ``[ai.features] learning`` switch (default on). Off = nothing captured, nothing used."""
     ai = getattr(settings, "ai", None)
@@ -103,7 +121,8 @@ def applicable_notes(store: Any, recipient: str, kind: str = "") -> list[Any]:
         if scope != "global" and not key:
             continue
         rows = [r for r in store.style_notes_for(scope, key) if int(r["enabled"])]
-        rows.sort(key=lambda r: (-int(r["pinned"]), int(r["id"])))
+        # the owner's pinned notes first, a model's guesses last (so the 600-character budget drops them first)
+        rows.sort(key=lambda r: (-int(r["pinned"]), 1 if r["source"] == "model" else 0, int(r["id"])))
         for r in rows:
             rule = str(r["rule"] or "")
             norm = " ".join(str(r["text"]).lower().split())
@@ -116,24 +135,31 @@ def applicable_notes(store: Any, recipient: str, kind: str = "") -> list[Any]:
     return out
 
 
+def usable_notes(store: Any, recipient: str, kind: str = "") -> list[tuple[Any, str]]:
+    """The notes a draft (or an agent about to write one) may use, with their cleaned text, within
+    the 600-character budget. A model-made note that reads as an instruction is skipped."""
+    out: list[tuple[Any, str]] = []
+    used = 0
+    for r in applicable_notes(store, recipient, kind):
+        text = clean_note(str(r["text"]))
+        if text is None or (r["source"] == "model" and looks_like_instruction(text)):
+            continue
+        if used + len(text) + 3 > PROMPT_NOTE_CHARS:
+            break
+        out.append((r, text))
+        used += len(text) + 3
+    return out
+
+
 def draft_context(store: Any, settings: Any, *, recipient: str, kind: str = "") -> StyleContext:
     """Notes and the owner's own earlier replies for one draft. Empty when learning is off,
     and never able to raise: a draft is written without them rather than not at all."""
     try:
         if not learning_enabled(settings):
             return StyleContext()
-        lines: list[str] = []
-        ids: list[int] = []
-        used = 0
-        for r in applicable_notes(store, recipient, kind):
-            text = clean_note(str(r["text"]))
-            if text is None:
-                continue
-            if used + len(text) + 3 > PROMPT_NOTE_CHARS:
-                break
-            lines.append("- " + text)
-            ids.append(int(r["id"]))
-            used += len(text) + 3
+        chosen = usable_notes(store, recipient, kind)
+        lines = ["- " + text for _r, text in chosen]
+        ids = [int(r["id"]) for r, _t in chosen]
         examples = [
             redact(_frame_safe(b)).strip()[:EXAMPLE_CHARS]
             for b in store.learning_recent_sent(str(recipient or "").strip().lower(), EXAMPLE_COUNT)

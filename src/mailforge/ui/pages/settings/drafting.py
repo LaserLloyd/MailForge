@@ -123,9 +123,10 @@ def _where(row: Any) -> str:
 def _learned(ctx: Ctx) -> None:
     store, settings = ctx.store, ctx.settings
     with kit.section("What drafting has learned",
-                     "Notes about how you word replies, worked out on this computer from the replies you "
-                     "change before sending. They go into the next draft. You can turn off, change or delete "
-                     "any of them.", id="drafting-learned"):
+                     "Notes about how you word replies, worked out from the replies you change before sending: "
+                     "by rules on this computer, and, when an AI model is set up, also by the model "
+                     "(those say Model-made, and only short pieces of what you changed, never a whole mail, are "
+                     "sent to it). They go into the next draft. You can turn off, change or delete any of them.", id="drafting-learned"):
         on = dnotes.learning_enabled(settings)
         if not on:
             kit.band("warn", "Learning is off: nothing is being noted and the notes below are not used.",
@@ -183,13 +184,16 @@ def _note_row(ctx: Ctx, r: Any, refresh: Any) -> None:
     ev = int(r["evidence"] or 0)
     if r["source"] == "user" and not r["rule"]:
         bits.append("written by you")
+    elif r["source"] == "model":
+        bits.append(f"made by the AI model from {ev} edit{'s' if ev != 1 else ''}, not by a rule")
     else:
         bits.append(f"from {ev} edit{'s' if ev != 1 else ''}" if ev else "from your edits")
         if r["source"] == "user":
             bits.append("worded by you")
     if int(r["pinned"]):
         bits.append("pinned")
-    badges = () if int(r["enabled"]) else (("idle", "Off"),)
+    badges = (("info", "Model-made"),) if r["source"] == "model" else ()
+    badges += () if int(r["enabled"]) else (("idle", "Off"),)
     with kit.row(str(r["text"]), " · ".join(bits), id=f"note-{nid}", badges=badges, block=True):
         with kit.actions():
             pair_ids = [int(i) for i in json.loads(r["pair_ids"] or "[]")]

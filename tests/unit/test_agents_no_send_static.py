@@ -30,7 +30,7 @@ REMOVED_FUNCTIONS = ("create_send_authorization", "consume_send_authorization",
 
 #: Ops beyond today's 40 bridge ops (the API's routes need them).
 NEW_OPS = {"tag", "state", "file", "move", "notspam", "search", "attachment", "export-taxes",
-           "whoami", "undo"}
+           "whoami", "undo", "style"}
 
 
 def _agent_files() -> list[Path]:

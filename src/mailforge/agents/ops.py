@@ -91,6 +91,7 @@ class Op:
     message_ids: tuple[str, ...] = ()  # payload keys holding message ids
     draft_id: bool = False             # payload carries draft_id
     forbidden: tuple[str, ...] = ()    # payload keys refused outright
+    also: tuple[C, ...] = ()           # other capabilities that open this op as well as ``capability``
 
 
 # ------------------------------------------------------------------ helpers
@@ -688,6 +689,22 @@ def _export_taxes(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     return {"year": year, "mailbox": ctx.mailbox, "rows": len(data.rows), "csv": to_csv(data)}
 
 
+def _style(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
+    """The owner's style notes that apply to one recipient: short lines, never the edits they came
+    from or any sent text. Empty while the learning switch is off."""
+    from ..drafting import notes as dnotes
+
+    recipient = " ".join(str(p.get("recipient") or "").split()).lower()
+    if len(recipient) > 254 or (recipient and ("@" not in recipient or " " in recipient)):
+        raise OpInputError("recipient must be one email address")
+    if not dnotes.learning_enabled(ctx.settings):
+        return {"recipient": recipient, "learning": False, "notes": []}
+    rows = dnotes.usable_notes(ctx.store, recipient)
+    return {"recipient": recipient, "learning": True,
+            "notes": [{"id": int(r["id"]), "scope": r["scope"], "text": text, "source": r["source"],
+                       "pinned": bool(int(r["pinned"]))} for r, text in rows]}
+
+
 def _undo(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     from .undo import undo_action
 
@@ -751,6 +768,7 @@ OPS: dict[str, Op] = {o.name: o for o in (
     Op("edit-draft", C.DRAFT_EDIT, "message", True, _edit_draft, draft_id=True,
        forbidden=_NO_RECIPIENTS),
     Op("withdraw-draft", C.DRAFT_EDIT, "message", True, _withdraw, draft_id=True),
+    Op("style", C.DRAFT_REPLY, "mailbox", False, _style, also=(C.DRAFT_NEW,)),
     # ---- export
     Op("export-taxes", C.EXPORT, "mailbox", True, _export_taxes),
     # ---- own actions

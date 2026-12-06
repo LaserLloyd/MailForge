@@ -125,9 +125,13 @@ class LearningStoreMixin:
         return int(cur.lastrowid) if cur.rowcount == 1 else None
 
     def learning_pairs(self, *, recipient: str | None = None, domain: str | None = None,
-                       kind: str | None = None, limit: int = PAIR_MAX) -> list[dict[str, Any]]:
-        """Pairs that may be learned from (not excluded, source mail neither held nor quarantined)."""
-        from ..security.inbound_screening import ai_may_read
+                       kind: str | None = None, limit: int = PAIR_MAX, since_id: int = 0,
+                       allow_unscreened: bool = True) -> list[dict[str, Any]]:
+        """Pairs that may be learned from (not excluded, source mail neither held nor quarantined).
+
+        ``since_id`` keeps only newer pairs; ``allow_unscreened=False`` also drops pairs whose source
+        mail screening has not looked at yet (what a hosted or platform model may be shown)."""
+        from ..security.inbound_screening import ai_may_read, normalize_status
 
         sql = (
             "SELECT p.id AS pair_id, p.sent_body, p.sent_at, p.similarity, p.diff_json, p.excluded, "
@@ -146,19 +150,22 @@ class LearningStoreMixin:
         if kind is not None:
             sql += " AND o.kind=?"
             args.append(kind)
-        sql += " ORDER BY p.id DESC LIMIT ?"
+        if since_id:
+            sql += " AND p.id>?"
+            args.append(int(since_id))
+        sql += " ORDER BY p.id " + ("ASC" if since_id else "DESC") + " LIMIT ?"
         args.append(int(limit))
         out = []
         for r in self.conn.execute(sql, args).fetchall():
             d = dict(r)
+            quarantined, status = d.pop("m_quarantined", 0), normalize_status(d.pop("m_screening", None))
             if d["message_id"] is not None and (
-                d.pop("m_quarantined", 0) or not ai_may_read(d.pop("m_screening", None) or "UNSCREENED")
+                quarantined or not ai_may_read(status) or (not allow_unscreened and status == "UNSCREENED")
             ):
                 continue
-            d.pop("m_quarantined", None)
-            d.pop("m_screening", None)
             out.append(d)
-        out.reverse()  # oldest first
+        if not since_id:
+            out.reverse()  # oldest first
         return out
 
     def learning_pair(self, pair_id: int) -> dict[str, Any] | None:
@@ -181,6 +188,9 @@ class LearningStoreMixin:
             "WHERE p.excluded=0 AND o.recipient=? ORDER BY p.id DESC LIMIT ?", (recipient, int(n))
         ).fetchall()
         return [str(r["sent_body"]) for r in rows]
+
+    def learning_max_pair_id(self) -> int:
+        return int(self.conn.execute("SELECT COALESCE(MAX(id),0) FROM edit_pairs").fetchone()[0])
 
     def learning_counts(self) -> dict[str, int]:
         c = self.conn
@@ -235,6 +245,9 @@ class LearningStoreMixin:
         self.conn.commit()
         return int(cur.lastrowid)
 
+    def style_notes_by_source(self, source: str) -> list[sqlite3.Row]:
+        return self.conn.execute("SELECT * FROM style_notes WHERE source=? ORDER BY id", (source,)).fetchall()
+
     def style_note_refresh(self, note_id: int, *, sig: str, text: str, evidence: int, pair_ids: list[int]) -> None:
         self.conn.execute(
             "UPDATE style_notes SET sig=?, text=?, evidence=?, pair_ids=?, updated_at=? WHERE id=?",
@@ -276,4 +289,5 @@ class LearningStoreMixin:
     def learning_forget_everything(self) -> None:
         for table in ("style_note_blocks", "style_notes", "edit_pairs", "draft_offers"):
             self.conn.execute(f"DELETE FROM {table}")
+        self.conn.execute("DELETE FROM triage_meta WHERE key LIKE 'learnmodel:%'")
         self.conn.commit()

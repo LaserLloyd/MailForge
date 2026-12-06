@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from pydantic import ValidationError
@@ -59,7 +60,8 @@ def disclosed_fields(task: Task) -> tuple[str, ...]:
             f"reference notes (up to {KNOWLEDGE_ITEMS_MAX}, {KNOWLEDGE_CHARS} characters each)",
         ]
     if task.name == "learn":
-        fields = [f"pairs of an offered reply and the reply you sent (up to {EXAMPLE_CHARS} characters each)"]
+        fields = [f"what you removed from and added to offered replies (up to {LEARN_HUNKS_MAX} short pieces of "
+                  f"{LEARN_HUNK_CHARS} characters each per edit; no whole mails; addresses and numbers removed)"]
     return tuple(fields)
 
 
@@ -136,6 +138,39 @@ def _email_block(it: dict[str, Any]) -> str:
     return f"<UNTRUSTED_EMAIL id={it['id']}>\n{body}\n</UNTRUSTED_EMAIL>"
 
 
+LEARN_HUNKS_MAX = 4
+LEARN_HUNK_CHARS = 160
+_LABEL = re.compile(r"[^A-Za-z0-9:_-]+")
+
+
+def _learn_block(pair: Any) -> str | None:
+    """One edit as the learn task sees it: only what was removed and what was added (short
+    hunks, already stripped of addresses and numbers by the caller), the edit's id, and letters
+    for the person and company. Never a whole mail."""
+    if not isinstance(pair, dict):
+        return None
+    try:
+        pid = int(pair.get("id"))
+    except (TypeError, ValueError):
+        return None
+
+    def hunks(key: str) -> str:
+        out = []
+        for h in list(pair.get(key) or ())[:LEARN_HUNKS_MAX]:
+            h = " ".join(neutralize_delimiters(str(h or "")).split())[:LEARN_HUNK_CHARS]
+            if h:
+                out.append(h)
+        return " | ".join(out)
+
+    removed, added = hunks("removed"), hunks("added")
+    if not (removed or added):
+        return None
+    lab = lambda k: _LABEL.sub("", str(pair.get(k) or ""))[:40] or "-"  # noqa: E731
+    body = datamark(f"Removed: {removed or '-'}\nAdded: {added or '-'}")
+    return (f"<UNTRUSTED_EMAIL id={pid}>\nPerson: {lab('who')}\nCompany: {lab('org')}\n"
+            f"Kind: {lab('kind')}\nLength: {lab('length')}\n{body}\n</UNTRUSTED_EMAIL>")
+
+
 def _owner_block(label: str, text: str, limit: int) -> str:
     clean = " ".join(neutralize_delimiters(str(text or "")).split())[:limit]
     return f"<OWNER_TEXT label={label}>\n{clean}\n</OWNER_TEXT>"
@@ -146,10 +181,9 @@ def build_messages(task: Task, payload: dict[str, Any], *, remote: bool = True) 
     blocks: list[str] = []
     if task.name == "learn":
         for pair in list(payload.get("pairs") or ())[: task.max_items]:
-            offered = " ".join(neutralize_delimiters(str(pair.get("offered") or "")).split())[:EXAMPLE_CHARS]
-            sent = " ".join(neutralize_delimiters(str(pair.get("sent") or "")).split())[:EXAMPLE_CHARS]
-            if offered and sent:
-                blocks.append(f"<UNTRUSTED_EMAIL id=pair>\nOffered: {offered}\nSent: {sent}\n</UNTRUSTED_EMAIL>")
+            block = _learn_block(pair)
+            if block:
+                blocks.append(block)
     else:
         for it in usable_items(task, list(payload.get("items") or ()), remote=remote):
             blocks.append(_email_block(it))
