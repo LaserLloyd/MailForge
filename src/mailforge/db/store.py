@@ -19,6 +19,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .triage_store import TriageStoreMixin
 from ..security.inbound_screening import (
     AI_READABLE_STATUSES,
     INBOX_HIDDEN_STATUSES,
@@ -113,7 +114,7 @@ def default_site_id() -> str:
 _AUDIT_APPEND_LOCK = threading.Lock()
 
 
-class Store:
+class Store(TriageStoreMixin):
     def __init__(self, db_path: str | Path):
         self.db_path = Path(os.path.expanduser(os.path.expandvars(str(db_path)))).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,6 +168,7 @@ class Store:
         )
         self._ensure_site_capacity()
         self._seed_response_templates()
+        self._init_triage_schema()
         if self.vec_enabled:
             self.conn.execute(
                 f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_embeddings "
@@ -1250,6 +1252,21 @@ class Store:
                 "screening_source='USER' WHERE id=?",
                 (normalized, reason, int(message_id)),
             )
+            if normalized == "SPAM" and not str(actor or "").startswith("agent:"):
+                self.set_triage_state([int(message_id)], "done", commit=False)
+                self.conn.execute(
+                    "INSERT INTO message_tags(message_id,tag,confidence,source,reason,removed,"
+                    "created_at) VALUES(?,'spam',1.0,'user','marked spam by you',0,?) "
+                    "ON CONFLICT(message_id,tag) DO UPDATE SET confidence=1.0,source='user',"
+                    "reason=excluded.reason,removed=0",
+                    (int(message_id), now),
+                )
+            elif normalized == "CONTENT" and not str(actor or "").startswith("agent:"):
+                self.conn.execute(
+                    "UPDATE message_tags SET removed=1, source='user', reason='not spam (you)' "
+                    "WHERE message_id=? AND tag='spam'",
+                    (int(message_id),),
+                )
             if normalized != "CONTENT":
                 # An agent's flag must not kill a reply the owner has started
                 # (state DRAFT); only a human mark does.
@@ -1605,6 +1622,8 @@ class Store:
             f"WHERE id IN ({placeholders})",
             (1 if seen else 0, *ids),
         )
+        # New -> Later on open; marking unread puts it back in New.
+        self._states_after_seen(ids, bool(seen))
         self.conn.commit()
         self._poke_seen_sync()
         return int(cur.rowcount)
@@ -1636,7 +1655,10 @@ class Store:
             "AND received_at<=?)",
             (int(message_id), src["account_id"], src["thread_id"], src["received_at"] or ""),
         ).fetchall()
-        return self.mark_messages_seen([int(r["id"]) for r in rows], True)
+        ids = [int(r["id"]) for r in rows]
+        changed = self.mark_messages_seen(ids, True)
+        self.set_triage_state(ids, "done")  # replied to = decided
+        return changed
 
     # ----- read-state sync with the IMAP server (mail/seen_sync.py) -----
     def pending_seen_rows(self, account_id: int, folder: str, limit: int = 500) -> list[sqlite3.Row]:
@@ -1676,7 +1698,9 @@ class Store:
             chunk = uids[i : i + 500]
             ph = ",".join("?" for _ in chunk)
             cur = self.conn.execute(
-                "UPDATE messages SET seen=1 WHERE account_id=? AND folder=? AND seen=0 "
+                "UPDATE messages SET seen=1, "
+                "triage_state=CASE WHEN triage_state='new' THEN 'later' ELSE triage_state END "
+                "WHERE account_id=? AND folder=? AND seen=0 "
                 f"AND seen_sync_pending=0 AND uid IN ({ph})",
                 (int(account_id), folder, *chunk),
             )
@@ -1696,11 +1720,17 @@ class Store:
             return 0
         placeholders = ",".join("?" for _ in ids)
         if archived:
-            sql = f"UPDATE messages SET archived=1,trashed=0 WHERE id IN ({placeholders})"
-            params: tuple[Any, ...] = tuple(ids)
+            sql = (
+                "UPDATE messages SET archived=1,trashed=0,triage_state='done',state_at=? "
+                f"WHERE id IN ({placeholders})"
+            )
+            params: tuple[Any, ...] = (_now(), *ids)
         else:
-            sql = f"UPDATE messages SET archived=0 WHERE id IN ({placeholders})"
-            params = tuple(ids)
+            sql = (
+                "UPDATE messages SET archived=0,triage_state='later',state_at=? "
+                f"WHERE id IN ({placeholders})"
+            )
+            params = (_now(), *ids)
         cur = self.conn.execute(sql, params)
         self.conn.commit()
         return int(cur.rowcount)
@@ -1717,13 +1747,14 @@ class Store:
             # trashed_at starts the retention clock (security.trash_retention_days);
             # COALESCE so re-deleting an already-deleted message does not restart it.
             sql = (
-                "UPDATE messages SET trashed=1,archived=0,trashed_at=COALESCE(trashed_at,?) "
-                f"WHERE id IN ({placeholders})"
+                "UPDATE messages SET trashed=1,archived=0,trashed_at=COALESCE(trashed_at,?),"
+                f"triage_state='done' WHERE id IN ({placeholders})"
             )
             params: tuple[Any, ...] = (_now(), *ids)
         else:
             sql = (
-                "UPDATE messages SET trashed=0,trashed_at=NULL "
+                "UPDATE messages SET trashed=0,trashed_at=NULL,"
+                "triage_state=CASE WHEN triage_state='done' THEN 'later' ELSE triage_state END "
                 f"WHERE id IN ({placeholders})"
             )
             params = tuple(ids)
@@ -1823,6 +1854,8 @@ class Store:
                 f"WHERE id IN ({placeholders}) AND purged_at IS NULL",
                 (_now(), *ids),
             )
+            # The search index and extracted facts are copies of the content too.
+            self.unindex_messages(ids)
             # Same transaction: no open draft may outlive its source.
             self._retire_drafts_of_purged(ids)
             self.conn.commit()

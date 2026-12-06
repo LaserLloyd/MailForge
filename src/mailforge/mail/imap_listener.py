@@ -105,6 +105,15 @@ def _parse_msgid_list(value: str | None) -> list[str]:
     return re.findall(r"<[^>]+>", value)
 
 
+def _unsubscribe_target(value: str | None) -> str:
+    """The first https or mailto target of a List-Unsubscribe header, for the
+    person to open themselves (MailForge never follows or sends it)."""
+    for part in re.findall(r"<([^<>\s]{1,500})>", str(value or "")):
+        if part.lower().startswith(("https://", "mailto:")):
+            return part
+    return ""
+
+
 def compute_thread_id(
     message_id: str | None,
     in_reply_to: str | None,
@@ -661,6 +670,15 @@ class IMAPListener:
                 "POTENTIAL_ISSUE", f"screening failed ({type(e).__name__}); held for review"
             )
 
+        # A message MailForge itself is moving into this folder (restore, undo
+        # of a filing) is the same mail, not new mail: point the stored row at
+        # its new UID instead of ingesting a duplicate.
+        if msg.uid and message_id:
+            moved = self.store.find_moved_row(self._account_id, folder, message_id)
+            if moved is not None:
+                self.store.relocate_message(moved, folder, int(msg.uid))
+                return False
+
         message_pk = self.store.insert_message(
             account_id=self._account_id,
             folder=folder,
@@ -740,6 +758,16 @@ class IMAPListener:
             self._save_attachments(msg, message_pk)
         except Exception:  # noqa: BLE001 — attachment failure must not block mail
             log.exception("Attachment persistence failed for msg %d", message_pk)
+
+        try:
+            unsubscribe = _unsubscribe_target(_h("list-unsubscribe"))
+            if unsubscribe:
+                self.store.conn.execute(
+                    "UPDATE messages SET unsubscribe=? WHERE id=?", (unsubscribe, message_pk)
+                )
+            self.store.on_ingested(message_pk)
+        except Exception:  # noqa: BLE001 — tags and search are extras; mail is stored
+            log.exception("Triage indexing failed for msg %d", message_pk)
 
         log.info(
             "Ingested '%s' uid=%s msg=%d thread=%s links=%d notify=%s",
