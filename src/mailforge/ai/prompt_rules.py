@@ -100,6 +100,34 @@ def usable_items(task: Task, items: list[dict[str, Any]], *, remote: bool = True
     return out
 
 
+def sent_ids(task: Task, payload: dict[str, Any], remote: bool = True) -> set[Any] | None:
+    """The ids of the mails a call sends (None for a task with no per-mail ids)."""
+    if task.name in ("learn", "draft"):
+        return None
+    return {it.get("id") for it in usable_items(task, list(payload.get("items") or ()), remote=remote)}
+
+
+def restrict_to_sent_ids(task: Task, data: dict[str, Any] | None, sent: set[Any] | None) -> dict[str, Any] | None:
+    """Drop answers about mail that was not sent (an id the model made up) and
+    repeated ids. When nothing is left of a non-empty answer, it is no result."""
+    if data is None or sent is None or not isinstance(data.get("items"), list):
+        return data
+    seen: set[Any] = set()
+    kept = []
+    for entry in data["items"]:
+        ident = entry.get("id") if isinstance(entry, dict) else None
+        if ident not in sent or ident in seen:
+            continue
+        seen.add(ident)
+        kept.append(entry)
+    if len(kept) != len(data["items"]):
+        log.warning("ai task %s: dropped %d answer(s) about mail that was not sent or was repeated",
+                    task.name, len(data["items"]) - len(kept))
+    if data["items"] and not kept:
+        return None
+    return dict(data, items=kept)
+
+
 def _email_block(it: dict[str, Any]) -> str:
     body = datamark(
         f"From: {it['from']}\nSubject: {it['subject']}\n"

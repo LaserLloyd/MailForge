@@ -159,7 +159,23 @@ class LLMSettings(BaseModel):
     fallback_to_local: bool = True
 
 
-class AiLocal(BaseModel):
+class _WarnsOnUnknown(BaseModel):
+    """A key the model does not know is logged (its name, never its value) and
+    ignored: a typo in ``[ai]`` must not silently leave a setting at its default."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _log_unknown_keys(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            unknown = sorted(str(k) for k in data if k not in cls.model_fields)
+            if unknown:
+                logging.getLogger("mailforge.config").warning(
+                    "config: unknown key(s) in %s ignored: %s", cls.__name__, ", ".join(unknown)
+                )
+        return data
+
+
+class AiLocal(_WarnsOnUnknown):
     """``[ai.local]``: any OpenAI-compatible server on this machine or network."""
 
     base_url: str = "http://localhost:1234/v1"
@@ -168,7 +184,7 @@ class AiLocal(BaseModel):
     key_env: str = "MAILFORGE_LLM_API_KEY"
 
 
-class AiHosted(BaseModel):
+class AiHosted(_WarnsOnUnknown):
     """``[ai.hosted]``: a provider's API (a key or a subscription).
 
     ``kind = "openai"`` speaks the OpenAI chat format, ``"anthropic"`` the
@@ -187,7 +203,7 @@ class AiHosted(BaseModel):
     price_out_per_1m: float | None = None
 
 
-class AiPlatform(BaseModel):
+class AiPlatform(_WarnsOnUnknown):
     """``[ai.platform]``: an agent platform's OpenAI-compatible endpoint."""
 
     base_url: str = ""
@@ -195,7 +211,7 @@ class AiPlatform(BaseModel):
     key_env: str = "MAILFORGE_PLATFORM_API_KEY"
 
 
-class AiFeatures(BaseModel):
+class AiFeatures(_WarnsOnUnknown):
     tags: bool = True
     needs: bool = True
     summaries: bool = False
@@ -204,7 +220,7 @@ class AiFeatures(BaseModel):
     translation: bool = True
 
 
-class AiSettings(BaseModel):
+class AiSettings(_WarnsOnUnknown):
     """Table ``[ai]``: ONE setting with four levels (see ``mailforge/ai``).
 
     ``none`` = no model anywhere (rules only); ``local`` = a model server of

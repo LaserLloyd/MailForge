@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -22,10 +23,13 @@ from .base import (
     TaskResult,
     TestResult,
 )
-from .prompt_rules import build_messages, disclosed_fields, validate_output
+from .prompt_rules import build_messages, disclosed_fields, restrict_to_sent_ids, sent_ids, validate_output
 from .tasks import get_task
 
 log = logging.getLogger(__name__)
+
+#: A model answer is never this big; a server that sends more is cut off.
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 #: A fictional mail for the connection test. Nothing real is ever sent by Test.
 FICTIONAL_MAIL = {
@@ -136,13 +140,21 @@ class HttpBackend:
     async def _post_json(self, url: str, body: dict[str, Any], headers: dict[str, str]) -> Any:
         """POST and return the parsed JSON answer; HTTP and provider-body errors
         become the matching :class:`BackendError`."""
+        chunks: list[bytes] = []
+        size = 0
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(url, json=body, headers=headers)
+            async with client.stream("POST", url, json=body, headers=headers) as resp:
+                async for chunk in resp.aiter_bytes():
+                    size += len(chunk)
+                    if size > MAX_RESPONSE_BYTES:
+                        raise BackendError("the answer is too large", resp.status_code)
+                    chunks.append(chunk)
+        raw = b"".join(chunks)
         try:
-            parsed = resp.json()
-        except ValueError:
+            parsed = json.loads(raw.decode("utf-8"))
+        except ValueError:  # includes bad UTF-8
             parsed = None
-        err = map_status(resp.status_code, parsed if parsed is not None else resp.text[:200])
+        err = map_status(resp.status_code, parsed if parsed is not None else raw[:200].decode('utf-8', 'replace'))
         if err is not None:
             raise err
         if parsed is None:
@@ -156,6 +168,7 @@ class HttpBackend:
         messages = build_messages(task, payload, remote=self.remote)
         if messages is None:
             return TaskResult(None, "nothing_to_send", self.name, self.model)
+        sent = sent_ids(task, payload, self.remote)
         calls = 0
         last = "invalid"
         for attempt in (0, 1):  # one retry, only for an answer that fails the schema
@@ -178,7 +191,7 @@ class HttpBackend:
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
                 log.warning("ai backend %s: %s", self.name, type(exc).__name__)
                 return TaskResult(None, "unavailable", self.name, self.model, type(exc).__name__, calls)
-            data = validate_output(task, text)
+            data = restrict_to_sent_ids(task, validate_output(task, text), sent)
             if data is not None:
                 return TaskResult(data, "ok", self.name, self.model, "", calls)
             last = "invalid"

@@ -306,3 +306,58 @@ def test_answer_is_content_only_and_caps_leave_room_for_thinking():
         srv.push("/v1/chat/completions", 200, ok)
         assert run(_oa(srv.url, "hosted").run(task, {"items": [MAIL]})).ok
         assert srv.requests[-1]["body"]["max_tokens"] >= 2000
+
+
+# 10 -----------------------------------------------------------------------
+def test_response_size_is_capped():
+    from mailforge.ai import _http
+    from mailforge.ai.tasks import get_task
+
+    assert _http.MAX_RESPONSE_BYTES == 4 * 1024 * 1024
+    with FakeAI() as srv:
+        huge = {"choices": [{"message": {"content": "x" * (_http.MAX_RESPONSE_BYTES + 10)}}]}
+        srv.push("/v1/chat/completions", 200, huge)
+        res = run(_oa(srv.url, "hosted").run(get_task("needs"), {"items": [MAIL]}))
+        assert res.data is None and res.reason == "unavailable" and "large" in res.detail
+        srv.push("/v1/chat/completions", 200, openai_answer(NEEDS_OK))
+        assert run(_oa(srv.url, "hosted").run(get_task("needs"), {"items": [MAIL]})).ok
+
+
+def test_returned_ids_must_be_ids_that_were_sent():
+    from mailforge.ai.tasks import get_task
+
+    two = [dict(MAIL, id=7), dict(MAIL, id=8)]
+    answer = {"items": [
+        {"id": 7, "label": "pay", "confidence": 0.9, "reason": ""},
+        {"id": 999, "label": "junk", "confidence": 0.9, "reason": "invented"},
+        {"id": 7, "label": "fyi", "confidence": 0.9, "reason": "duplicate"},
+        {"id": 8, "label": "reply", "confidence": 0.9, "reason": ""},
+    ]}
+    with FakeAI() as srv:
+        srv.push("/v1/chat/completions", 200, openai_answer(answer))
+        res = run(_oa(srv.url, "hosted").run(get_task("needs"), {"items": two}))
+        assert res.ok
+        assert [(i["id"], i["label"]) for i in res.data["items"]] == [(7, "pay"), (8, "reply")]
+        # nothing the model said refers to a sent mail: no result
+        srv.push("/v1/chat/completions", 200, openai_answer({"items": [{"id": 5, "label": "pay", "confidence": 0.9}]}))
+        srv.push("/v1/chat/completions", 200, openai_answer({"items": [{"id": 5, "label": "pay", "confidence": 0.9}]}))
+        res = run(_oa(srv.url, "hosted").run(get_task("needs"), {"items": two}))
+        assert res.data is None and res.reason == "invalid"
+
+
+def test_unknown_ai_keys_are_logged_not_silently_ignored(caplog):
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="mailforge.config")
+    ai = AiSettings.model_validate({
+        "backend": "local", "bakend_typo": 1,
+        "hosted": {"model": "m", "modle": "x", "secret_looking": "do-not-print-this-value"},
+        "features": {"tagz": True},
+    })
+    assert ai.backend == "local"  # still read, the unknown keys ignored
+    text = caplog.text
+    assert "bakend_typo" in text and "modle" in text and "tagz" in text and "secret_looking" in text
+    assert "do-not-print-this-value" not in text  # key names only, never values
+    caplog.clear()
+    AiSettings.model_validate({"backend": "none"})
+    assert caplog.text == ""
