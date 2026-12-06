@@ -585,5 +585,62 @@
 
 /* A sub-page hosts a page that was built before the standard: give it the pane's gutter. */
 #mf-settings .mf-pane--wide { padding-inline: var(--mf-gutter); box-sizing: border-box; }
-#mf-settings .mf-pane--wide > :not(.mf-back, .mf-pane-title) { margin-inline: 0; max-width: none; }
+/* (the extra class out-ranks the pane's own margin rules, so a hosted page lines up with its title) */
+#mf-settings .mf-pane.mf-pane--wide > :not(.mf-back, .mf-pane-title, .dev-group, .set-band) { margin-inline: 0; max-width: none; box-sizing: border-box; }
+#mf-settings .mf-pane.mf-pane--wide > :is(.w-full, .nicegui-row, .nicegui-column) { width: 100%; }
 #mf-settings .mf-pane--wide :is(.mf-back, .mf-pane-title) { margin-inline: 0; }
+
+/* Cards one after another in a section (one per mailbox) keep a gap between them. */
+#mf-settings .mf-pane .dev-group > .ui-settings + .ui-settings { margin-top: var(--space-3); }
+/* An Advanced drop-down at the end of a card does not sit on the card's edge. */
+#mf-settings .mf-pane .ui-settings > details { margin: var(--space-2) var(--space-3) var(--space-3); }
+
+/* ---- Agents: the permission grid, the one-time key, the activity filters -------------- */
+#mf-settings .mf-grid { --mf-colw: 6.5rem; }
+#mf-settings .mf-pane .mf-grid > :is(.mf-grid-head, .mf-grid-row) {
+  display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--mf-cols, 1), var(--mf-colw));
+  align-items: center; gap: var(--space-1) var(--space-3);
+}
+#mf-settings .mf-pane .mf-grid > .mf-grid-head {
+  padding: var(--space-2) var(--space-4); color: var(--text-secondary);
+  font-size: var(--fs-micro); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase;
+}
+#mf-settings .mf-pane .mf-grid .mf-grid-col { text-align: center; overflow-wrap: anywhere; }
+#mf-settings .mf-pane .mf-grid > h4.mf-grid-group {
+  margin: 0; padding: var(--space-3) var(--space-4) var(--space-1); background: var(--surface-3);
+  color: var(--text-secondary); font-size: var(--fs-micro); font-weight: var(--fw-bold);
+  letter-spacing: .06em; text-transform: uppercase;
+}
+#mf-settings .mf-pane .mf-grid .mf-grid-cell {
+  display: flex; align-items: center; justify-content: center; gap: var(--space-2);
+  min-height: 32px; cursor: pointer;
+}
+@media (pointer: coarse) { #mf-settings .mf-pane .mf-grid .mf-grid-cell { min-height: 44px; } }
+#mf-settings .mf-pane .mf-grid .mf-grid-cellname {
+  position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+#mf-settings .mf-pane .mf-grid .mf-grid-row > .ui-setting__text { flex: none; }
+#mf-settings .mf-pane .mf-grid .mf-tick-warn {
+  margin: var(--space-1) 0 0; color: var(--warning-text); font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold); line-height: var(--lh-snug);
+}
+#mf-settings .mf-pane .mf-grid .mf-tick-warn::before { content: "Careful: "; }
+#mf-settings .mf-pane .mf-grid .mf-tick-warn[hidden], #mf-settings .mf-pane .mf-grid .mf-tick-warn.hidden { display: none; }
+@media (max-width: 48rem) {
+  /* A phone: each row is a card; every box says which mailbox it is for. */
+  #mf-settings .mf-pane .mf-grid > .mf-grid-head { display: none; }
+  #mf-settings .mf-pane .mf-grid > .mf-grid-row { display: block; }
+  #mf-settings .mf-pane .mf-grid .mf-grid-cell { display: flex; justify-content: flex-start; margin-top: var(--space-1); }
+  #mf-settings .mf-pane .mf-grid .mf-grid-cellname {
+    position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; white-space: normal;
+    font-size: var(--fs-sm); color: var(--text-primary);
+  }
+}
+#mf-settings .mf-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+#mf-settings .mf-filter {
+  display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 0 var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--text-secondary);
+  font-size: var(--fs-sm); text-decoration: none;
+}
+#mf-settings .mf-filter[aria-current="true"] { border-color: var(--accent); color: var(--text-primary); }
+#mf-settings .mf-filter:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

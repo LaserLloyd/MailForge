@@ -35,6 +35,7 @@ _VIEW_LABELS: dict[str, str] = {
     "drafted": "AI drafted",
     "quarantined": "Quarantined",
     "review": "Questionable",
+    "agents": "Changed by agents",
     "spam": "Filtered spam",
     "archived": "Saved",
     "trash": "Trash",
@@ -775,6 +776,10 @@ def _message_reader(
         archived=archived, trashed=trashed, screening_status=screening_status,
     )
 
+    from ..agent_history import render_history
+
+    render_history(store, settings, int(message_id))
+
     if quarantined:
         with (
             ui.card().classes("w-full bb-card").style("padding: 12px; border-color: var(--danger-text)")
@@ -1069,6 +1074,18 @@ def render(
         if int(n) > 0 and t not in _VIEW_COVERED_TAGS
     }
 
+    # ---- what agents changed (only shown when there is something)
+    from ...agents import store as _astore
+
+    try:
+        agent_changes = _astore.changed_by_agents(store)
+        agent_moved = _astore.moved_out_of_new(store)
+    except Exception as e:  # noqa: BLE001 - agents are optional; the inbox must still open
+        log.warning("agent change lookup failed: %s", e)
+        agent_changes, agent_moved = {}, []
+    agent_count = len(store.list_received(  # type: ignore[attr-defined]
+        limit=1000, id_in=agent_moved, everywhere=True, account_name=account or None)) if agent_moved else 0
+
     # ---- toolbar: compose, search, mailbox
     with ui.row().classes("w-full items-center bb-toolbar bb-mail-filters"):
         ui.button("Compose", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
@@ -1105,6 +1122,7 @@ def render(
         found=found_count,
         url=lambda **c: _current_url(q="", **c),
         legacy_tags=legacy_tags,
+        agents_changed=agent_count,
     )
 
     # ---- the rows for this view
@@ -1122,6 +1140,10 @@ def render(
         if filter == "found":
             return list(store.list_received(  # type: ignore[attr-defined]
                 limit=page_size, offset=page * page_size, found_in_trash=True, **common))
+        if filter == "agents":  # in every view: inbox, Saved, Spam and Trash alike
+            return list(store.list_received(  # type: ignore[attr-defined]
+                limit=page_size, offset=page * page_size, everywhere=True,
+                **{**common, "id_in": agent_moved if id_in is None else [i for i in agent_moved if i in id_in]}))
         if triage_tag:
             return list(store.list_received(  # type: ignore[attr-defined]
                 limit=page_size, offset=page * page_size, triage_tag=triage_tag,
@@ -1683,6 +1705,8 @@ def render(
                     if _value(row, "screening_status") == "FILED" else "",
                     time_text=_short_time(_value(row, "received_at")),
                     copy_address=theme.copyable_address,
+                    agent_label=_astore.row_chip_text(store, agent_changes[row_id])
+                    if row_id in agent_changes else "",
                 )
                 row_elements[row_id] = el
                 dots[row_id] = dot

@@ -237,7 +237,9 @@ def _field(tag: str, control_id: str, *, type_: str | None = None, value: Any = 
            **extra: Any) -> Any:
     el = ui.element(tag).classes(classes)
     _props(el, id=control_id, type=type_, placeholder=placeholder, aria_label=label or None, **extra)
-    if value is not None:
+    # An empty value is left out of the props on purpose: the browser re-applies a bound value on
+    # every re-render, which would wipe what a person has typed into an empty field.
+    if value is not None and value != "":
         el._props["value"] = value
         el.update()
     return el
@@ -416,8 +418,9 @@ def choices(name: str, legend: str, options: list[tuple[str, str, str]], value: 
 
 
 def checks(name: str, legend: str, options: dict[str, str], selected: set[str],
-           on_change: Callable[[list[str]], None]) -> Any:
-    """A checkbox list; every tick calls ``on_change(all ticked values)``."""
+           on_change: Callable[[list[str]], None] | None = None) -> Any:
+    """A checkbox list; every tick calls ``on_change(all ticked values)`` (none: a form field
+    read later by :class:`Form`)."""
     chosen = set(selected)
     grp = ui.element("div").classes("set-checks")
     _props(grp, role="group", aria_label=legend)
@@ -431,11 +434,92 @@ def checks(name: str, legend: str, options: dict[str, str], selected: set[str],
 
                 def commit(args: dict, k: str = key) -> None:
                     (chosen.add if args.get("checked") else chosen.discard)(k)
-                    on_change([x for x in options if x in chosen])
+                    if on_change is not None:
+                        on_change([x for x in options if x in chosen])
 
-                _on_commit(box, commit)
+                if on_change is not None:
+                    _on_commit(box, commit)
                 _tag(text, "span")
     return grp
+
+
+@dataclass
+class GridRow:
+    """One row of a tick grid: what it lets an agent do, which columns are ticked."""
+
+    key: str
+    label: str
+    hint: str = ""
+    warn: str = ""            # shown while any column of the row is ticked
+    ticked: set[str] | None = None
+    locked: str = ""          # a reason: the row stays visible but cannot be ticked here
+
+
+def tick_grid(name: str, legend: str, columns: list[tuple[str, str]],
+              groups: list[tuple[str, list[GridRow]]],
+              on_tick: Callable[[str, str, bool], None]) -> Any:
+    """A permission grid: rows are things to allow, columns are places (mailboxes).
+
+    Every tick saves by itself: ``on_tick(column key, row key, ticked)`` raises
+    :class:`SaveError` to refuse, and the box goes back with the reason beside the row (rule 6).
+    A row with a ``warn`` text shows it while any of its boxes is ticked. On a phone each row
+    becomes a card whose boxes carry the column's name.
+    """
+    grid = ui.element("div").classes("ui-settings mf-grid")
+    _props(grid, role="group", aria_label=legend, id=name, data_cols=len(columns))
+    grid.style(f"--mf-cols: {len(columns)}")
+    with grid:
+        with ui.element("div").classes("mf-grid-head"):
+            _tag("", "span")
+            for _key, text in columns:
+                _tag(text, "span", "mf-grid-col")
+        for title, rows in groups:
+            _tag(title, "h4", "set-card-title", "mf-grid-group")
+            for r in rows:
+                ticked = {k for k in (r.ticked or set())}
+                rid = f"{name}-{r.key}"
+                line = ui.element("div").classes("ui-setting mf-grid-row")
+                _props(line, id=rid)
+                with line:
+                    with ui.element("div").classes("ui-setting__text"):
+                        with ui.element("div").classes("ui-setting__label"):
+                            _tag(r.label, "span")
+                            if r.locked:
+                                pill("idle", r.locked)
+                        if r.hint:
+                            _tag(r.hint, "p", "ui-setting__desc")
+                        warn = _tag(r.warn, "p", "mf-tick-warn", role="note", id=f"{rid}-warn") if r.warn else None
+                        if warn is not None and not ticked:
+                            warn.set_visibility(False)
+                        res = result(id=f"{rid}-result")
+                    for i, (ckey, ctext) in enumerate(columns):
+                        cid = f"{rid}-c{i}"
+                        cell = ui.element("label").classes("mf-grid-cell")
+                        with cell:
+                            box = ui.element("input").classes("ui-checkbox")
+                            _props(box, type="checkbox", id=cid, name=name, value=f"{ckey}|{r.key}",
+                                   aria_label=f"{r.label}: {ctext}", disabled=bool(r.locked))
+                            box._props["checked"] = ckey in ticked
+                            box.update()
+                            _tag(ctext, "span", "mf-grid-cellname")
+
+                            def commit(args: dict, ck: str = ckey, row: GridRow = r, bid: str = cid,
+                                       rres: Any = res, rwarn: Any = warn, state: set[str] = ticked) -> None:
+                                new = bool(args.get("checked"))
+                                old = ck in state
+                                if new == old:
+                                    return
+
+                                def after() -> None:
+                                    (state.add if new else state.discard)(ck)
+                                    if rwarn is not None:
+                                        rwarn.set_visibility(bool(state))
+
+                                _run_save(rres, bid, "checked", old, lambda: on_tick(ck, row.key, new), after)
+
+                            if not r.locked:
+                                _on_commit(box, commit)
+    return grid
 
 
 def button(text: str, kind: str = "secondary", *, on_click: Callable[..., Any] | None = None,
@@ -499,12 +583,19 @@ class Form:
         self._fields[key] = (f"{self.prefix}-{key}", "radio")
         return grp
 
+    def checks(self, key: str, legend: str, options: dict[str, str], selected: set[str] | None = None) -> Any:
+        """A list of tick boxes; ``values()`` gives the ticked option keys."""
+        grp = checks(f"{self.prefix}-{key}", legend, options, set(selected or ()))
+        self._fields[key] = (f"{self.prefix}-{key}", "checks")
+        return grp
+
     async def values(self) -> dict[str, Any]:
         spec = {k: list(v) for k, v in self._fields.items()}
         js = (
             "(function(spec){var out={};for(var k in spec){var id=spec[k][0],kind=spec[k][1];"
             "if(kind==='radio'){var r=document.querySelector('input[name='+JSON.stringify(id)+']:checked');"
-            "out[k]=r?r.value:'';}else{var e=document.getElementById(id);"
+            "out[k]=r?r.value:'';}else if(kind==='checks'){out[k]=Array.prototype.map.call("
+            "document.querySelectorAll('input[name='+JSON.stringify(id)+']:checked'),function(e){return e.value;});}else{var e=document.getElementById(id);"
             "out[k]=!e?'':(kind==='check'?e.checked:e.value);}}return out;})("
             + json.dumps(spec) + ")"
         )

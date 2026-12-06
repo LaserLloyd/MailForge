@@ -493,6 +493,7 @@ a { color: var(--text-link); }
 .mf-chip--money { background: var(--success-subtle); border-color: var(--success-border); color: var(--success-text); }
 .mf-chip--due { background: var(--warning-subtle); border-color: var(--warning-border); color: var(--warning-text); }
 .mf-chip--spam { background: var(--danger-subtle); border-color: var(--danger-border); color: var(--danger-text); }
+.mf-chip--agent { background: var(--info-subtle); border-color: var(--info-border); color: var(--info-text); }
 .mf-acct { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-tertiary);
   border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); padding: 0 6px; white-space: nowrap; }
 .mf-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex-shrink: 0; margin-top: 6px; }

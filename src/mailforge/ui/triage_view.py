@@ -124,6 +124,7 @@ def view_tabs(
     found: int,
     url: Callable[..., str],
     legacy_tags: dict[str, str] | None = None,
+    agents_changed: int = 0,
 ) -> None:
     """Views as tabs (New · Later · Done · Saved · Spam · Trash), then the main
     tag chips with counts, then "More" for every other tag and older view."""
@@ -147,6 +148,14 @@ def view_tabs(
                 ui.label("Found in Trash")
                 ui.html(f'<span class="mf-count">{int(found)}</span>')
             b.tooltip("Receipts and payments found in your provider's Trash: review them")
+        if agents_changed:  # only when an agent took mail out of New in the last 7 days
+            on = current == "agents"
+            with ui.button(on_click=lambda: ui.navigate.to(url(filter="agents", tag=""))).props(
+                "flat no-caps dense" + (' aria-selected="true"' if on else "")
+            ).classes("mf-tab" + (" mf-tab--on" if on else "")) as b:
+                ui.label("Changed by agents")
+                ui.html(f'<span class="mf-count">{int(agents_changed)}</span>')
+            b.tooltip("Mail an agent moved out of New in the last 7 days, wherever it is now")
     with ui.row().classes("w-full items-center mf-tabs"):
         for key in MAIN_TAGS:
             n = int(tag_totals.get(key, 0))
@@ -237,6 +246,7 @@ def mail_row(
     rule_label: str = "",
     time_text: str = "",
     copy_address: Callable[..., Any] | None = None,
+    agent_label: str = "",
 ) -> tuple[Any, Any, Any]:
     """One message row. Returns ``(row element, checkbox, dot)``."""
     mid = int(_v(row, "id"))
@@ -283,6 +293,10 @@ def mail_row(
                             f'@ {escape(str(_v(row, "account_name") or ""))}</span>')
                     for label, cls, tip in row_chips(tags, row, rule_label):
                         ui.html(f'<span class="{cls}" title="{escape(tip)}">{escape(label)}</span>')
+                    if agent_label:
+                        ui.html(f'<span class="mf-chip mf-chip--agent" data-agent-chip="1" '
+                                f'title="An agent changed this mail in the last 7 days. Open it to see '
+                                f'what and to undo.">{escape(agent_label)}</span>')
                     if int(_v(row, "has_attachments", 0) or 0):
                         ui.icon("attach_file", size="14px").style(
                             "color: var(--text-tertiary)").tooltip("Has attachments")

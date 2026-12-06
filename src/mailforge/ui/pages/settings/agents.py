@@ -1,0 +1,541 @@
+"""Settings > Agents and permissions: who may read or sort your mail, and what each may do.
+
+Everything here changes things only from the owner's signed-in session: the page is served
+after the sign-in gate, and the handlers below are closures of that page. There is no API
+route, agent call or bridge op that reaches the functions they call (pinned by
+``test_grid_change_is_owner_session_only``).
+
+An agent can never send mail: there is no capability, tick or button for it anywhere.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from urllib.parse import quote
+
+from nicegui import ui
+
+from ....agents import gate as agate
+from ....agents import store as astore
+from ....agents.capabilities import LABELS, PRESETS, Capability
+from ....agents.keys import issue_key, revoke_key, rotate_key
+from ....agents.limits import DEFAULTS as LIMIT_DEFAULTS
+from ....agents.limits import effective
+from ... import settings_kit as kit
+from ._ctx import Ctx
+
+log = logging.getLogger(__name__)
+
+TITLE = "Agents and permissions"
+ICON = "smart_toy"
+INTRO = ("Agents are programs, such as an assistant, that read or sort your mail for you. "
+         "You decide what each one may do, mailbox by mailbox.")
+
+#: Shown on the tick of anything beyond reading and tagging.
+KEY_WARNING = "Any program that can read this agent's key can then do this."
+
+PRESET_CHOICES: list[tuple[str, str, str]] = [
+    ("reader", "Reader", "Reads, searches and adds tags. Changes nothing else."),
+    ("sorter", "Sorter", "Reader, plus Done and Later, Save, filing and spam marks."),
+    ("drafter", "Drafter", "Reader, plus reply drafts for you to check, and your knowledge."),
+    ("none", "Nothing yet", "Starts with no ticks; you choose each one."),
+]
+
+#: The grid: group title -> capabilities, in the order shown.
+GROUPS: list[tuple[str, tuple[Capability, ...]]] = [
+    ("Read and search", (Capability.READ_LIST, Capability.READ_BODY, Capability.SEARCH,
+                         Capability.READ_ATTACHMENTS, Capability.KNOWLEDGE_READ, Capability.READ_SETTINGS)),
+    ("Sort and tag", (Capability.TAG, Capability.ANNOTATE, Capability.CHANGE_STATE, Capability.ARCHIVE,
+                      Capability.FILE, Capability.MOVE_FOLDER, Capability.MARK_SPAM)),
+    ("Remove", (Capability.TRASH,)),
+    ("Write drafts", (Capability.DRAFT_REPLY, Capability.DRAFT_NEW, Capability.DRAFT_EDIT)),
+    ("Export and knowledge", (Capability.EXPORT, Capability.KNOWLEDGE_WRITE)),
+]
+HINTS: dict[Capability, str] = {
+    Capability.READ_ATTACHMENTS: "Can download the attached files.",
+    Capability.TAG: "Only adds tags from MailForge's own list. Yours always win.",
+    Capability.MARK_SPAM: "Never teaches MailForge to filter that sender.",
+    Capability.TRASH: "Kept for the whole holding period, so Undo works.",
+    Capability.DRAFT_REPLY: "Always addressed to the sender. You press Send, never the agent.",
+    Capability.DRAFT_NEW: "Addressed to one address. You press Send, never the agent.",
+    Capability.DRAFT_EDIT: "Only its own drafts, and only until you open them.",
+    Capability.EXPORT: "The Taxes list as a file.",
+    Capability.KNOWLEDGE_WRITE: "Can change your templates, references and guidance.",
+}
+MOVE_LOCKED = "Command line only"
+MOVE_HINT = ("Which folders it may use is chosen with 'mailforge agents grant --folder' for now.")
+
+LIMIT_LABELS: dict[str, tuple[str, str]] = {
+    "requests_per_min": ("Calls per minute", "All calls, reading included."),
+    "writes_per_min": ("Changes per minute", "Tags, moves, drafts and the like."),
+    "ids_per_call": ("Messages per call", "How many messages one call may touch."),
+    "day_tag_state": ("Tags and state changes a day", "Counted in messages, over 24 hours."),
+    "day_trash": ("Trash moves a day", "Counted in messages."),
+    "day_spam": ("Spam marks a day", "Counted in messages."),
+    "day_file_move": ("Filings and folder moves a day", "Counted in messages."),
+    "day_drafts": ("Drafts a day", "Counted in drafts."),
+    "day_exports": ("Exports a day", "Counted in exports."),
+}
+
+SINCE_CHOICES = {"3600": "the last hour", "86400": "the last 24 hours", "604800": "the last 7 days"}
+
+_ID_CLEAN = re.compile(r"[^a-z0-9_-]+")
+
+
+# --------------------------------------------------------------------------- helpers
+def ago(iso: str | None) -> str:
+    """'3 min ago', 'yesterday', or 'never'."""
+    if not iso:
+        return "never"
+    try:
+        then = datetime.fromisoformat(str(iso))
+    except ValueError:
+        return "at an unknown time"
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    secs = max(0, int((datetime.now(timezone.utc) - then).total_seconds()))
+    if secs < 90:
+        return "just now"
+    if secs < 5400:
+        return f"{round(secs / 60)} min ago"
+    if secs < 86400 * 1.5:
+        return f"{round(secs / 3600)} h ago"
+    return f"{round(secs / 86400)} days ago"
+
+
+def _mailboxes(ctx: Ctx) -> list[str]:
+    return [str(a.name) for a in (getattr(ctx.settings, "imap_accounts", None) or [])]
+
+
+def agent_id_from_name(text: str) -> str:
+    """A tidy id from what the owner typed ('Mail Reader' -> 'mail-reader')."""
+    return _ID_CLEAN.sub("-", str(text or "").strip().lower()).strip("-_")[:40]
+
+
+def _audit(ctx: Ctx, what: str, **detail: Any) -> None:
+    """Owner-made changes go into the hash-chained audit log too."""
+    try:
+        from ....audit.log import AuditLog
+
+        AuditLog(ctx.store).record(actor="user", event="agent_admin", subject_table="agents",
+                                   detail={"what": what, **detail})
+    except Exception:  # noqa: BLE001 - the change itself stands; the log line is best effort
+        log.exception("audit append failed for an agent change")
+
+
+def _status(row: Any, keys: list[dict[str, Any]]) -> tuple[str, str]:
+    if row["disabled_at"]:
+        return "warn", "Disabled"
+    if not any(not k["revoked_at"] for k in keys):
+        return "bad", "No working key"
+    return "ok", "Active"
+
+
+def _confirm(title: str, text: str, confirm_label: str, on_confirm: Any, *, danger: bool = True) -> None:
+    with ui.dialog() as dialog, ui.card().classes("bb-card").style("width: min(480px, 94vw); padding: 18px"):
+        ui.label(title).classes("text-subtitle1 text-weight-bold")
+        ui.label(text).style("font-size: 12.5px; max-width: 420px")
+        with ui.row().classes("justify-end w-full q-gutter-sm"):
+            ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
+
+            def go() -> None:
+                dialog.close()
+                on_confirm()
+
+            ui.button(confirm_label, on_click=go).props("no-caps color=negative" if danger else "no-caps color=primary")
+    dialog.open()
+
+
+def show_key(key: str, key_id: str, agent_name: str, on_done: Any) -> None:
+    """The one time a key is shown. Closing the dialog deletes it from the page; MailForge
+    keeps only a fingerprint, so a lost key means a new one (Rotate key)."""
+    with ui.dialog().props("persistent") as dialog, ui.card().classes("bb-card").style(
+            "width: min(560px, 94vw); padding: 18px; gap: 8px"):
+        ui.label(f"Key for {agent_name}").classes("text-subtitle1 text-weight-bold")
+        ui.label("Copy it now and give it to the program. It is shown only this once: MailForge keeps "
+                 "only a fingerprint, so a lost key means making a new one.").style("font-size: 12.5px")
+        shown = ui.label(key).props('id="mf-newkey"').style(
+            "display: block; padding: 10px; border: 1px solid var(--border-strong); border-radius: 6px; "
+            "background: var(--surface-sunken); color: var(--text-primary); font-family: monospace; "
+            "overflow-wrap: anywhere; user-select: all; font-size: 13px")
+        res = kit.result(id="mf-newkey-result")
+
+        def copy() -> None:
+            ui.run_javascript(f"navigator.clipboard && navigator.clipboard.writeText({json.dumps(key)})")
+            kit.say(res, "Copied.", True, clear_after=3.0)
+
+        def done() -> None:
+            shown.set_text("")
+            on_done()  # first: the navigation is queued while this button still exists
+            dialog.close()
+            dialog.delete()
+
+        with ui.row().classes("justify-end w-full q-gutter-sm"):
+            ui.button("Copy key", on_click=copy).props("no-caps flat")
+            ui.button("I have copied it", on_click=done).props("no-caps color=primary")
+        ui.label(f"Key id {key_id}: this is what you will see in lists.").style(
+            "font-size: 11.5px; color: var(--text-secondary)")
+    dialog.open()
+
+
+# --------------------------------------------------------------------------- the list
+def render(ctx: Ctx) -> None:
+    kit.band("ok", "Agents never send mail. Only you can, by pressing Send in MailForge.")
+    agents = astore.list_agents(ctx.store)
+
+    with kit.section("Your agents", "Each agent has its own key. Open one to change what it may do "
+                                    "or to see what it did.", id="agents-list"):
+        if not agents:
+            kit.empty("No agents yet", "Add one below to let a program read or sort your mail.",
+                      lambda: kit.button("Add an agent", "primary",
+                                         on_click=lambda: ui.run_javascript(
+                                             "document.getElementById('agents-add').scrollIntoView()")))
+        else:
+            with kit.card():
+                for a in agents:
+                    _agent_row(ctx, a)
+
+    _add_form(ctx)
+
+
+def _agent_row(ctx: Ctx, a: Any) -> None:
+    u = astore.usage(ctx.store, a["id"])
+    state, word = _status(a, u["keys"])
+    live = [k for k in u["keys"] if not k["revoked_at"]]
+    bits = []
+    if live:
+        bits.append(f"Key {live[0]['key_id']}")
+    bits.append("never used" if not u["last_used_at"] else
+                f"last used {ago(u['last_used_at'])} from {u['last_used_peer'] or 'this machine'}")
+    bits.append(f"{u['changes']} change{'s' if u['changes'] != 1 else ''} in 24 h")
+    if u["refused"]:
+        bits.append(f"{u['refused']} refused")
+    with kit.row(str(a["display_name"] or a["id"]), " · ".join(bits), id=f"agent-{a['id']}",
+                 badges=((state, word),)):
+        kit.button("Manage", "secondary",
+                   on_click=lambda _e=None, i=a["id"]: ui.navigate.to(f"/settings/agents/agent/{quote(i)}"))
+
+
+def _add_form(ctx: Ctx) -> None:
+    boxes = {m: m for m in _mailboxes(ctx)}
+    form = kit.Form("newagent")
+    with kit.section("Add an agent", "You get its key once, after adding. Nothing is allowed until you "
+                                     "tick it: the preset only fills in the first ticks.", id="agents-add"):
+        with kit.card():
+            form.text("name", "Name", "What you will see in lists, for example Mail reader.",
+                      placeholder="Mail reader")
+            form.text("id", "Short id", "Lowercase letters, digits, - and _. Leave empty to use the name.",
+                      placeholder="mail-reader")
+            form.radios("preset", "Start from", PRESET_CHOICES, "reader")
+            if boxes:
+                form.checks("mailboxes", "Mailboxes it may use", boxes, set())
+            else:
+                kit.empty("No mailbox yet", "Add a mailbox first (Settings, Mailboxes).")
+        res = kit.result(id="newagent-result")
+        with kit.actions():
+            kit.button("Add agent", "primary", on_click=lambda: _add())
+
+    async def _add() -> None:
+        v = await form.values()
+        name = str(v.get("name") or "").strip()
+        aid = agent_id_from_name(str(v.get("id") or "") or name)
+        preset = str(v.get("preset") or "reader")
+        chosen = [m for m in (v.get("mailboxes") or []) if m in boxes]
+        if not aid:
+            kit.say(res, "Give the agent a name or a short id.", False)
+            return
+        try:
+            created = create_agent(ctx, aid, name, preset, chosen)
+        except astore.AgentError as e:
+            kit.say(res, str(e), False)
+            return
+        except Exception as e:  # noqa: BLE001
+            log.exception("add agent failed")
+            kit.say(res, f"Could not add the agent: {kit.reason_of(e)}", False)
+            return
+        kit.say(res, "", None)
+        show_key(created["key"], created["key_id"], created["name"],
+                 lambda i=aid: ui.navigate.to(f"/settings/agents/agent/{quote(i)}"))
+
+
+def create_agent(ctx: Ctx, agent_id: str, name: str, preset: str, mailboxes: list[str]) -> dict[str, str]:
+    """Add an agent with its first key; fill the preset on each chosen mailbox. The key is in the
+    return value only: it is not stored anywhere (a fingerprint is)."""
+    if preset != "none" and preset not in PRESETS:
+        raise astore.AgentError("Pick Reader, Sorter, Drafter or Nothing yet.")
+    known = _mailboxes(ctx)
+    for m in mailboxes:
+        if m not in known:
+            raise astore.AgentError(f"There is no mailbox named {m!r}.")
+    aid = astore.add_agent(ctx.store, agent_id, name)
+    if preset != "none":
+        for m in mailboxes:
+            astore.apply_preset(ctx.store, aid, m, preset, known_mailboxes=known)
+    key, key_id = issue_key(ctx.store, aid)
+    _audit(ctx, "agent added", agent=aid, preset=preset, mailboxes=mailboxes)
+    return {"agent_id": aid, "key": key, "key_id": key_id, "name": astore.display_name(ctx.store, aid)}
+
+
+# --------------------------------------------------------------------------- one agent
+def sub_heading(ctx: Ctx, sub: str, arg: str) -> str | None:
+    if sub != "agent":
+        return None
+    row = astore.get_agent(ctx.store, arg) if arg else None
+    return str(row["display_name"] or row["id"]) if row is not None else None
+
+
+def sub(ctx: Ctx, sub_name: str, arg: str, query: dict[str, str]) -> bool:
+    """Render the page of one agent (``/settings/agents/agent/<id>``). False = no such page."""
+    row = astore.get_agent(ctx.store, arg) if (sub_name == "agent" and arg) else None
+    if row is None:
+        return False
+    aid = str(row["id"])
+    keys = astore.list_keys_summary(ctx.store, aid)
+    state, word = _status(row, keys)
+    band = {"ok": "ok", "warn": "warn", "bad": "bad"}[state]
+    text = {"Active": f"{row['display_name']} can connect with its key. It never sends mail.",
+            "Disabled": "Disabled: every key of this agent is refused. Its ticks are kept.",
+            "No working key": "This agent has no working key. Use Rotate key to make one."}[word]
+    kit.band(band, text)
+    _key_section(ctx, aid, row, keys)
+    _grid_section(ctx, aid)
+    _preset_section(ctx, aid)
+    _limits(ctx, aid)
+    _activity(ctx, aid, str(row["display_name"] or aid), query)
+    return True
+
+
+def _key_section(ctx: Ctx, aid: str, row: Any, keys: list[dict[str, Any]]) -> None:
+    name = str(row["display_name"] or aid)
+
+    def reload() -> None:
+        ui.navigate.reload()
+
+    def do_rotate() -> None:
+        try:
+            key, key_id = rotate_key(ctx.store, aid)
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f"Could not rotate the key: {kit.reason_of(e)}", type="negative")
+            return
+        _audit(ctx, "key rotated", agent=aid, key_id=key_id)
+        show_key(key, key_id, name, reload)
+
+    def do_revoke() -> None:
+        n = revoke_key(ctx.store, aid)
+        _audit(ctx, "keys revoked", agent=aid, count=n)
+        ui.notify(f"{n} key{'s' if n != 1 else ''} revoked. {name} is refused until you rotate the key.",
+                  type="positive")
+        reload()
+
+    def set_enabled(on: bool) -> None:
+        astore.set_disabled(ctx.store, aid, not on)
+        _audit(ctx, "agent enabled" if on else "agent disabled", agent=aid)
+        ui.timer(0.3, reload, once=True)
+
+    with kit.section("Key", "The key is the agent's password. It is shown once when made; MailForge keeps "
+                            "only a fingerprint.", id="agent-key"):
+        with kit.card():
+            for k in keys:
+                if k["revoked_at"]:
+                    badge, word = ("bad", "Revoked")
+                elif k["grace_until"]:
+                    badge, word = ("warn", "Old, working until it is replaced")
+                else:
+                    badge, word = ("ok", "In use")
+                used = ("never used" if not k["last_used_at"] else
+                        f"last used {ago(k['last_used_at'])} from {k['last_used_peer'] or 'this machine'}")
+                with kit.row(f"Key {k['key_id']}", f"Made {ago(k['created_at'])}, {used}.",
+                             id=f"key-{k['key_id']}", badges=((badge, word),)):
+                    pass
+            kit.switch_row("Allowed to connect", "Turn off to refuse every key of this agent at once. "
+                           "Its ticks are kept.", id="agent-enabled", value=not row["disabled_at"],
+                           on_change=set_enabled)
+            with kit.row("Make a new key", "The old key keeps working for 10 minutes so you can switch "
+                                           "over. The new one is shown once.", id="agent-rotate"):
+                kit.button("Rotate key", "secondary", on_click=lambda: _confirm(
+                    f"Make a new key for {name}?", "The old key keeps working for 10 minutes, then stops.",
+                    "Make new key", do_rotate, danger=False))
+            with kit.row("Revoke every key", "Stops the agent at once. Make a new key to let it back in.",
+                         id="agent-revoke"):
+                kit.button("Revoke keys", "danger", on_click=lambda: _confirm(
+                    f"Revoke every key of {name}?",
+                    "Every key of this agent stops working at once and any program using one gets an error. "
+                    "Its ticks are kept; use Rotate key to make a new key.", "Revoke keys", do_revoke))
+
+
+def _grid_section(ctx: Ctx, aid: str) -> None:
+    mailboxes = _mailboxes(ctx)
+    grants = astore.grants_for(ctx.store, aid)
+    with kit.section("What it may do", "Tick what this agent may do in each mailbox. Each tick saves at "
+                                       "once; nothing is allowed until you tick it.", id="agent-grid"):
+        if not mailboxes:
+            kit.empty("No mailbox yet", "Add a mailbox first (Settings, Mailboxes).")
+            return
+        columns = [(m, m) for m in mailboxes]
+        groups: list[tuple[str, list[kit.GridRow]]] = []
+        for title, caps in GROUPS:
+            rows = []
+            for cap in caps:
+                locked = cap == Capability.MOVE_FOLDER
+                rows.append(kit.GridRow(
+                    key=cap.value, label=LABELS[cap],
+                    hint=MOVE_HINT if locked else HINTS.get(cap, ""),
+                    warn=KEY_WARNING if astore.beyond_reading(cap.value) else "",
+                    ticked={m for m in mailboxes if cap.value in grants.get(m, {})},
+                    locked=MOVE_LOCKED if locked and not any(cap.value in grants.get(m, {}) for m in mailboxes) else "",
+                ))
+            groups.append((title, rows))
+
+        def on_tick(mailbox: str, cap: str, on: bool) -> None:
+            try:
+                astore.set_tick(ctx.store, aid, mailbox, cap, on, known_mailboxes=_mailboxes(ctx))
+            except (astore.AgentError, ValueError) as e:
+                raise kit.SaveError(str(e)) from None
+            _audit(ctx, "permission " + ("granted" if on else "removed"), agent=aid, mailbox=mailbox,
+                   capability=cap)
+
+        kit.tick_grid(f"grid-{aid}", "What this agent may do, by mailbox", columns, groups, on_tick)
+
+
+def _preset_section(ctx: Ctx, aid: str) -> None:
+    mailboxes = _mailboxes(ctx)
+    if not mailboxes:
+        return
+    form = kit.Form("preset")
+    with kit.section("Start from a preset", "Fills a mailbox's ticks in one go. It replaces every tick "
+                                            "for that mailbox, so check the grid afterwards.",
+                     id="agent-preset"):
+        with kit.card():
+            if len(mailboxes) > 1:
+                form.select("mailbox", "Mailbox", "", {m: m for m in mailboxes}, mailboxes[0])
+            form.radios("preset", "Preset", PRESET_CHOICES[:3], "reader")
+        res = kit.result(id="preset-result")
+        with kit.actions():
+            kit.button("Apply preset", "secondary", on_click=lambda: _apply())
+
+    async def _apply() -> None:
+        v = await form.values()
+        mailbox = str(v.get("mailbox") or mailboxes[0])
+        preset = str(v.get("preset") or "reader")
+        try:
+            astore.apply_preset(ctx.store, aid, mailbox, preset, known_mailboxes=_mailboxes(ctx))
+        except (astore.AgentError, ValueError) as e:
+            kit.say(res, str(e), False)
+            return
+        _audit(ctx, "preset applied", agent=aid, mailbox=mailbox, preset=preset)
+        beyond = [c.value for c in PRESETS[preset] if astore.beyond_reading(c.value)]
+        kit.say(res, f"Applied {preset} to {mailbox}." + (f" {KEY_WARNING}" if beyond else ""), True)
+        ui.timer(1.2, ui.navigate.reload, once=True)
+
+
+def _limits(ctx: Ctx, aid: str) -> None:
+    current = effective(astore.agent_limits(ctx.store, aid))
+    with kit.more("adv", "Advanced: limits", "How much the agent may do before it is slowed down.",
+                  id="agent-limits"):
+        with kit.card():
+            for name, (label, hint) in LIMIT_LABELS.items():
+                def save(v: int, n: str = name) -> None:
+                    try:
+                        astore.set_agent_limit(ctx.store, aid, n, int(v))
+                    except astore.AgentError as e:
+                        raise kit.SaveError(str(e)) from None
+                    _audit(ctx, "limit changed", agent=aid, limit=n, value=int(v))
+
+                kit.number_row(label, f"{hint} Standard: {LIMIT_DEFAULTS[name]}.", id=f"limit-{name}",
+                               value=current[name], minimum=0, maximum=100000, on_save=save)
+
+
+# --------------------------------------------------------------------------- activity
+def _activity(ctx: Ctx, aid: str, name: str, query: dict[str, str]) -> None:
+    show = query.get("show", "all")
+    if show not in astore.ACTIVITY_SHOW:
+        show = "all"
+    base = f"/settings/agents/agent/{quote(aid)}"
+    with kit.more("sub", "Activity", "What this agent asked for, newest first, with Undo.",
+                  id="agent-activity", open=bool(query.get("show"))):
+        with ui.element("div").classes("mf-filters"):
+            for key, text in astore.ACTIVITY_SHOW.items():
+                link = ui.link(text, f"{base}?show={key}#agent-activity").classes("mf-filter")
+                if key == show:
+                    kit.props(link, aria_current="true")
+
+        @ui.refreshable
+        def listing() -> None:
+            rows = astore.activity(ctx.store, aid, show)
+            if not rows:
+                kit.empty("Nothing here yet", "When this agent reads or changes mail, it shows up here.")
+                return
+            with kit.card():
+                for r in rows:
+                    _activity_row(ctx, r, listing.refresh)
+
+        listing()
+        _undo_since(ctx, aid, name, listing.refresh)
+
+
+def _activity_row(ctx: Ctx, r: dict[str, Any], refresh: Any) -> None:
+    n = len(r["ids"])
+    where = f" in {r['mailbox']}" if r["mailbox"] else ""
+    count = f" ({n} message{'s' if n != 1 else ''})" if n else ""
+    bits = [ago(r["ts"])]
+    if r["outcome"] != "ok":
+        bits.append(("refused: " if r["outcome"] == "refused" else "failed: ") + (r["reason"] or "no reason given"))
+    if r["undone"]:
+        bits.append(f"undone by {r['undone_by'] or 'someone'}")
+    badge = (("bad", "Refused") if r["outcome"] == "refused" else
+             ("bad", "Failed") if r["outcome"] == "error" else ("idle", "Undone") if r["undone"] else None)
+    with kit.row(f"{r['what']}{count}{where}", " · ".join(bits), id=f"act-{r['id']}",
+                 badges=((badge,) if badge else ())) as p:
+        if r["undoable"]:
+            def undo(_e: Any = None, aid: int = r["id"], res: Any = p.result) -> None:
+                try:
+                    agate.owner_undo(ctx.store, ctx.settings, aid)
+                except Exception as e:  # noqa: BLE001 - refused / failed: reason shown, nothing claimed
+                    kit.say(res, f"Not undone: {kit.reason_of(e)}", False)
+                    return
+                refresh()
+
+            kit.button("Undo", "secondary", on_click=undo)
+
+
+def _undo_since(ctx: Ctx, aid: str, name: str, refresh: Any) -> None:
+    form = kit.Form("undosince")
+    with kit.card():
+        form.select("since", "Undo everything since", "Puts back what this agent changed, newest first. "
+                    "Anything you changed yourself afterwards is left alone.", SINCE_CHOICES, "3600")
+    res = kit.result(id="undosince-result")
+    with kit.actions():
+        kit.button("Undo everything since...", "danger", on_click=lambda: _go())
+
+    async def _go() -> None:
+        v = await form.values()
+        secs = int(str(v.get("since") or "3600"))
+        since = (datetime.now(timezone.utc) - timedelta(seconds=secs)).isoformat()
+        rows = agate.undoable_since(ctx.store, aid, since)
+        if not rows:
+            kit.say(res, f"Nothing to undo from {SINCE_CHOICES.get(str(secs), 'that time')}.", None)
+            return
+        words: dict[str, int] = {}
+        for r in rows:
+            w = astore.op_words(str(r["op"])).lower()
+            words[w] = words.get(w, 0) + 1
+        summary = ", ".join(f"{n} x {w}" for w, n in sorted(words.items()))
+
+        def run() -> None:
+            out = agate.owner_undo_since(ctx.store, ctx.settings, aid, since)
+            _audit(ctx, "undo since", agent=aid, since=since, **{k: out[k] for k in ("undone", "left_alone", "failed")})
+            line = f"Undid {out['undone']}."
+            if out["left_alone"]:
+                line += f" Left {out['left_alone']} alone because the mail changed since."
+            if out["failed"]:
+                line += f" {out['failed']} could not be undone: see the list."
+            kit.say(res, line, out["failed"] == 0)
+            refresh()
+
+        _confirm(f"Undo {len(rows)} change{'s' if len(rows) != 1 else ''} by {name}?",
+                 f"From {SINCE_CHOICES.get(str(secs), 'that time')}: {summary}. Newest first. Mail you changed "
+                 "yourself since is left alone.", "Undo them", run)

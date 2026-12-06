@@ -20,7 +20,7 @@ from urllib.parse import quote
 from nicegui import ui
 
 from ... import settings_kit as kit
-from . import about, ai, appearance, drafting, filing, mailboxes, privacy, triage
+from . import about, agents, ai, appearance, drafting, filing, mailboxes, privacy, triage
 from ._ctx import Ctx
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,7 @@ SECTIONS: dict[str, ModuleType] = {
     "mailboxes": mailboxes,
     "ai": ai,
     "drafting": drafting,
+    "agents": agents,
     "triage": triage,
     "filing": filing,
     "appearance": appearance,
@@ -44,6 +45,7 @@ SUBPAGES: dict[tuple[str, str], str] = {
     ("drafting", "templates"): "Templates",
     ("drafting", "knowledge"): "Knowledge",
     ("privacy", "activity"): "Activity log",
+    ("agents", "agent"): "Agent",
 }
 
 CSS_PATH = Path(__file__).resolve().parents[2] / "static" / "mf-settings.css"
@@ -105,6 +107,8 @@ INDEX: list[tuple[str, str, str, str]] = [
     ("drafting", "drafting-context-paths", "Context files", "documents background"),
     ("drafting", "drafting-templates", "Response templates", "saved replies canned"),
     ("drafting", "drafting-knowledge", "Knowledge", "handbook references documents"),
+    ("agents", "agents-list", "Your agents", "assistant program bot key seat openclaw api permissions"),
+    ("agents", "agents-add", "Add an agent", "new connect key bot program assistant preset reader sorter drafter"),
     ("triage", "triage-picks", "Quick picks", "buttons one tap later done spam delete file"),
     ("filing", "filing-auto", "File receipts and payments automatically", "auto file folders move"),
     ("filing", "filing-receipts", "Receipts folder", "folder"),
@@ -206,6 +210,16 @@ def _sub_page(ctx: Ctx, key: str, mod: ModuleType, sub: str, arg: str, query: di
     if heading is None:
         _back(f"/settings/{key}", mod.TITLE)
         kit.empty("There is no such settings page", "Go back and pick one from the list.")
+        return
+    if key == "agents":  # one agent's page: its heading is the agent's name; back goes to the list
+        name = mod.sub_heading(ctx, sub, arg)
+        if name is None:
+            _back(f"/settings/{key}", mod.TITLE)
+            kit.empty("There is no such agent", "Go back and pick one from the list.")
+            return
+        _back(f"/settings/{key}", mod.TITLE)
+        kit.heading(name)
+        mod.sub(ctx, sub, arg, query)
         return
     pane.classes("mf-pane--wide")
     _back(f"/settings/{key}" if not arg else f"/settings/{key}/{sub}", mod.TITLE if not arg else heading)

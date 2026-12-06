@@ -290,3 +290,205 @@ def prune_reads(store: Any, days: int = 90) -> int:
     )
     store.conn.commit()
     return int(cur.rowcount)
+
+
+# ---------------------------------------------------------------- owner's views (Settings, inbox, reader)
+#: Ops that can take mail out of New (state, Saved, Trash, spam, filed, moved).
+MOVED_OUT_OPS = frozenset({"mark-read", "state", "archive", "file", "move", "trash", "flag"})
+
+#: Plain words for what an agent did, for Activity and History (never raw op names).
+OP_WORDS: dict[str, str] = {
+    "mark-read": "Changed read state", "state": "Moved between New, Later and Done",
+    "archive": "Saved", "trash": "Moved to Trash", "flag": "Marked as spam",
+    "notspam": "Marked as not spam", "tag": "Added tags", "file": "Filed",
+    "move": "Moved to a folder", "reply": "Wrote a reply draft", "propose": "Wrote a reply draft",
+    "revise": "Rewrote a reply draft", "compose": "Wrote a new-mail draft",
+    "edit-draft": "Edited its draft", "withdraw-draft": "Withdrew its draft",
+    "note-add": "Wrote a note", "export-taxes": "Exported the Taxes list", "undo": "Undid an action",
+    "list": "Read the mail list", "get": "Read a message", "search": "Searched mail",
+    "drafts": "Read drafts", "draft": "Read a draft", "attachments": "Read attachment names",
+    "attachment": "Downloaded an attachment", "status": "Read the status", "whoami": "Checked its permissions",
+    "activity": "Read its own activity", "config-summary": "Read a settings summary",
+}
+#: What a row chip says, by op ("Sorted by X", "Tagged by X", "Draft by X").
+_CHIP_VERB = {"tag": "Tagged by", "reply": "Draft by", "propose": "Draft by", "revise": "Draft by",
+              "compose": "Draft by", "edit-draft": "Draft by", "note-add": "Noted by"}
+
+
+def op_words(op: str) -> str:
+    return OP_WORDS.get(op, op.replace("-", " ").capitalize())
+
+
+def _ids_of(raw: Any) -> list[int]:
+    try:
+        data = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        return []
+    return [int(i) for i in data if isinstance(i, int)] if isinstance(data, list) else []
+
+
+def display_name(store: Any, agent_id: str) -> str:
+    row = get_agent(store, agent_id)
+    return str(row["display_name"] or row["id"]) if row is not None else str(agent_id or "an agent")
+
+
+def _write_rows(store: Any, days: float) -> list[Any]:
+    """Successful, not-undone writes of the last ``days`` days, oldest first."""
+    return store.conn.execute(
+        "SELECT * FROM agent_actions WHERE outcome='ok' AND undo_ref IS NOT NULL "
+        "AND undone_at IS NULL AND op!='undo' AND ts>=? ORDER BY id",
+        (ago_iso(days * 86400),),
+    ).fetchall()
+
+
+def changed_by_agents(store: Any, days: float = 7) -> dict[int, dict[str, Any]]:
+    """``{message id: latest agent write}`` for mail an agent changed in the last
+    ``days`` days (undone actions do not count). Drafts count through their mail."""
+    out: dict[int, dict[str, Any]] = {}
+    for r in _write_rows(store, days):
+        ids = _ids_of(r["message_ids"])
+        if not ids and r["draft_id"]:
+            d = store.conn.execute("SELECT message_id FROM drafts WHERE id=?",
+                                   (int(r["draft_id"]),)).fetchone()
+            ids = [int(d["message_id"])] if d is not None and d["message_id"] else []
+        for mid in ids:
+            out[mid] = {"action_id": int(r["id"]), "agent_id": r["agent_id"], "op": r["op"],
+                        "ts": r["ts"]}
+    return out
+
+
+def row_chip_text(store: Any, change: dict[str, Any]) -> str:
+    verb = _CHIP_VERB.get(str(change["op"]), "Sorted by")
+    return f"{verb} {display_name(store, str(change['agent_id']))}"
+
+
+def _in_new_view(snap: dict[str, Any]) -> bool:
+    return (snap.get("triage_state") == "new" and not snap.get("archived") and not snap.get("trashed")
+            and str(snap.get("screening_status") or "").upper() not in {"SPAM", "POTENTIAL_SPAM"})
+
+
+def moved_out_of_new(store: Any, days: float = 7) -> list[int]:
+    """Mail an agent took OUT of New in the last ``days`` days (Done, Later, Saved, filed,
+    moved, spam, Trash) and that has not been put back since: the "Changed by agents" list."""
+    found: dict[int, int] = {}
+    for r in _write_rows(store, days):
+        if r["op"] not in MOVED_OUT_OPS:
+            continue
+        try:
+            before = {int(s["id"]): s for s in json.loads(r["before_json"] or "[]")}
+            after = {int(s["id"]): s for s in json.loads(r["after_json"] or "[]")}
+        except (TypeError, ValueError, KeyError):
+            continue
+        for mid, b in before.items():
+            a = after.get(mid)
+            if a is not None and _in_new_view(b) and not _in_new_view(a):
+                found[mid] = int(r["id"])
+    if not found:
+        return []
+    ph = ",".join("?" * len(found))
+    live = store.conn.execute(
+        f"SELECT id, triage_state, archived, trashed, screening_status FROM messages "
+        f"WHERE id IN ({ph}) AND purged_at IS NULL AND found_in_trash=0", list(found)).fetchall()
+    return sorted(int(m["id"]) for m in live if not _in_new_view(dict(m)))
+
+
+def message_history(store: Any, message_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    """What agents changed on one message, newest first (undone ones included, marked)."""
+    mid = int(message_id)
+    rows = store.conn.execute(
+        "SELECT a.* FROM agent_actions a WHERE a.outcome='ok' AND a.undo_ref IS NOT NULL "
+        "AND a.op!='undo' AND (EXISTS (SELECT 1 FROM json_each(COALESCE(a.message_ids,'[]')) j "
+        "WHERE j.value=?) OR a.draft_id IN (SELECT id FROM drafts WHERE message_id=?)) "
+        "ORDER BY a.id DESC LIMIT ?", (mid, mid, int(limit))).fetchall()
+    return [_action_view(store, r) for r in rows]
+
+
+def _action_view(store: Any, r: Any) -> dict[str, Any]:
+    return {
+        "id": int(r["id"]), "ts": r["ts"], "agent_id": r["agent_id"],
+        "agent": display_name(store, str(r["agent_id"])) if r["agent_id"] else "owner",
+        "op": r["op"], "what": op_words(str(r["op"])), "mailbox": r["mailbox"],
+        "outcome": r["outcome"], "reason": r["reason"] or "", "ids": _ids_of(r["message_ids"]),
+        "undoable": bool(r["undo_ref"]) and r["outcome"] == "ok" and not r["undone_at"],
+        "undone": bool(r["undone_at"]), "undone_by": r["undone_by"] or "",
+    }
+
+
+ACTIVITY_SHOW = {"all": "Everything", "changes": "Changes", "refused": "Refused", "undoable": "Can be undone"}
+
+
+def activity(store: Any, agent_id: str, show: str = "all", limit: int = 40) -> list[dict[str, Any]]:
+    """An agent's recent calls for the Activity list, newest first, one of :data:`ACTIVITY_SHOW`."""
+    where, params = "agent_id=?", [str(agent_id)]
+    if show == "changes":
+        where += " AND outcome='ok' AND (undo_ref IS NOT NULL OR before_json IS NOT NULL) AND op!='undo'"
+    elif show == "refused":
+        where += " AND outcome!='ok'"
+    elif show == "undoable":
+        where += " AND outcome='ok' AND undo_ref IS NOT NULL AND undone_at IS NULL AND op!='undo'"
+    rows = store.conn.execute(
+        f"SELECT * FROM agent_actions WHERE {where} ORDER BY id DESC LIMIT ?",
+        (*params, int(limit))).fetchall()
+    return [_action_view(store, r) for r in rows]
+
+
+def usage(store: Any, agent_id: str) -> dict[str, Any]:
+    """Last use (time, where from) and the last 24 h's calls, for the agent list."""
+    keys = list_keys_summary(store, agent_id)
+    row = store.conn.execute(
+        "SELECT SUM(outcome='ok') AS ok, SUM(outcome!='ok') AS refused, "
+        "SUM(outcome='ok' AND undo_ref IS NOT NULL AND op!='undo') AS changes "
+        "FROM agent_actions WHERE agent_id=? AND ts>=?", (str(agent_id), ago_iso(86400))).fetchone()
+    last = max((k for k in keys if k["last_used_at"]), key=lambda k: k["last_used_at"], default=None)
+    return {"last_used_at": last["last_used_at"] if last else None,
+            "last_used_peer": last["last_used_peer"] if last else None,
+            "calls": int(row["ok"] or 0) + int(row["refused"] or 0), "changes": int(row["changes"] or 0),
+            "refused": int(row["refused"] or 0), "keys": keys}
+
+
+def list_keys_summary(store: Any, agent_id: str) -> list[dict[str, Any]]:
+    """Key ids and dates (never a hash or a key)."""
+    from .keys import list_keys
+
+    return list_keys(store, agent_id)
+
+
+# ---------------------------------------------------------------- owner's grid and presets
+#: Capabilities a program can hold without a warning: reading and tagging. The box check that
+#: guards keys other programs can read fails above exactly this set.
+SAFE_CAPABILITIES = frozenset({"read_list", "read_body", "search", "knowledge_read",
+                               "read_settings", "tag"})
+
+
+def beyond_reading(capability: str) -> bool:
+    return str(capability) not in SAFE_CAPABILITIES
+
+
+def set_tick(store: Any, agent_id: str, mailbox: str, capability: str, on: bool,
+             *, known_mailboxes: Iterable[str], granted_by: str = "owner") -> None:
+    """One tick of the permission grid. Owner side only (the Settings page); no API route
+    and no agent call reaches this. Folder moves need a folder choice, so they cannot be
+    ticked here yet."""
+    cap = parse(capability)
+    if on:
+        if cap == Capability.MOVE_FOLDER:
+            raise AgentError("Folder moves need a folder choice: use "
+                             "'mailforge agents grant --folder' for now")
+        grant(store, agent_id, mailbox, [cap], known_mailboxes=known_mailboxes, granted_by=granted_by)
+    else:
+        revoke_grant(store, agent_id, mailbox, [cap])
+
+
+def apply_preset(store: Any, agent_id: str, mailbox: str, preset: str, *,
+                 known_mailboxes: Iterable[str]) -> list[str]:
+    """Make one mailbox's ticks exactly the preset's (replaces what was there)."""
+    from .capabilities import PRESETS
+
+    if preset not in PRESETS:
+        raise AgentError(f"unknown preset {preset!r}")
+    if get_agent(store, agent_id) is None:
+        raise AgentError(f"no agent {agent_id}")
+    if mailbox not in set(known_mailboxes):
+        raise AgentError(f"no mailbox named {mailbox!r}")
+    revoke_grant(store, agent_id, mailbox, None)
+    return grant(store, agent_id, mailbox, PRESETS[preset], known_mailboxes=known_mailboxes)

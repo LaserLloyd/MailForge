@@ -290,4 +290,37 @@ def owner_undo(store: Any, settings: Any, action_id: int) -> dict[str, Any]:
     return result
 
 
-__all__ = ["GateError", "authenticate", "call", "owner_undo", "Capability"]
+def undoable_since(store: Any, agent_id: str, since_iso: str) -> list[Any]:
+    """The agent's not-yet-undone writes since ``since_iso``, newest first."""
+    return store.conn.execute(
+        "SELECT * FROM agent_actions WHERE agent_id=? AND outcome='ok' AND undo_ref IS NOT NULL "
+        "AND undone_at IS NULL AND op!='undo' AND ts>=? ORDER BY id DESC",
+        (str(agent_id), since_iso),
+    ).fetchall()
+
+
+def owner_undo_since(store: Any, settings: Any, agent_id: str, since_iso: str) -> dict[str, Any]:
+    """The owner undoes everything one agent did since ``since_iso``, newest first.
+
+    Each action goes through :func:`owner_undo`, so one the owner (or anyone) changed
+    afterwards is refused ("changed since") and left alone; a failure is recorded and
+    counted, never reported as done. Returns the counts and the reason of every miss."""
+    from .undo import UndoFailed
+
+    out: dict[str, Any] = {"undone": 0, "left_alone": 0, "failed": 0, "reasons": []}
+    for r in undoable_since(store, agent_id, since_iso):
+        try:
+            owner_undo(store, settings, int(r["id"]))
+        except UndoFailed as e:
+            out["failed"] += 1
+            out["reasons"].append(f"#{r['id']}: {e}")
+        except (OpConflict, OpInputError, LookupError) as e:
+            out["left_alone"] += 1
+            out["reasons"].append(f"#{r['id']}: {e}")
+        else:
+            out["undone"] += 1
+    return out
+
+
+__all__ = ["GateError", "authenticate", "call", "owner_undo", "owner_undo_since",
+           "undoable_since", "Capability"]
