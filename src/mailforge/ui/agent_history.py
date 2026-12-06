@@ -7,6 +7,7 @@ mail changed since the agent's action, and a failure is shown, never reported as
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from nicegui import ui
@@ -15,6 +16,27 @@ from ..agents import owner as agate
 from ..agents import store as astore
 
 log = logging.getLogger(__name__)
+
+#: Mail the owner just restored with Undo in the reader, and when. The page reloads after the
+#: undo and opening the reader would move New to Later at once, undoing the undo: the next open
+#: of each id (within a minute) leaves its state as the undo put it.
+_RESTORED: dict[int, float] = {}
+_RESTORED_TTL_S = 15.0
+
+
+def note_restored(message_ids: list[int]) -> None:
+    now = time.monotonic()
+    for k in [k for k, t in _RESTORED.items() if now - t > _RESTORED_TTL_S]:
+        _RESTORED.pop(k, None)
+    for mid in message_ids:
+        _RESTORED[int(mid)] = now
+
+
+def just_restored(message_id: int) -> bool:
+    """True for a mail restored by Undo a moment ago: opening it must not mark it read (which
+    would move New to Later again). Checked, not consumed: the inbox and the reader both open it."""
+    t = _RESTORED.get(int(message_id))
+    return t is not None and time.monotonic() - t <= _RESTORED_TTL_S
 
 
 def _ago(iso: str | None) -> str:
@@ -45,12 +67,13 @@ def render_history(store: Any, settings: Any, message_id: int) -> None:
                     ui.label(f"{r['what']} by {r['agent']}, {_ago(r['ts'])}{state}").classes("col").style(
                         "font-size: 12.5px; min-width: 0")
                     if r["undoable"]:
-                        def undo(_e: Any = None, aid: int = r["id"]) -> None:
+                        def undo(_e: Any = None, aid: int = r["id"], mids: tuple[int, ...] = tuple(r["ids"])) -> None:
                             try:
                                 agate.owner_undo(store, settings, aid)
                             except Exception as e:  # noqa: BLE001
                                 note.set_text(f"Not undone: {' '.join(str(e).split())[:200]}")
                                 return
+                            note_restored(list(mids))
                             ui.navigate.reload()
 
                         ui.button("Undo", icon="undo", on_click=undo).props("flat no-caps dense").classes("mf-act")

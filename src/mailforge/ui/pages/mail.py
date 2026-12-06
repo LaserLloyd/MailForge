@@ -505,6 +505,14 @@ def _attachments_card(store: object, message_id: int, has_flag: bool) -> None:
         ).style("font-size: 11px; color: var(--text-tertiary)")
 
 
+def _open_marks_seen(store: Any, message_id: int) -> None:
+    """Opening a message marks it read (New moves to Later), except right after Undo restored it."""
+    from ..agent_history import just_restored
+
+    if not just_restored(message_id):
+        store.mark_message_seen(message_id)  # type: ignore[attr-defined]
+
+
 def _message_reader(
     store: object,
     settings: object,
@@ -546,7 +554,7 @@ def _message_reader(
         return
 
     try:
-        store.mark_message_seen(int(message_id))  # type: ignore[attr-defined]
+        _open_marks_seen(store, int(message_id))
     except Exception:
         pass
 
@@ -1018,7 +1026,7 @@ def render(
         # Opening a message moves it from New to Later (and sets \Seen). Done
         # BEFORE the list renders so its row loses the New dot on this paint.
         try:
-            store.mark_message_seen(int(message_id))  # type: ignore[attr-defined]
+            _open_marks_seen(store, int(message_id))
         except Exception:  # noqa: BLE001
             pass
     try:

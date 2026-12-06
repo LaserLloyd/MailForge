@@ -116,3 +116,29 @@ async def test_inbox_and_filter_view_render_with_over_1000_agent_changes(tmp_pat
         html = " ".join(str(getattr(e, "content", "")) for e in user.client.elements.values())
         assert html.count('data-agent-chip="1"') == 300  # one page, newest first
     store.close()
+
+
+async def test_undo_from_the_reader_puts_the_mail_back_in_new_and_reopening_does_not_move_it(tmp_path):
+    store, ids = build_store(tmp_path / "ru.db")
+    settings = Settings(imap_accounts=[])
+    mid = ids["friend"]
+    _agent_done(store, mid)
+    reader = lambda: mail_page.render(store, settings, None, filter="done", message_id=mid)  # noqa: E731
+    async with user_simulation(reader) as user:
+        await user.open("/")
+        btn = next(e for e in user.client.elements.values()
+                   if isinstance(e, ui.button) and e.text == "Undo" and "mf-act" in e.classes)
+        events.handle_event(next(iter(btn._event_listeners.values())).handler,
+                            events.GenericEventArguments(sender=btn, client=btn.client, args={}))
+    assert store.get_message(mid)["triage_state"] == "new" and not store.get_message(mid)["seen"]
+    # the browser reloads the page after the undo: that open must not turn New into Later again
+    async with user_simulation(reader) as user:
+        await user.open("/")
+    assert store.get_message(mid)["triage_state"] == "new" and not store.get_message(mid)["seen"]
+    # a later, ordinary open still moves it to Later (the rule itself is unchanged)
+    from mailforge.ui import agent_history
+    agent_history._RESTORED.clear()
+    async with user_simulation(reader) as user:
+        await user.open("/")
+    assert store.get_message(mid)["triage_state"] == "later"
+    store.close()
