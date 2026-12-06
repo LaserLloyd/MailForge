@@ -15,6 +15,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
+from contextlib import nullcontext as _nullcontext
 from typing import Any
 from urllib.parse import quote
 
@@ -67,8 +68,11 @@ HINTS: dict[Capability, str] = {
     Capability.EXPORT: "The Taxes list as a file.",
     Capability.KNOWLEDGE_WRITE: "Can change your templates, references and guidance.",
 }
-MOVE_LOCKED = "Command line only"
-MOVE_HINT = ("Which folders it may use is chosen with 'mailforge agents grant --folder' for now.")
+MOVE_LOCKED = "Pick folders below"
+MOVE_HINT = ("Moves one mail into a folder you pick for this mailbox, never Trash, Junk, Sent or "
+             "Drafts. The move waits 20 seconds, so Undo can cancel it.")
+FOLDERS_WARNING = ("Any program that can read this agent's key can then move mail into a ticked "
+                   "folder. A move waits 20 seconds and Undo reverses it, also after it ran.")
 
 LIMIT_LABELS: dict[str, tuple[str, str]] = {
     "requests_per_min": ("Calls per minute", "All calls, reading included."),
@@ -365,6 +369,7 @@ def sub(ctx: Ctx, sub_name: str, arg: str, query: dict[str, str]) -> bool:
     kit.band(band, text)
     _key_section(ctx, aid, row, keys)
     _grid_section(ctx, aid)
+    _folders_section(ctx, aid)
     _orphan_section(ctx, aid)
     _preset_section(ctx, aid)
     _limits(ctx, aid)
@@ -464,6 +469,77 @@ def _grid_section(ctx: Ctx, aid: str) -> None:
                    capability=cap)
 
         kit.tick_grid(f"grid-{aid}", "What this agent may do, by mailbox", columns, groups, on_tick)
+
+
+def _folders_section(ctx: Ctx, aid: str) -> None:
+    """Which folders the agent may move mail into, one switch per folder the server has."""
+    from ....mail import folders as mfolders
+
+    accounts = [a for a in (getattr(ctx.settings, "imap_accounts", None) or [])]
+    if not accounts:
+        return
+    with kit.section("Folders it may move mail to",
+                     "Choosing a folder gives the agent the folder move permission for that mailbox. "
+                     + FOLDERS_WARNING, id="agent-folders"):
+        for mi, acct in enumerate(accounts):
+            mailbox = str(acct.name)
+            holder = ui.element("div").classes("mf-folder-box")
+
+            def build(acct: Any = acct, mailbox: str = mailbox, mi: int = mi, holder: Any = holder) -> None:
+                holder.clear()
+                granted = {str(f) for f in
+                           (astore.grant_scope(ctx.store, aid, mailbox, Capability.MOVE_FOLDER).get("folders") or [])}
+                listed = mfolders.cached_move_targets(acct)
+                with holder:
+                    if listed is None:
+                        with kit.card():
+                            with kit.row(mailbox, "The folder list is read from the mail server when you ask.",
+                                         id=f"fold-{aid}-{mi}-load"):
+                                kit.button("Read folders", "secondary", id=f"fold-{aid}-{mi}-read",
+                                           on_click=lambda: read(True))
+                        for f in sorted(granted):  # what is allowed now stays visible and removable
+                            _folder_row(f, True)
+                        return
+                    names = sorted(set(listed) | granted, key=str.lower)
+                    if not names:
+                        kit.empty("No folder to offer", f"{mailbox} has no folder besides the inbox, "
+                                  "Trash, Junk, Sent and Drafts.")
+                        return
+                    with kit.card():
+                        for fi, f in enumerate(names):
+                            _folder_row(f, f in granted, fi, listed)
+                        with kit.row("", "", id=f"fold-{aid}-{mi}-refresh"):
+                            kit.button("Read folders again", "secondary", id=f"fold-{aid}-{mi}-again",
+                                       on_click=lambda: read(True))
+
+            def _folder_row(f: str, on: bool, fi: int = 0, listed: list[str] | None = None,
+                            acct: Any = acct, mailbox: str = mailbox, mi: int = mi) -> None:
+                def change(new: bool, f: str = f) -> None:
+                    had = bool(astore.grant_scope(ctx.store, aid, mailbox, Capability.MOVE_FOLDER).get("folders"))
+                    try:
+                        now = astore.set_folder_tick(ctx.store, aid, mailbox, f, new,
+                                                     known_mailboxes=_mailboxes(ctx), available=listed)
+                    except (astore.AgentError, ValueError) as e:
+                        raise kit.SaveError(str(e)) from None
+                    _audit(ctx, "permission " + ("granted" if new else "removed"), agent=aid, mailbox=mailbox,
+                           capability="move_folder", folder=f)
+                    if had != bool(now):
+                        ui.timer(0.4, ui.navigate.reload, once=True)  # the grid above shows the new tick
+
+                with kit.card() if listed is None else _nullcontext():
+                    kit.switch_row(f, "", id=f"fold-{aid}-{mi}-{fi}", value=on, on_change=change)
+
+            async def read(refresh: bool, acct: Any = acct, mailbox: str = mailbox, mi: int = mi,
+                           build: Any = build) -> None:
+                try:
+                    await run.io_bound(lambda: mfolders.move_targets(acct, refresh=refresh))
+                except Exception as e:  # noqa: BLE001 - any server or network failure
+                    ui.notify(f"Could not read the folders of {mailbox}: {kit.reason_of(e)}",
+                              type="negative", timeout=8000)
+                    return
+                build()
+
+            build()
 
 
 def remove_grants_on(ctx: Ctx, aid: str, mailbox: str) -> int:

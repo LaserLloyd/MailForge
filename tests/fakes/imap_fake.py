@@ -256,10 +256,17 @@ class _Handler(socketserver.StreamRequestHandler):
             return False
         elif cmd == "IDLE":
             self._w("+ idling")
-            while True:
-                ln = self.rfile.readline()
-                if not ln or ln.strip().upper() == b"DONE":
-                    break
+            # An idling client must not freeze every other connection: give the lock back while
+            # waiting for DONE (a mover or a folder list asking the same server would otherwise
+            # wait until the listener's idle ends).
+            self.srv.lock.release()
+            try:
+                while True:
+                    ln = self.rfile.readline()
+                    if not ln or ln.strip().upper() == b"DONE":
+                        break
+            finally:
+                self.srv.lock.acquire()
         else:
             self._w(f"{tag} BAD unknown command {cmd}")
             return False

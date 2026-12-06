@@ -338,6 +338,9 @@ def _whoami(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
 
     return {"agent_id": ctx.agent_id, "key_id": ctx.key_id,
             "grants": {mb: sorted(caps) for mb, caps in astore.grants_for(ctx.store, ctx.agent_id).items()},
+            "move_folders": {mb: list((caps.get("move_folder") or {}).get("folders") or [])
+                             for mb, caps in astore.grants_for(ctx.store, ctx.agent_id).items()
+                             if "move_folder" in caps},
             "limits": effective(astore.agent_limits(ctx.store, ctx.agent_id)),
             "sending": "never: a person sends every mail in MailForge"}
 
@@ -575,10 +578,19 @@ def _move(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     allowed = [str(f) for f in (ctx.scope.get("folders") or [])]
     if not folder or folder not in allowed or not astore.folder_allowed(folder):
         raise PermissionError("move_folder")  # a folder the owner did not tick
+    from ..mail.folders import FOLDER_LIST_TTL_S, cached_move_targets
+
+    acct = next((a for a in (getattr(ctx.settings, "imap_accounts", None) or [])
+                 if str(a.name) == ctx.mailbox), None)
+    known = cached_move_targets(acct, max_age=FOLDER_LIST_TTL_S) if acct is not None else None
+    if known is not None and folder not in known:
+        raise OpInputError(f"the folder {folder!r} does not exist on the mail server")
 
     def check(row: Any) -> str | None:
         if row["trashed"]:
             return "message is in Trash"
+        if str(row["folder"] or "") == folder:
+            return f"message is already in {folder}"
         return _readable(row)
 
     def apply(ids: list[int], action_id: int) -> None:

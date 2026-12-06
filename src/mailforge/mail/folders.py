@@ -116,6 +116,63 @@ def special_use_names(account: Any, *, opener: Callable[[Any], Any] | None = Non
         return set()
 
 
+#: How long a mailbox's folder list is reused before the server is asked again.
+FOLDER_LIST_TTL_S = 300.0
+_FOLDER_CACHE: dict[str, tuple[float, list[str]]] = {}
+
+
+def forbidden_move_target(name: str, blocked: Iterable[str] = ()) -> bool:
+    """True for INBOX, a Trash / Junk / Sent / Drafts word in any common language, or a folder
+    the server flags that way. None of these is ever a place an agent may move mail to."""
+    from ..agents.store import folder_word_forbidden
+
+    return (str(name).upper() == "INBOX" or folder_word_forbidden(name)
+            or str(name) in set(blocked))
+
+
+def move_targets(account: Any, *, refresh: bool = False, opener: Callable[[Any], Any] | None = None,
+                 ttl: float = FOLDER_LIST_TTL_S, clock: Callable[[], float] | None = None,
+                 ) -> list[str]:
+    """The folders of one mailbox an owner may allow an agent to move mail into, read from the
+    server and cached for ``ttl`` seconds (``refresh=True`` asks again). When the server cannot
+    be reached the last list is returned if there is one, else the error is raised."""
+    import time as _time
+
+    now = (clock or _time.monotonic)()
+    key = str(getattr(account, "name", "") or getattr(account, "username", ""))
+    hit = _FOLDER_CACHE.get(key)
+    if hit is not None and not refresh and now - hit[0] < ttl:
+        return list(hit[1])
+    try:
+        with (opener(account) if opener else _open(account)) as mailbox:
+            folders = _folders(mailbox)
+    except (*IMAP_ERRORS, OSError):
+        if hit is not None:
+            return list(hit[1])
+        raise
+    blocked = _special_use_blocked(folders)
+    names = sorted({str(f.name) for f in folders if not forbidden_move_target(str(f.name), blocked)},
+                   key=str.lower)
+    _FOLDER_CACHE[key] = (now, names)
+    return list(names)
+
+
+def cached_move_targets(account: Any, *, max_age: float | None = None,
+                        clock: Callable[[], float] | None = None) -> list[str] | None:
+    """The last folder list for a mailbox, or None when it was never read (or, with ``max_age``,
+    is older than that). Never calls the server."""
+    import time as _time
+
+    hit = _FOLDER_CACHE.get(str(getattr(account, "name", "") or getattr(account, "username", "")))
+    if hit is None or (max_age is not None and (clock or _time.monotonic)() - hit[0] >= max_age):
+        return None
+    return list(hit[1])
+
+
+def forget_folder_list(account: Any) -> None:
+    _FOLDER_CACHE.pop(str(getattr(account, "name", "") or getattr(account, "username", "")), None)
+
+
 def role_folder(mailbox: MailBox, role: str, settings: Any) -> str:
     """Destination folder for a move role (``receipts``/``payments``/``inbox``),
     or ``folder:<name>`` for one existing folder by name (an agent's move to a
@@ -139,8 +196,11 @@ def role_folder(mailbox: MailBox, role: str, settings: Any) -> str:
         if name.upper() != "INBOX":
             if folder_word_forbidden(name):
                 raise MoveRefused(f"{name!r} is a Trash, Junk, Sent or Drafts folder")
-            if name in _special_use_blocked(_folders(mailbox)):
+            folders = _folders(mailbox)
+            if name in _special_use_blocked(folders):
                 raise MoveRefused(f"{name!r} is flagged Trash, Junk, Sent or Drafts by the server")
+            if name not in {str(f.name) for f in folders}:
+                raise MoveRefused(f"the folder {name!r} does not exist on the server")
         return name
     tagging = getattr(settings, "tagging", None)
     wanted = getattr(tagging, ROLE_SETTING[role], role.title()) if tagging else role.title()
@@ -257,7 +317,7 @@ def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
                         store.record_server_move(int(mv["id"]), ok=True, to_folder=dest,
                                                  new_uid=new_uid)
                         stats["done"] += 1
-                    except (MoveRefused, *IMAP_ERRORS) as e:
+                    except Exception as e:  # never leave a claimed move behind, whatever failed
                         if mv["message_id"] is not None:
                             store.conn.execute(
                                 "UPDATE messages SET move_target=NULL WHERE id=?",
@@ -266,7 +326,7 @@ def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
                         store.record_server_move(int(mv["id"]), ok=False,
                                                  error=f"{type(e).__name__}: {e}")
                         stats["failed"] += 1
-        except IMAP_ERRORS as e:
+        except Exception as e:  # login failure, server down, anything else: a visible failure
             for mv in moves:
                 # Moves that already finished above are not 'pending' any more
                 # and are left alone by record_server_move.

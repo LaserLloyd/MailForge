@@ -121,6 +121,30 @@ async def test_nothing_offers_send_and_folder_moves_are_not_tickable(tmp_path):
     store.close()
 
 
+async def test_folder_choice_switches_move_folder_and_the_grid_follows(tmp_path):
+    from mailforge.mail import folders as mfolders
+
+    store, settings, root = await _open(tmp_path)
+    mfolders._FOLDER_CACHE["sales"] = (__import__("time").monotonic(), ["Clients", "Projects"])
+    try:
+        async with user_simulation(root) as user:
+            await user.open("/")
+            ids = _by_id(user)
+            # a mailbox never read shows a button, a read one shows a switch per folder
+            assert "fold-bot-1-read" in ids and "fold-bot-0-0" in ids and "fold-bot-0-1" in ids
+            text = " ".join(str(getattr(e, "text", "") or "") for e in user.client.elements.values())
+            assert "Any program that can read this agent's key" in text and "Undo" in text
+            assert not astore.has_grant(store, "bot", "sales", astore.Capability.MOVE_FOLDER)
+            fire(ids["fold-bot-0-1-c"], "change", {"checked": True})
+            assert astore.grant_scope(store, "bot", "sales", astore.Capability.MOVE_FOLDER) == {
+                "folders": ["Projects"]}
+            fire(ids["fold-bot-0-1-c"], "change", {"checked": False})
+            assert not astore.has_grant(store, "bot", "sales", astore.Capability.MOVE_FOLDER)
+    finally:
+        mfolders._FOLDER_CACHE.pop("sales", None)
+    store.close()
+
+
 async def test_key_shown_once(tmp_path):
     store = open_store(tmp_path / "k.db")
     settings = _settings()

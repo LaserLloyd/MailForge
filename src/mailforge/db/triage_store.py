@@ -877,7 +877,21 @@ class TriageStoreMixin:
                 (to_folder, new_uid, _now(), int(move_id)),
             )
             if move["message_id"] is not None:
-                self.relocate_message(int(move["message_id"]), to_folder, new_uid, commit=False)
+                try:
+                    self.relocate_message(int(move["message_id"]), to_folder, new_uid, commit=False)
+                except Exception as e:  # the server move happened: never claim it again
+                    self.conn.rollback()
+                    self.conn.execute(
+                        "UPDATE server_moves SET status='done', to_folder=?, new_uid=?, done_at=?, "
+                        "error=?, claimed_at=NULL WHERE id=? AND status='pending'",
+                        (to_folder, new_uid, _now(),
+                         f"moved at the server; the stored copy could not be updated: {e}"[:300],
+                         int(move_id)),
+                    )
+                    self.conn.execute(
+                        "UPDATE messages SET folder=?, uid=-id, move_target=NULL WHERE id=?",
+                        (to_folder, int(move["message_id"])),
+                    )
         else:
             self.conn.execute(
                 "UPDATE server_moves SET attempts=attempts+1, error=?, claimed_at=NULL, "
@@ -885,24 +899,39 @@ class TriageStoreMixin:
                 "WHERE id=? AND status='pending'",
                 (error[:300], int(move_id)),
             )
-            if int(move["attempts"]) + 1 >= 5 and move["undo_of_action"] is not None:
-                self._record_undo_move_failed(int(move["undo_of_action"]), error)
+            if int(move["attempts"]) + 1 >= 5:
+                ref = move["undo_of_action"] if move["undo_of_action"] is not None else move["action_id"]
+                if ref is not None:
+                    self._record_undo_move_failed(
+                        int(ref), error, undo=move["undo_of_action"] is not None)
+                if move["undo_of_action"] is None and move["reason"] == "agent move" \
+                        and move["message_id"] is not None:
+                    # the mail did not move: it is not filed, so it is shown again
+                    self.conn.execute(
+                        "UPDATE messages SET archived=0, move_target=NULL WHERE id=? AND folder=?",
+                        (int(move["message_id"]), move["from_folder"]),
+                    )
         self.conn.commit()
 
-    def _record_undo_move_failed(self, action_id: int, error: str) -> None:
-        """A move back queued by an Undo ran out of tries: say so as an
-        ``error`` row of the undo, as the spec asks."""
+    def _record_undo_move_failed(self, action_id: int, error: str, *, undo: bool = True) -> None:
+        """A server move ran out of tries: say so as an ``error`` row in the
+        owner's activity (for an Undo's move back, and for an agent's move)."""
         act = self.conn.execute("SELECT * FROM agent_actions WHERE id=?", (action_id,)).fetchone()
         if act is None:
             return
+        reason = (
+            ("the server move back failed after 5 tries; the mail is still where the action "
+             f"left it: {error}") if undo else
+            f"the server move failed after 5 tries; the mail was not moved: {error}"
+        )
         self.conn.execute(
             "INSERT INTO agent_actions(ts,agent_id,key_id,op,capability,mailbox,message_ids,"
             "outcome,reason,after_json) VALUES(?,?,?,?,?,?,?,'error',?,?)",
-            (_now(), act["agent_id"], None, "undo", "implicit", act["mailbox"],
-             act["message_ids"],
-             ("the server move back failed after 5 tries; the mail is still where the action "
-              f"left it: {error}")[:500],
-             json.dumps({"undo_of": action_id, "move_back": "failed"})),
+            (_now(), act["agent_id"], None, "undo" if undo else act["op"],
+             "implicit" if undo else act["capability"], act["mailbox"], act["message_ids"],
+             reason[:500],
+             json.dumps({"undo_of": action_id, "move_back": "failed"} if undo
+                        else {"move_of": action_id, "move": "failed"})),
         )
 
     def relocate_message(
@@ -910,7 +939,25 @@ class TriageStoreMixin:
     ) -> None:
         """The provider now holds this message at ``(folder, uid)``. ``uid`` is
         None when the server did not report it (no UIDPLUS): the row then keeps
-        no UID, so nothing can ever act on a stale one."""
+        no UID, so nothing can ever act on a stale one. A different stored row that
+        already holds ``(folder, uid)`` is resolved, never an error: the server's
+        UID is the truth, so that row is a stale copy (same Message-ID: the
+        duplicate is retired as purged; otherwise it only loses its UID)."""
+        if uid is not None:
+            me = self.conn.execute(
+                "SELECT account_id, message_id FROM messages WHERE id=?", (int(message_id),)
+            ).fetchone()
+            if me is not None:
+                for o in self.conn.execute(
+                    "SELECT id, message_id FROM messages WHERE account_id=? AND folder=? AND uid=? "
+                    "AND id!=?", (me["account_id"], folder, int(uid), int(message_id))
+                ).fetchall():
+                    dup = bool(me["message_id"]) and o["message_id"] == me["message_id"]
+                    self.conn.execute(
+                        "UPDATE messages SET uid=-id" + (", purged_at=COALESCE(purged_at, ?)" if dup else "")
+                        + " WHERE id=?",
+                        ((_now(), int(o["id"])) if dup else (int(o["id"]),)),
+                    )
         self.conn.execute(
             "UPDATE messages SET folder=?, uid=?, move_target=NULL, seen_sync_pending=0 "
             "WHERE id=?",

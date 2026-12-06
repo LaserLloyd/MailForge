@@ -206,8 +206,8 @@ def _add_form(ctx: Ctx, sites: dict[str, str], default_site: str) -> None:
             kit.say(res, f"Could not add the mailbox: {kit.reason_of(e)}", False)
             return
         form.clear("secret")
-        presend.safe_notify(client, f"Added {account.username}. Restart MailForge to start "
-                                    "collecting its mail.", type="positive", timeout=10000)
+        presend.safe_notify(client, f"Added {account.username}. MailForge starts collecting its "
+                                    "mail the next time you open the inbox.", type="positive", timeout=10000)
         presend.safe_ui(client, ui.navigate.reload)
 
 

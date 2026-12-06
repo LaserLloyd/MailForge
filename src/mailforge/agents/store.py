@@ -185,6 +185,30 @@ def grant(
     return added
 
 
+def set_folder_tick(store: Any, agent_id: str, mailbox: str, folder: str, on: bool, *,
+                    known_mailboxes: Iterable[str], available: Iterable[str] | None = None,
+                    special_use: Iterable[str] = (), granted_by: str = "owner") -> list[str]:
+    """Allow or stop allowing one folder for ``move_folder`` on one mailbox (owner side only).
+    The first folder switches the capability on, the last one off. ``available`` is the server's
+    folder list: a folder not in it is refused. Returns the folders now allowed."""
+    cap = Capability.MOVE_FOLDER
+    if mailbox not in set(known_mailboxes):
+        raise AgentError(f"no mailbox named {mailbox!r}")
+    current = {str(f) for f in (grant_scope(store, agent_id, mailbox, cap).get("folders") or [])}
+    if on:
+        if available is not None and folder not in set(available):
+            raise AgentError(f"there is no folder {folder!r} on the server")
+        current.add(folder)
+    else:
+        current.discard(folder)
+    if current:
+        grant(store, agent_id, mailbox, [cap], known_mailboxes=known_mailboxes,
+              granted_by=granted_by, folders=sorted(current), special_use=special_use)
+    else:
+        revoke_grant(store, agent_id, mailbox, [cap])
+    return sorted(current)
+
+
 def revoke_grant(store: Any, agent_id: str, mailbox: str,
                  capabilities: Iterable[Capability | str] | None = None) -> int:
     """Remove grants (all of this agent's on ``mailbox`` when ``capabilities`` is None)."""
@@ -467,13 +491,13 @@ def beyond_reading(capability: str) -> bool:
 def set_tick(store: Any, agent_id: str, mailbox: str, capability: str, on: bool,
              *, known_mailboxes: Iterable[str], granted_by: str = "owner") -> None:
     """One tick of the permission grid. Owner side only (the Settings page); no API route
-    and no agent call reaches this. Folder moves need a folder choice, so they cannot be
-    ticked here yet."""
+    and no agent call reaches this. Folder moves need a folder choice, so they are ticked
+    folder by folder with :func:`set_folder_tick`; here they can only be switched off."""
     cap = parse(capability)
     if on:
         if cap == Capability.MOVE_FOLDER:
-            raise AgentError("Folder moves need a folder choice: use "
-                             "'mailforge agents grant --folder' for now")
+            raise AgentError("Folder moves need a folder choice: pick the folders in the "
+                             "list below the grid")
         grant(store, agent_id, mailbox, [cap], known_mailboxes=known_mailboxes, granted_by=granted_by)
     else:
         revoke_grant(store, agent_id, mailbox, [cap])
