@@ -143,6 +143,12 @@ def test_scratch_instance_starts(tmp_path):
             urllib.request.urlopen(req, timeout=5)
         assert err.value.code == 401 and json.loads(err.value.read())["ok"] is False
         assert err.value.headers.get("Set-Cookie") is None, err.value.headers
+        # a refused browser-origin call mints none either (the host guard answers it)
+        req = urllib.request.Request(info["api_base"] + "/mailboxes",
+                                     headers={"Origin": "http://evil.example"})
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req, timeout=5)
+        assert err.value.code == 403 and err.value.headers.get("Set-Cookie") is None, err.value.headers
         with urllib.request.urlopen(info["ui_url"] + "/healthz", timeout=5) as r:
             assert r.headers.get("Set-Cookie")  # the UI's own responses still carry it
         # the sign-in URL works once and leads to the mail list

@@ -333,7 +333,13 @@ def _install_host_guard(port: int) -> None:
 
                 what = "Host header" if not host_ok else "Origin"
                 if str(scope.get("path", "")).startswith("/api/"):
-                    # the agent API's error shape, for its clients
+                    # the agent API's error shape, for its clients; no browser
+                    # session is minted for a refused API call
+                    session = scope.get("session")
+                    if isinstance(session, dict) and session and not any(
+                            c.strip().startswith("session=")
+                            for c in headers.get("cookie", "").split(";")):
+                        session.clear()
                     code = "remote_refused" if not host_ok else "browser_refused"
                     resp = JSONResponse({"ok": False, "error": {
                         "code": code, "status": 403, "message": f"Forbidden: bad {what}"}},
