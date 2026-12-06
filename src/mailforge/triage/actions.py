@@ -134,7 +134,12 @@ def apply(store: Any, action: str, message_ids: Iterable[int], *, role: str = ""
 
 
 def undo(store: Any, action_id: int) -> int:
-    return int(store.undo_action(int(action_id)))
+    from ..db.triage_store import MoveInProgress
+
+    try:
+        return int(store.undo_action(int(action_id)))
+    except MoveInProgress:
+        return 0  # a move is running at the provider; the person can press Undo again
 
 
 def picks(configured: Iterable[str] | None) -> list[str]:

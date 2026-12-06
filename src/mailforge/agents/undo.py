@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..db.triage_store import MoveInProgress
 from . import store as astore
 from .ops import OpConflict, OpInputError, _draft_snapshot
 
@@ -70,11 +71,15 @@ def _undo_ui_action(store: Any, action: Any, ui_id: int) -> dict[str, Any]:
         if row is None or row["uid"] is None or int(row["uid"]) <= 0:
             raise UndoFailed("the server did not report where the message went, so it cannot "
                              "be moved back automatically; move it back in your mail app")
-    restored = store.undo_action(ui_id)
+    try:
+        restored = store.undo_action(ui_id)
+    except MoveInProgress as e:
+        raise OpConflict(f"changed since: {e}") from None
     moved_back = 0
     for mv in done_moves:
         if store.queue_server_move(int(mv["message_id"]), f"folder:{mv['from_folder']}",
-                                   delay_s=0, reason="undo") is not None:
+                                   delay_s=0, reason="undo",
+                                   undo_of_action=int(action["id"])) is not None:
             moved_back += 1
     return {"restored": restored, "moves_cancelled_or_reversed": len(done_moves),
             "moves_back_queued": moved_back}

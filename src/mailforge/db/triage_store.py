@@ -85,6 +85,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+#: A claimed (running) server move older than this is taken as abandoned by a
+#: crashed worker and may be claimed again.
+CLAIM_TTL_S = 600
+
+
+class MoveInProgress(RuntimeError):
+    """A server move of this action is running at the provider right now."""
+
+
+def _claim_cutoff() -> str:
+    return (datetime.now(timezone.utc) - timedelta(seconds=CLAIM_TTL_S)).isoformat()
+
+
 class TriageStoreMixin:
     conn: sqlite3.Connection
     fts_tokenizer: str = ""
@@ -546,6 +559,12 @@ class TriageStoreMixin:
         ).fetchone()
         if row is None:
             return 0
+        if self.conn.execute(
+            "SELECT 1 FROM server_moves WHERE action_id=? AND status='pending' "
+            "AND claimed_at IS NOT NULL AND claimed_at>=?", (int(action_id), _claim_cutoff()),
+        ).fetchone():
+            raise MoveInProgress("a move of this action is running at the provider; "
+                                 "try again in a moment")
         before = json.loads(row["before_json"])
         try:
             for snap in before:
@@ -576,8 +595,8 @@ class TriageStoreMixin:
                 )
             self.conn.execute(
                 "UPDATE server_moves SET status='cancelled', done_at=? WHERE action_id=? "
-                "AND status='pending'",
-                (_now(), int(action_id)),
+                "AND status='pending' AND (claimed_at IS NULL OR claimed_at<?)",
+                (_now(), int(action_id), _claim_cutoff()),
             )
             self.conn.execute(
                 "UPDATE ui_actions SET undone_at=? WHERE id=?", (_now(), int(action_id))
@@ -600,6 +619,7 @@ class TriageStoreMixin:
         delay_s: float = 15.0,
         reason: str = "",
         action_id: int | None = None,
+        undo_of_action: int | None = None,
     ) -> int | None:
         """Schedule moving a stored message to another folder at the provider
         (``receipts`` / ``payments`` / ``inbox``). Runs after ``delay_s`` so an
@@ -613,16 +633,16 @@ class TriageStoreMixin:
             return None
         self.conn.execute(
             "UPDATE server_moves SET status='cancelled', done_at=? WHERE message_id=? "
-            "AND status='pending'",
-            (_now(), int(message_id)),
+            "AND status='pending' AND (claimed_at IS NULL OR claimed_at<?)",
+            (_now(), int(message_id), _claim_cutoff()),
         )
         due = (datetime.now(timezone.utc) + timedelta(seconds=max(0.0, delay_s))).isoformat()
         cur = self.conn.execute(
             "INSERT INTO server_moves(message_id,account_id,from_folder,from_uid,to_role,"
-            "message_id_header,reason,action_id,status,due_at,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?, 'pending', ?, ?)",
+            "message_id_header,reason,action_id,status,due_at,created_at,undo_of_action) "
+            "VALUES(?,?,?,?,?,?,?,?, 'pending', ?, ?, ?)",
             (int(message_id), int(row["account_id"]), row["folder"], int(row["uid"]), to_role,
-             row["message_id"], reason[:200], action_id, due, _now()),
+             row["message_id"], reason[:200], action_id, due, _now(), undo_of_action),
         )
         self.conn.commit()
         return int(cur.lastrowid or 0)
@@ -630,32 +650,65 @@ class TriageStoreMixin:
     def due_server_moves(self, now_iso: str | None = None) -> list[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM server_moves WHERE status='pending' AND due_at<=? AND attempts<5 "
-            "ORDER BY account_id, id",
-            (now_iso or _now(),),
+            "AND (claimed_at IS NULL OR claimed_at<?) ORDER BY account_id, id",
+            (now_iso or _now(), _claim_cutoff()),
         ).fetchall()
+
+    def claim_server_move(self, move_id: int) -> bool:
+        """The worker takes a pending move (it is now 'running') before it
+        touches the provider. False when it was cancelled, finished or claimed
+        meanwhile: the worker must then leave it alone."""
+        cur = self.conn.execute(
+            "UPDATE server_moves SET claimed_at=? WHERE id=? AND status='pending' "
+            "AND (claimed_at IS NULL OR claimed_at<?)",
+            (_now(), int(move_id), _claim_cutoff()),
+        )
+        self.conn.commit()
+        return cur.rowcount == 1
 
     def record_server_move(
         self, move_id: int, *, ok: bool, to_folder: str = "", new_uid: int | None = None,
         error: str = "",
     ) -> None:
+        """Finish a CLAIMED move. A move that is not running (cancelled by an
+        Undo, already finished) is left exactly as it is."""
         move = self.conn.execute("SELECT * FROM server_moves WHERE id=?", (int(move_id),)).fetchone()
-        if move is None:
+        if move is None or move["status"] != "pending" or move["claimed_at"] is None:
             return
         if ok:
             self.conn.execute(
-                "UPDATE server_moves SET status='done', to_folder=?, new_uid=?, done_at=?, error=NULL "
-                "WHERE id=?",
+                "UPDATE server_moves SET status='done', to_folder=?, new_uid=?, done_at=?, "
+                "error=NULL, claimed_at=NULL WHERE id=? AND status='pending'",
                 (to_folder, new_uid, _now(), int(move_id)),
             )
             if move["message_id"] is not None:
                 self.relocate_message(int(move["message_id"]), to_folder, new_uid, commit=False)
         else:
             self.conn.execute(
-                "UPDATE server_moves SET attempts=attempts+1, error=?, "
-                "status=CASE WHEN attempts+1>=5 THEN 'failed' ELSE status END WHERE id=?",
+                "UPDATE server_moves SET attempts=attempts+1, error=?, claimed_at=NULL, "
+                "status=CASE WHEN attempts+1>=5 THEN 'failed' ELSE status END "
+                "WHERE id=? AND status='pending'",
                 (error[:300], int(move_id)),
             )
+            if int(move["attempts"]) + 1 >= 5 and move["undo_of_action"] is not None:
+                self._record_undo_move_failed(int(move["undo_of_action"]), error)
         self.conn.commit()
+
+    def _record_undo_move_failed(self, action_id: int, error: str) -> None:
+        """A move back queued by an Undo ran out of tries: say so as an
+        ``error`` row of the undo, as the spec asks."""
+        act = self.conn.execute("SELECT * FROM agent_actions WHERE id=?", (action_id,)).fetchone()
+        if act is None:
+            return
+        self.conn.execute(
+            "INSERT INTO agent_actions(ts,agent_id,key_id,op,capability,mailbox,message_ids,"
+            "outcome,reason,after_json) VALUES(?,?,?,?,?,?,?,'error',?,?)",
+            (_now(), act["agent_id"], None, "undo", "implicit", act["mailbox"],
+             act["message_ids"],
+             ("the server move back failed after 5 tries; the mail is still where the action "
+              f"left it: {error}")[:500],
+             json.dumps({"undo_of": action_id, "move_back": "failed"})),
+        )
 
     def relocate_message(
         self, message_id: int, folder: str, uid: int | None, *, commit: bool = True

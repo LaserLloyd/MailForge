@@ -196,6 +196,8 @@ def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
         account = accounts.get(str(row["name"])) if row else None
         if account is None:
             for mv in moves:
+                if not store.claim_server_move(int(mv["id"])):
+                    continue
                 store.record_server_move(int(mv["id"]), ok=False, error="mailbox not configured")
                 stats["failed"] += 1
             continue
@@ -203,6 +205,9 @@ def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
             cm = opener(account) if opener else _open(account)
             with cm as mailbox:
                 for mv in moves:
+                    # Claim first: an Undo that cancelled it meanwhile wins.
+                    if not store.claim_server_move(int(mv["id"])):
+                        continue
                     try:
                         dest = role_folder(mailbox, str(mv["to_role"]), settings)
                         mailbox.folder.set(str(mv["from_folder"]))
@@ -229,8 +234,12 @@ def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
                         stats["failed"] += 1
         except IMAP_ERRORS as e:
             for mv in moves:
-                store.record_server_move(int(mv["id"]), ok=False, error=f"{type(e).__name__}: {e}")
-                stats["failed"] += 1
+                # Moves that already finished above are not 'pending' any more
+                # and are left alone by record_server_move.
+                if store.claim_server_move(int(mv["id"])):
+                    store.record_server_move(int(mv["id"]), ok=False,
+                                             error=f"{type(e).__name__}: {e}")
+                    stats["failed"] += 1
     return stats
 
 

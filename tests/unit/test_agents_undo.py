@@ -127,6 +127,7 @@ def test_undo_failure_recorded(tmp_path):
         out = ok(store, s, key, "file", "sales", {"ids": [mid], "role": "receipts"})
         mv = store.conn.execute("SELECT id FROM server_moves").fetchone()
         # the move ran at the provider, and the server gave no new UID
+        assert store.claim_server_move(int(mv["id"]))
         store.record_server_move(int(mv["id"]), ok=True, to_folder="Receipts", new_uid=None)
         e = refused(store, s, key, "undo", "", {"action_id": out["action_id"]})
         assert e.status == 409 and e.code == "undo_failed"
@@ -157,6 +158,7 @@ def test_finished_move_is_moved_back_on_undo(tmp_path):
         key = agent(store, "bot", {"sales": ALL_WRITES})
         out = ok(store, s, key, "move", "sales", {"ids": [mid], "folder": "Projects"})
         mv = store.conn.execute("SELECT id FROM server_moves").fetchone()
+        assert store.claim_server_move(int(mv["id"]))
         store.record_server_move(int(mv["id"]), ok=True, to_folder="Projects", new_uid=77)
         ok(store, s, key, "undo", "", {"action_id": out["action_id"]})
         back = store.conn.execute(

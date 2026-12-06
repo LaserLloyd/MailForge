@@ -76,6 +76,10 @@ AGENT_COLUMNS = {
         "spam_actor": "TEXT",
         "trashed_by": "TEXT",
     },
+    "server_moves": {
+        "claimed_at": "TEXT",
+        "undo_of_action": "INTEGER",
+    },
     "ui_actions": {
         "actor": "TEXT NOT NULL DEFAULT 'user'",
     },
