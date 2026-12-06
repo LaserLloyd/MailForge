@@ -720,7 +720,9 @@ class TriageStoreMixin:
             ).fetchone()
             text = str(row["sanitized_text"] or "")
             html = row["raw_html"]
-            if html and ("| ---" in text or "|---" in text or "| |" in text):
+            # Text the old Markdown converter produced from HTML: table
+            # scaffolding or bold markers. Plain-text mail is left alone.
+            if html and ("| ---" in text or "|---" in text or "| |" in text or "**" in text):
                 fresh = extract_text(html)
                 if fresh:
                     ne = normalize_email(fresh, is_html=False)
