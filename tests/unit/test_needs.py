@@ -423,3 +423,21 @@ def test_simulated_needs_page_tests_pass_in_their_own_process(tmp_path):
     )
     assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-1000:]
     assert " passed" in out.stdout and "failed" not in out.stdout
+
+
+def test_backfill_all_labels_every_old_mail_in_one_go(tmp_path):
+    """A big old mailbox must not wait minutes for its labels (filters and counts read the
+    stored label): one call walks every batch."""
+    store, _ids = build_store(tmp_path / "big.db")
+    for i in range(30):
+        store.conn.execute(
+            "INSERT INTO messages(account_id,folder,uid,message_id,thread_id,from_addr,subject,received_at,"
+            "sanitized_text) SELECT account_id,folder,1000+?,'<bulk'||?||'@x>','tb'||?,from_addr,'Bulk '||?,"
+            "received_at,'text' FROM messages LIMIT 1", (i, i, i, i))
+    store.conn.execute("UPDATE messages SET needs=NULL, needs_source=NULL")
+    store.conn.commit()
+    total = store.conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+    assert total > 30
+    assert N.backfill_all(store, batch=7) == total
+    assert store.conn.execute("SELECT COUNT(*) FROM messages WHERE needs IS NULL").fetchone()[0] == 0
+    assert N.backfill_all(store, batch=7) == 0

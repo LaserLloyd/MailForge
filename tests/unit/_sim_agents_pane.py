@@ -152,7 +152,7 @@ async def test_key_shown_once(tmp_path):
 
     async with user_simulation(page) as user:
         await user.open("/")
-        assert key not in text_of(user) and key.split("_")[2] not in text_of(user)
+        assert key not in text_of(user) and key.split("_", 2)[2] not in text_of(user)
         assert made["key_id"] in text_of(user)
     store.close()
 

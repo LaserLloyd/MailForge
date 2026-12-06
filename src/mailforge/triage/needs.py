@@ -150,6 +150,25 @@ def backfill_rule_needs(store: Any, limit: int = 500) -> int:
     return len(ids)
 
 
+def backfill_all(store: Any, batch: int = 500) -> int:
+    """Label every unlabelled mail by rule, batch after batch (a few milliseconds each):
+    filters and counts read the stored label, so a big old mailbox must not wait for one
+    batch per polling round. Returns how many mails were labelled."""
+    def unlabelled() -> int:
+        return int(store.conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE needs IS NULL AND purged_at IS NULL").fetchone()[0])
+
+    total, left = 0, unlabelled()
+    while left:
+        backfill_rule_needs(store, batch)
+        now = unlabelled()
+        if now >= left:  # a mail that cannot be labelled must not make this spin
+            break
+        total += left - now
+        left = now
+    return total
+
+
 def effective(row: Any, tags: Iterable[dict[str, Any]] | None = None) -> tuple[str, str, float, str]:
     """``(label, source, confidence, reason)`` for a list row: the stored label,
     or the rule label worked out on the spot for mail not yet backfilled."""

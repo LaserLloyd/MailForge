@@ -259,7 +259,10 @@ def cmd_run(args) -> int:
         ai_fake.answer_with(_respond, home / "model-requests.jsonl")
         from mailforge.config import AiSettings
 
+        kept = settings.ai.features if args.keep else None  # a kept home keeps its feature switches and caps
         settings.ai = AiSettings(backend="local")
+        if kept is not None:
+            settings.ai.features = kept
         settings.ai.local.base_url = ai_fake.url + "/v1"
         settings.ai.local.model = "scratch-model"
     if args.keep:

@@ -86,12 +86,12 @@ def test_key_shown_once(tmp_path):
         astore.add_agent(store, "bot")
         key, key_id = issue_key(store, "bot")
         listing = json.dumps(list_keys(store, "bot")) + json.dumps(astore.usage(store, "bot"))
-        assert key not in listing and key.split("_")[2] not in listing
+        assert key not in listing and key.split("_", 2)[2] not in listing
         assert key_id in listing
         # nothing in the database holds the key itself
         dump = "".join(str(tuple(r)) for t in ("agent_keys", "agents", "agent_grants")
                        for r in store.conn.execute(f"SELECT * FROM {t}"))
-        assert key not in dump and key.split("_")[2] not in dump
+        assert key not in dump and key.split("_", 2)[2] not in dump
 
 
 # ------------------------------------------------------------------ what agents changed

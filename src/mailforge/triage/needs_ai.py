@@ -191,7 +191,7 @@ async def run_forever(store: Any, settings: Any, stop_event: Any) -> None:
     delay = POLL_S
     while not stop_event.is_set():
         try:
-            N.backfill_rule_needs(store)
+            N.backfill_all(store)
             results = [await run_needs_pass(store, settings), await run_summary_pass(store, settings)]
             states = {r.status for r in results}
             if "done" in states:
