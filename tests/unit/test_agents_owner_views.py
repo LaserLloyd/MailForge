@@ -240,3 +240,69 @@ def test_undo_since_counts_an_unexpected_error_and_goes_on(tmp_path, monkeypatch
         res = owner.owner_undo_since(store, s, "sorter", _iso(-3600))
         assert (res["undone"], res["failed"]) == (2, 1)
         assert "disk exploded" in res["reasons"][0]
+
+
+# ------------------------------------------------------------------ key states
+def _key_row(**kw):
+    base = {"key_id": "k1", "created_at": _iso(-9000), "expires_at": None, "revoked_at": None,
+            "grace_until": None, "last_used_at": None, "last_used_peer": None}
+    return {**base, **kw}
+
+
+def test_key_states_account_for_grace_and_expiry():
+    from mailforge.agents.keys import key_state, key_working
+
+    assert key_state(_key_row()) == "in_use"
+    assert key_state(_key_row(grace_until=_iso(300))) == "old"
+    assert key_state(_key_row(grace_until=_iso(-5))) == "ended"
+    assert key_state(_key_row(expires_at=_iso(-5))) == "expired"
+    assert key_state(_key_row(expires_at=_iso(500))) == "in_use"
+    assert key_state(_key_row(revoked_at=_iso(-1), grace_until=_iso(300))) == "revoked"
+    assert [key_working(_key_row(**kw)) for kw in
+            ({}, {"grace_until": _iso(300)}, {"grace_until": _iso(-5)}, {"expires_at": _iso(-5)},
+             {"revoked_at": _iso(-1)})] == [True, True, False, False, False]
+
+
+def test_agent_with_only_ended_keys_is_not_active_and_list_shows_newest_working_key(tmp_path):
+    from types import SimpleNamespace
+
+    from mailforge.agents.keys import rotate_key
+    from mailforge.ui.pages.settings.agents import _status, newest_working_key
+
+    with open_store(tmp_path / "k.db") as store:
+        astore.add_agent(store, "bot")
+        _, k1 = issue_key(store, "bot")
+        _, k2 = rotate_key(store, "bot")  # k1 keeps working for 10 minutes
+        row = astore.get_agent(store, "bot")
+        keys = list_keys(store, "bot")
+        assert _status(row, keys) == ("ok", "Active")
+        assert newest_working_key(keys)["key_id"] == k2
+        # the old key's grace passes: still Active through the new key
+        store.conn.execute("UPDATE agent_keys SET grace_until=? WHERE key_id=?", (_iso(-1), k1))
+        store.conn.commit()
+        assert newest_working_key(list_keys(store, "bot"))["key_id"] == k2
+        # only an ended key left: no working key
+        store.conn.execute("UPDATE agent_keys SET expires_at=? WHERE key_id=?", (_iso(-1), k2))
+        store.conn.commit()
+        keys = list_keys(store, "bot")
+        assert _status(row, keys) == ("bad", "No working key") and newest_working_key(keys) is None
+    del SimpleNamespace
+
+
+def test_rotate_can_stop_the_old_key_at_once(tmp_path):
+    from mailforge.agents.keys import verify_key
+    from mailforge.ui.pages.settings._ctx import Ctx
+    from mailforge.ui.pages.settings.agents import rotate_agent_key
+
+    with open_store(tmp_path / "r.db") as store:
+        astore.add_agent(store, "bot")
+        old, _ = issue_key(store, "bot")
+        ctx = Ctx(store=store, settings=settings())
+        new, _ = rotate_agent_key(ctx, "bot", stop_old_now=True)
+        with pytest.raises(Exception):
+            verify_key(store, old)
+        assert verify_key(store, new).agent_id == "bot"
+        old2 = new
+        new2, _ = rotate_agent_key(ctx, "bot", stop_old_now=False)
+        assert verify_key(store, old2).agent_id == "bot"  # the grace window keeps it working
+        assert verify_key(store, new2).agent_id == "bot"

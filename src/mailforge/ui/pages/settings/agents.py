@@ -23,7 +23,7 @@ from nicegui import run, ui
 from ....agents import owner as agate
 from ....agents import store as astore
 from ....agents.capabilities import LABELS, PRESETS, Capability
-from ....agents.keys import issue_key, revoke_key, rotate_key
+from ....agents.keys import issue_key, key_state, key_working, revoke_key, rotate_key
 from ....agents.limits import DEFAULTS as LIMIT_DEFAULTS
 from ....agents.limits import effective
 from ... import settings_kit as kit
@@ -131,21 +131,46 @@ def _audit(ctx: Ctx, what: str, **detail: Any) -> None:
 def _status(row: Any, keys: list[dict[str, Any]]) -> tuple[str, str]:
     if row["disabled_at"]:
         return "warn", "Disabled"
-    if not any(not k["revoked_at"] for k in keys):
+    if not any(key_working(k) for k in keys):
         return "bad", "No working key"
     return "ok", "Active"
 
 
-def _confirm(title: str, text: str, confirm_label: str, on_confirm: Any, *, danger: bool = True) -> None:
+def newest_working_key(keys: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest key that still works (keys come oldest first)."""
+    working = [k for k in keys if key_working(k)]
+    return working[-1] if working else None
+
+
+def local_time(iso: str | None) -> str:
+    """'14:32' (today) or '7 Dec 14:32', in this computer's time, for a grace end."""
+    try:
+        t = datetime.fromisoformat(str(iso)).astimezone()
+    except (TypeError, ValueError):
+        return "an unknown time"
+    return t.strftime("%H:%M") if t.date() == datetime.now().astimezone().date() else t.strftime("%-d %b %H:%M")
+
+
+def rotate_agent_key(ctx: Ctx, aid: str, *, stop_old_now: bool = False) -> tuple[str, str]:
+    """A new key for the agent; the older keys work 10 more minutes, or stop now (a leaked key)."""
+    key, key_id = rotate_key(ctx.store, aid, **({"grace_s": 0} if stop_old_now else {}))
+    _audit(ctx, "key rotated", agent=aid, key_id=key_id, old_keys_stopped_now=bool(stop_old_now))
+    return key, key_id
+
+
+def _confirm(title: str, text: str, confirm_label: str, on_confirm: Any, *, danger: bool = True,
+             checkbox: str | None = None) -> None:
+    """``checkbox``: an extra tick in the dialog; ``on_confirm`` is then called with its value."""
     with ui.dialog() as dialog, ui.card().classes("bb-card").style("width: min(480px, 94vw); padding: 18px"):
         ui.label(title).classes("text-subtitle1 text-weight-bold")
         ui.label(text).style("font-size: 12.5px; max-width: 420px")
+        tick = ui.checkbox(checkbox).props('id="confirm-extra"') if checkbox else None
         with ui.row().classes("justify-end w-full q-gutter-sm"):
             ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
 
             async def go() -> None:
                 dialog.close()
-                result = on_confirm()
+                result = on_confirm(bool(tick.value)) if tick is not None else on_confirm()
                 if inspect.isawaitable(result):
                     await result
 
@@ -208,10 +233,10 @@ def render(ctx: Ctx) -> None:
 def _agent_row(ctx: Ctx, a: Any) -> None:
     u = astore.usage(ctx.store, a["id"])
     state, word = _status(a, u["keys"])
-    live = [k for k in u["keys"] if not k["revoked_at"]]
+    live = newest_working_key(u["keys"])
     bits = []
     if live:
-        bits.append(f"Key {live[0]['key_id']}")
+        bits.append(f"Key {live['key_id']}")
     bits.append("never used" if not u["last_used_at"] else
                 f"last used {ago(u['last_used_at'])} from {u['last_used_peer'] or 'this machine'}")
     bits.append(f"{u['changes']} change{'s' if u['changes'] != 1 else ''} in 24 h")
@@ -322,13 +347,12 @@ def _key_section(ctx: Ctx, aid: str, row: Any, keys: list[dict[str, Any]]) -> No
     def reload() -> None:
         ui.navigate.reload()
 
-    def do_rotate() -> None:
+    def do_rotate(stop_now: bool = False) -> None:
         try:
-            key, key_id = rotate_key(ctx.store, aid)
+            key, key_id = rotate_agent_key(ctx, aid, stop_old_now=stop_now)
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Could not rotate the key: {kit.reason_of(e)}", type="negative")
             return
-        _audit(ctx, "key rotated", agent=aid, key_id=key_id)
         show_key(key, key_id, name, reload)
 
     def do_revoke() -> None:
@@ -347,12 +371,13 @@ def _key_section(ctx: Ctx, aid: str, row: Any, keys: list[dict[str, Any]]) -> No
                             "only a fingerprint.", id="agent-key"):
         with kit.card():
             for k in keys:
-                if k["revoked_at"]:
-                    badge, word = ("bad", "Revoked")
-                elif k["grace_until"]:
-                    badge, word = ("warn", "Old, working until it is replaced")
-                else:
-                    badge, word = ("ok", "In use")
+                st = key_state(k)
+                badge, word = {
+                    "revoked": ("bad", "Revoked"),
+                    "expired": ("bad", "Expired"),
+                    "ended": ("idle", "Replaced and stopped"),
+                    "old": ("warn", f"Replaced, works until {local_time(k['grace_until'])}"),
+                }.get(st, ("ok", "In use"))
                 used = ("never used" if not k["last_used_at"] else
                         f"last used {ago(k['last_used_at'])} from {k['last_used_peer'] or 'this machine'}")
                 with kit.row(f"Key {k['key_id']}", f"Made {ago(k['created_at'])}, {used}.",
@@ -364,8 +389,10 @@ def _key_section(ctx: Ctx, aid: str, row: Any, keys: list[dict[str, Any]]) -> No
             with kit.row("Make a new key", "The old key keeps working for 10 minutes so you can switch "
                                            "over. The new one is shown once.", id="agent-rotate"):
                 kit.button("Rotate key", "secondary", on_click=lambda: _confirm(
-                    f"Make a new key for {name}?", "The old key keeps working for 10 minutes, then stops.",
-                    "Make new key", do_rotate, danger=False))
+                    f"Make a new key for {name}?", "The old key keeps working for 10 minutes, then stops. "
+                    "If the old key has leaked, tick the box so it stops now.",
+                    "Make new key", do_rotate, danger=False,
+                    checkbox="Stop the old key now (any program still using it is refused at once)"))
             with kit.row("Revoke every key", "Stops the agent at once. Make a new key to let it back in.",
                          id="agent-revoke"):
                 kit.button("Revoke keys", "danger", on_click=lambda: _confirm(

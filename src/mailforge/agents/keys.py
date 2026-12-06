@@ -111,6 +111,23 @@ def list_keys(store: Any, agent_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def key_state(k: dict[str, Any], now: str | None = None) -> str:
+    """``revoked``, ``expired``, ``ended`` (its rotation grace window passed), ``old`` (replaced but
+    still working until ``grace_until``) or ``in_use``. Same rules as :func:`verify_key`."""
+    now = now or now_iso()
+    if k.get("revoked_at"):
+        return "revoked"
+    if k.get("expires_at") and k["expires_at"] <= now:
+        return "expired"
+    if k.get("grace_until"):
+        return "ended" if k["grace_until"] <= now else "old"
+    return "in_use"
+
+
+def key_working(k: dict[str, Any], now: str | None = None) -> bool:
+    return key_state(k, now) in ("in_use", "old")
+
+
 def verify_key(store: Any, presented: str, *, peer: str = "") -> Identity:
     """The identity behind a presented key, or :class:`KeyRefused`."""
     key = str(presented or "").strip()
