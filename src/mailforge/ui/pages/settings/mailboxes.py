@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from typing import Any
 
 from nicegui import run, ui
@@ -230,7 +231,12 @@ def _do_remove(ctx: Ctx, account: Any, dialog: Any) -> None:
         remove_account(ctx.settings, account.name)
         from ....agents.store import drop_mailbox_grants
 
-        drop_mailbox_grants(ctx.store, account.name)
+        try:
+            drop_mailbox_grants(ctx.store, account.name)
+        except sqlite3.Error as e:
+            ui.notify(f"{account.username} was removed, but its agent grants could not be "
+                      f"cleared ({e.__class__.__name__}). Run `mailforge agents revoke-grant` "
+                      "for each agent.", type="warning", timeout=12000)
     except AccountError as e:
         ui.notify(str(e), type="negative", timeout=10000)
         return

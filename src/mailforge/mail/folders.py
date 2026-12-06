@@ -119,9 +119,17 @@ def special_use_names(account: Any, *, opener: Callable[[Any], Any] | None = Non
 def role_folder(mailbox: MailBox, role: str, settings: Any) -> str:
     """Destination folder for a move role (``receipts``/``payments``/``inbox``),
     or ``folder:<name>`` for one existing folder by name (an agent's move to a
-    folder the owner ticked, or an Undo moving mail back where it was)."""
+    folder the owner ticked), or ``restore:<name>`` (an Undo moving mail back
+    where it was)."""
     if role == "inbox":
         return "INBOX"
+    if role.startswith("restore:"):
+        # An Undo moving mail back to where it came from: the owner's own folder,
+        # whatever it is called. Only agent-chosen targets (folder:) are restricted.
+        name = role[len("restore:"):]
+        if not name:
+            raise MoveRefused("no folder named")
+        return name
     if role.startswith("folder:"):
         name = role[len("folder:"):]
         if not name:

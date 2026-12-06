@@ -164,4 +164,4 @@ def test_finished_move_is_moved_back_on_undo(tmp_path):
         back = store.conn.execute(
             "SELECT to_role, from_folder, from_uid, status FROM server_moves ORDER BY id DESC"
         ).fetchone()
-        assert tuple(back) == ("folder:INBOX", "Projects", 77, "pending")
+        assert tuple(back) == ("restore:INBOX", "Projects", 77, "pending")

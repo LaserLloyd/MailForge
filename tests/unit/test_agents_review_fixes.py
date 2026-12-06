@@ -362,3 +362,132 @@ def test_l8_key_file_temp_is_removed_when_the_write_fails(tmp_path, monkeypatch)
     with pytest.raises(OSError):
         acli._write_key_file(tmp_path / "bot.key", "mf_secret_value", False)
     assert list(tmp_path.iterdir()) == []
+
+
+# ---------------------------------------------------------------- re-review
+def _ui_file_move(store, mid):
+    ui_id = store.record_action("file", [mid], store.snapshot([mid]))
+    store.set_messages_archived([mid], True)
+    move = store.queue_server_move(mid, "receipts", delay_s=0, action_id=ui_id)
+    return ui_id, move
+
+
+def test_r1_undo_holds_the_write_lock_so_a_worker_cannot_claim_in_the_gap(tmp_path):
+    import sqlite3
+
+    from mailforge.db.triage_store import TriageStoreMixin
+
+    with open_store(tmp_path / "r1.db") as store:
+        mid = inbound(store)
+        ui_id, move = _ui_file_move(store, mid)
+        blocked = []
+
+        def hook():
+            other = sqlite3.connect(tmp_path / "r1.db", timeout=0.2)
+            try:
+                other.execute("UPDATE server_moves SET claimed_at='2999-01-01' WHERE id=?",
+                              (move,))
+                other.commit()
+                blocked.append(False)
+            except sqlite3.OperationalError:
+                blocked.append(True)
+            finally:
+                other.close()
+
+        TriageStoreMixin._undo_gap_hook = staticmethod(hook)
+        try:
+            store.undo_action(ui_id)
+        finally:
+            TriageStoreMixin._undo_gap_hook = None
+        assert blocked == [True]
+        st = store.conn.execute("SELECT status FROM server_moves WHERE id=?", (move,)).fetchone()
+        assert st["status"] == "cancelled"
+
+
+def test_r1_move_finished_before_undo_is_still_moved_back(tmp_path):
+    s = settings()
+    with open_store(tmp_path / "r1b.db") as store:
+        mid = inbound(store)
+        key = agent(store, "bot", {"sales": ["file"]})
+        aid, move = _file_move(store, s, key, mid)
+        real = store.undo_action
+
+        def finishing(ui_id):
+            # the worker finishes the move after the undo read its finished moves
+            store.claim_server_move(move)
+            store.record_server_move(move, ok=True, to_folder="Receipts", new_uid=9)
+            return real(ui_id)
+
+        store.undo_action = finishing
+        ok(store, s, key, "undo", "", {"action_id": aid})
+        back = store.conn.execute("SELECT to_role, status FROM server_moves ORDER BY id DESC"
+                                  ).fetchone()
+        assert (back["to_role"], back["status"]) == ("restore:INBOX", "pending")
+
+
+def test_r2_owner_undo_during_a_running_move_raises(tmp_path):
+    from mailforge.db.triage_store import MoveInProgress
+    from mailforge.triage import actions as A
+
+    with open_store(tmp_path / "r2.db") as store:
+        mid = inbound(store)
+        ui_id, move = _ui_file_move(store, mid)
+        assert store.claim_server_move(move)
+        with pytest.raises(MoveInProgress):
+            A.undo(store, ui_id)
+        assert store.get_message(mid)["archived"] == 1
+
+
+def test_r3_move_back_to_the_original_folder_is_allowed_even_if_named_junk():
+    from _fake_imap import FakeServer
+
+    from mailforge.mail import folders as F
+
+    srv = FakeServer(folders=("INBOX", "Junk", "Projects"))
+    srv.special["Junk"] = ("\\Junk",)
+    mb = srv.mailbox()
+    assert F.role_folder(mb, "restore:Junk", None) == "Junk"
+    with pytest.raises(F.MoveRefused):
+        F.role_folder(mb, "folder:Junk", None)
+
+
+def test_r4_add_account_starts_without_stale_grants(tmp_path, monkeypatch):
+    from mailforge import accounts as accounts_mod
+    from mailforge import secrets as secrets_mod
+    from mailforge.config import Settings
+
+    db = tmp_path / "r4.db"
+    with open_store(db) as store:
+        agent(store, "bot", {"sales": ["read_list", "tag"]})
+    monkeypatch.setattr(Settings, "resolved_db_path", lambda self: db)
+    monkeypatch.setattr(Settings, "save_added_account", lambda self, a, r=None: tmp_path / "c.toml")
+    monkeypatch.setattr(secrets_mod, "get_secret", lambda *a: None)
+    monkeypatch.setattr(secrets_mod, "set_imap_secret", lambda *a: None)
+    monkeypatch.setattr(secrets_mod, "set_smtp_secret", lambda *a: None)
+    s = Settings()
+    accounts_mod.add_account(s, name="sales", username="u@example.test", site_id="main",
+                             imap_host="imap.example.test", imap_secret="pw")
+    with open_store(db) as store:
+        assert store.conn.execute("SELECT COUNT(*) FROM agent_grants").fetchone()[0] == 0
+
+
+def test_r5_bridge_revise_without_author_is_still_marked(tmp_path, monkeypatch):
+    import asyncio
+
+    from test_draft_guard_fixes import BODY, _inbound, _settings
+
+    from mailforge import bridge_cli as bc
+
+    seen = {}
+
+    async def fake(*_a, **k):
+        seen.update(k)
+        return {"ok": True}
+
+    monkeypatch.setattr(bc, "revise_draft", fake)
+    with open_store(tmp_path / "r5.db") as store:
+        mid = _inbound(store)
+        did = store.create_draft(mid, "t1", "customer@example.test", "Re: Q", BODY, "PENDING", {})
+        asyncio.run(bc._async_action("revise", "main", {"draft_id": did, "feedback": "x"},
+                                     store, _settings()))
+    assert seen["revised_by"] == "bridge"

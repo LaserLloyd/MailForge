@@ -272,6 +272,10 @@ def add_account(
                 fields["username"],
                 fields["site_id"],
             )
+            # A mailbox added under the name of a hand-removed one starts bare.
+            from .agents.store import drop_mailbox_grants
+
+            drop_mailbox_grants(store, fields["name"])
     except Exception as e:  # noqa: BLE001
         log.warning("Mailbox saved, but the DB account row was not written: %s", e)
 

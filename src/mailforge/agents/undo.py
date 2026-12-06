@@ -76,9 +76,14 @@ def _undo_ui_action(store: Any, action: Any, ui_id: int) -> dict[str, Any]:
         restored = store.undo_action(ui_id)
     except MoveInProgress as e:
         raise OpConflict(f"changed since: {e}") from None
+    # A move can finish between the read above and the cancel inside undo_action:
+    # take the finished ones again so none is left where the undo did not put it.
+    done_moves = store.conn.execute(
+        "SELECT * FROM server_moves WHERE action_id=? AND status='done'", (ui_id,)
+    ).fetchall()
     moved_back = 0
     for mv in done_moves:
-        if store.queue_server_move(int(mv["message_id"]), f"folder:{mv['from_folder']}",
+        if store.queue_server_move(int(mv["message_id"]), f"restore:{mv['from_folder']}",
                                    delay_s=0, reason="undo",
                                    undo_of_action=int(action["id"])) is not None:
             moved_back += 1

@@ -555,14 +555,30 @@ class TriageStoreMixin:
         self.conn.commit()
         return int(cur.lastrowid or 0)
 
+    #: Test seam: called between the "is a move running" check and the cancel.
+    _undo_gap_hook: Callable[[], None] | None = None
+
     def undo_action(self, action_id: int) -> int:
         """Put every message of one quick action back as it was, cancel its
         pending server moves and drop the spam rule it taught. Returns the
-        number of messages restored (0 when already undone)."""
+        number of messages restored (0 when already undone). Raises
+        :class:`MoveInProgress` when a move of the action is running at the
+        provider. The whole undo holds the write lock (BEGIN IMMEDIATE), so a
+        worker cannot claim a move between the check and the cancel."""
+        self.conn.commit()
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            return self._undo_locked(action_id)
+        except BaseException:
+            self.conn.rollback()
+            raise
+
+    def _undo_locked(self, action_id: int) -> int:
         row = self.conn.execute(
             "SELECT * FROM ui_actions WHERE id=? AND undone_at IS NULL", (int(action_id),)
         ).fetchone()
         if row is None:
+            self.conn.rollback()
             return 0
         if self.conn.execute(
             "SELECT 1 FROM server_moves WHERE action_id=? AND status='pending' "
@@ -570,6 +586,8 @@ class TriageStoreMixin:
         ).fetchone():
             raise MoveInProgress("a move of this action is running at the provider; "
                                  "try again in a moment")
+        if self._undo_gap_hook is not None:
+            self._undo_gap_hook()
         before = json.loads(row["before_json"])
         try:
             for snap in before:
