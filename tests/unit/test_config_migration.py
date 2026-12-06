@@ -139,8 +139,8 @@ def test_backup_is_written_before_the_config(tmp_path, monkeypatch):
         return real(target, text)
 
     monkeypatch.setattr(Settings, "_write_text", staticmethod(spy))
-    with pytest.raises(OSError):
-        migrate(cfg)
+    rc, out = migrate(cfg)  # a failed write ends cleanly: no traceback, the backup is named
+    assert rc == 1 and "disk full" in out and calls[0] in out and "NOT changed" in out
     assert calls[0].startswith("config.toml.bak-ai-") and cfg.read_bytes() == original
     assert (tmp_path / calls[0]).read_bytes() == original
     # a failed backup leaves the config alone and says so
@@ -284,3 +284,35 @@ def test_dead_key_that_cannot_be_removed_is_refused_not_called_dropped(tmp_path)
     cfg, rc, out = _migrate_text(tmp_path, text)
     # a layout migrate cannot edit safely: nothing changes, nothing is reported as dropped
     assert rc == 1 and "dropped" not in out and cfg.read_text(encoding="utf-8") == text
+
+
+def test_symlinked_config_is_resolved_and_the_link_survives(tmp_path):
+    real_dir = tmp_path / "dotfiles"
+    real_dir.mkdir()
+    real = real_dir / "config.toml"
+    real.write_bytes((FIX / "config_live_hosted.toml").read_bytes())
+    real.chmod(0o600)
+    link_dir = tmp_path / "cfg"
+    link_dir.mkdir()
+    link = link_dir / "config.toml"
+    link.symlink_to(real)
+    rc, out = migrate(link)
+    assert rc == 0, out
+    assert link.is_symlink() and link.resolve() == real.resolve()
+    assert "[ai]" in real.read_text(encoding="utf-8")
+    assert list(real_dir.glob("config.toml.bak-ai-*")) and not list(link_dir.glob("*.bak-ai-*"))
+
+
+def test_directory_is_synced_after_backup_and_after_replace(tmp_path, monkeypatch):
+    cfg = setup(tmp_path, "config_live_hosted.toml")
+    events: list[str] = []
+    real = Settings._write_text
+
+    def spy(target, text):
+        events.append("write:" + ("bak" if ".bak-ai-" in Path(target).name else "config"))
+        return real(target, text)
+
+    monkeypatch.setattr(Settings, "_write_text", staticmethod(spy))
+    monkeypatch.setattr(cm, "_fsync_dir", lambda d: events.append("sync"))
+    rc, _ = migrate(cfg)
+    assert rc == 0 and events == ["write:bak", "sync", "write:config", "sync"]

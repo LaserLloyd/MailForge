@@ -269,6 +269,22 @@ def mailforge_running(config: Path | None = None) -> str | None:
     return None
 
 
+def _fsync_dir(directory: Path) -> None:
+    """Make a rename or a new file in ``directory`` durable (best effort)."""
+    import os
+
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def run_migrate(
     config: Path,
     *,
@@ -278,6 +294,8 @@ def run_migrate(
     today: date | None = None,
 ) -> int:
     """The ``mailforge migrate`` command. Returns the exit code."""
+    if config.is_symlink():  # edit the file the link points at, never replace the link
+        config = config.resolve()
     if not config.is_file():
         echo(f"No config file at {config}; nothing to migrate.")
         return 0
@@ -314,6 +332,7 @@ def run_migrate(
         Settings._write_text(bak, text)  # 0600, atomic
         if bak.read_bytes() != raw:
             raise OSError("the backup does not match the original")
+        _fsync_dir(bak.parent)
     except OSError as exc:
         echo(f"Could not write the backup ({exc}); the config was NOT changed.")
         return 1
@@ -321,6 +340,11 @@ def run_migrate(
         echo("The config changed while migrate was working (another editor or MailForge itself); "
              f"the config was NOT changed. The backup is {bak}. Run migrate again.")
         return 1
-    Settings._write_text(config, plan.new_text)
+    try:
+        Settings._write_text(config, plan.new_text)
+        _fsync_dir(config.parent)
+    except OSError as exc:
+        echo(f"Could not write the config ({exc}); the config was NOT changed. The backup is {bak}.")
+        return 1
     echo(f"\nBackup: {bak}\nWritten: {config}")
     return 0
