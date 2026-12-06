@@ -222,3 +222,27 @@ async def test_undo_since_run_reports_and_audits_even_when_it_crashes(tmp_path, 
     rows = [r for r in store.conn.execute("SELECT detail_json FROM audit_log WHERE event='agent_admin'")]
     assert rows and "undo since" in str(rows[-1][0])
     store.close()
+
+
+async def test_grants_on_mailboxes_no_longer_set_up_are_listed_and_removable(tmp_path):
+    store, settings, root = await _open(tmp_path)
+    astore.grant(store, "bot", "gone", ["read_list", "tag"], known_mailboxes=["gone"])
+    async with user_simulation(root) as user:
+        await user.open("/")
+        ids = _by_id(user)
+        assert "agent-orphans" in ids and "orphan-bot-gone" in ids
+        await user.should_see("Permissions on mailboxes no longer set up")
+        assert "orphan-bot-sales" not in ids  # a configured mailbox is in the grid, not here
+        btn = ids["orphan-bot-gone-remove"]
+        fire(btn, "click", {})
+    assert set(astore.grants_for(store, "bot")) == {"sales"}
+    assert any("permission removed" in str(r[0]) for r in store.conn.execute("SELECT detail_json FROM audit_log"))
+    store.close()
+
+
+async def test_no_orphan_section_when_every_grant_has_its_mailbox(tmp_path):
+    store, settings, root = await _open(tmp_path)
+    async with user_simulation(root) as user:
+        await user.open("/")
+        assert "agent-orphans" not in _by_id(user)
+    store.close()

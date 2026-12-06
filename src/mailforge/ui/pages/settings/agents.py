@@ -335,6 +335,7 @@ def sub(ctx: Ctx, sub_name: str, arg: str, query: dict[str, str]) -> bool:
     kit.band(band, text)
     _key_section(ctx, aid, row, keys)
     _grid_section(ctx, aid)
+    _orphan_section(ctx, aid)
     _preset_section(ctx, aid)
     _limits(ctx, aid)
     _activity(ctx, aid, str(row["display_name"] or aid), query)
@@ -433,6 +434,37 @@ def _grid_section(ctx: Ctx, aid: str) -> None:
                    capability=cap)
 
         kit.tick_grid(f"grid-{aid}", "What this agent may do, by mailbox", columns, groups, on_tick)
+
+
+def remove_grants_on(ctx: Ctx, aid: str, mailbox: str) -> int:
+    """Remove every grant of the agent on a mailbox that is no longer set up."""
+    n = astore.revoke_grant(ctx.store, aid, mailbox)
+    _audit(ctx, "permission removed", agent=aid, mailbox=mailbox, count=n, reason="mailbox no longer set up")
+    return n
+
+
+def _orphan_section(ctx: Ctx, aid: str) -> None:
+    """Grants that name a mailbox the configuration no longer has: they cannot be seen in the
+    grid, so list them with a way to remove them (they would apply again if a mailbox of that name
+    came back)."""
+    known = set(_mailboxes(ctx))
+    orphans = {m: caps for m, caps in astore.grants_for(ctx.store, aid).items() if m not in known}
+    if not orphans:
+        return
+    with kit.section("Permissions on mailboxes no longer set up",
+                     "These mailboxes are not in Settings, Mailboxes any more. The agent cannot use "
+                     "them, but the permissions are still stored and would apply again if a mailbox "
+                     "with the same name came back. Remove them to be clean.", id="agent-orphans"):
+        with kit.card():
+            for mailbox, caps in orphans.items():
+                names = ", ".join(LABELS[Capability(c)] if c in {x.value for x in Capability} else c
+                                  for c in sorted(caps))
+                with kit.row(mailbox, names, id=f"orphan-{aid}-{mailbox}"):
+                    def remove(_e: Any = None, m: str = mailbox) -> None:
+                        remove_grants_on(ctx, aid, m)
+                        ui.navigate.reload()
+
+                    kit.button("Remove", "danger", id=f"orphan-{aid}-{mailbox}-remove", on_click=remove)
 
 
 def _preset_section(ctx: Ctx, aid: str) -> None:
