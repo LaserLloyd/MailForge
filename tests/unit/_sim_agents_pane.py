@@ -277,3 +277,16 @@ async def test_duplicate_and_bad_ids_get_plain_sentences(tmp_path):
         agents_pane.create_agent(ctx, "9", "Nine", "reader", [])
     assert str(e.value).startswith("An id is 2 to 40 characters")
     store.close()
+
+
+async def test_new_template_row_keeps_a_gap_above_the_first_card(tmp_path):
+    from mailforge.ui.pages import templates as templates_page
+
+    store = open_store(tmp_path / "t.db")
+    settings = _settings()
+    async with user_simulation(lambda: templates_page.render(store, settings, site="main")) as user:
+        await user.open("/")
+        btn = next(e for e in user.client.elements.values() if isinstance(e, ui.button) and e.text == "New template")
+        header = btn.parent_slot.parent
+        assert "margin-bottom" in str(header._style), header._style
+    store.close()

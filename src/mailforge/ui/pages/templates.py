@@ -137,7 +137,7 @@ def render(
             except Exception as e:  # noqa: BLE001
                 ui.notify(f"Delete failed: {e}", type="negative")
 
-        with ui.row().classes("w-full items-center"):
+        with ui.row().classes("w-full items-center").style("margin-bottom: 12px"):
             ui.label(f"{sites.get(state['site'], state['site'])} response templates").style(
                 "font-size: 17px; font-weight: 800"
             )
