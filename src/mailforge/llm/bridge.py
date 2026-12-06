@@ -230,7 +230,7 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
     from types import SimpleNamespace
 
     from ..ai.registry import hosted_preset
-    from .providers import resolve_api_key
+    from .providers import resolve_api_key, validate_remote_url
 
     out: dict[str, Any] = {}
     loc = ai.local
@@ -249,6 +249,12 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
             out.update(no_cloud)
         else:
             base, model = hosted_preset(ai)
+            try:
+                base = validate_remote_url(base)
+            except ValueError as exc:
+                log.warning("ai: hosted endpoint not used by the older chat paths (%s)", exc)
+                out.update(no_cloud)
+                return out
             out.update(
                 cloud_base_url=base, cloud_model=model, cloud_extra_body=dict(ai.hosted.extra_body),
                 cloud_key=resolve_api_key(SimpleNamespace(cloud_key_env=ai.hosted.key_env)),
@@ -258,6 +264,12 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
         import os
 
         p = ai.platform
+        try:
+            validate_remote_url(p.base_url)
+        except ValueError as exc:
+            log.warning("ai: platform endpoint not used by the older chat paths (%s)", exc)
+            out.update(no_cloud)
+            return out
         out.update(
             cloud_base_url=p.base_url, cloud_model=p.model, cloud_extra_body={},
             cloud_key=(os.environ.get(p.key_env) or "").strip() if p.key_env else "",

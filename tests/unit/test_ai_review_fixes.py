@@ -251,3 +251,37 @@ def test_http_200_with_a_provider_error_body_is_a_plan_limit(base_resp, limit):
             srv.push("/v1/chat/completions", 200, body)
             t = run(_oa(srv.url, "hosted").test())
             assert t.plan_limit
+
+
+# 7 ------------------------------------------------------------------------
+@pytest.mark.parametrize("url,ok", [
+    ("https://api.example.test/v1", True),
+    ("http://127.0.0.1:8080/v1", True),
+    ("http://localhost:8080/v1", True),
+    ("http://[::1]:8080/v1", True),
+    ("http://192.0.2.20:1234/v1", False),
+    ("http://198.51.100.5/v1", False),
+    ("http://box.local/v1", False),
+    ("http://api.example.test/v1", False),
+    ("ftp://api.example.test/v1", False),
+    ("https://user:pw@api.example.test/v1", False),
+])
+def test_hosted_and_platform_urls_are_https_except_loopback(url, ok):
+    from mailforge.ai.registry import resolve
+    from mailforge.ai.none import NoneBackend
+    from mailforge.llm.bridge import LMStudioBridge
+
+    for ai in (
+        AiSettings(backend="hosted", hosted={"base_url": url, "model": "m"}),
+        AiSettings(backend="platform", platform={"base_url": url, "model": "m"}),
+    ):
+        chain = resolve(Settings(ai=ai), key_for=lambda level, a: "k")
+        assert (not isinstance(chain.primary, NoneBackend)) == ok, (ai.backend, url)
+        if not ok:
+            assert "https" in chain.problem or "URL" in chain.problem
+        b = LMStudioBridge.from_settings(Settings(ai=ai))
+        if not ok:  # the older chat paths never send the key to such an address either
+            assert not b.use_cloud and b.cloud_base_url == ""
+    # the local backend keeps its own rule: a LAN address over http is fine
+    local = resolve(Settings(ai=AiSettings(backend="local", local={"base_url": "http://192.0.2.20:1234/v1"})))
+    assert not isinstance(local.primary, NoneBackend)

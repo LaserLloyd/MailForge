@@ -82,6 +82,25 @@ def validate_base_url(url: str) -> str:
     return url
 
 
+def validate_remote_url(url: str) -> str:
+    """The URL of a hosted or platform endpoint (``[ai]`` levels ``hosted`` and
+    ``platform``), or ``ValueError``: https only, except a loopback address
+    (a tunnel or a test server on this machine). The key and the mail text
+    travel with every request, so a LAN address over plain http is refused too."""
+    url = validate_base_url(url)
+    parts = urlsplit(url)
+    if parts.scheme == "https":
+        return url
+    host = (parts.hostname or "").lower()
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = host == "localhost"
+    if not loopback:
+        raise ValueError("a hosted or platform endpoint must use https:// (only a loopback address may use http)")
+    return url
+
+
 def resolve_api_key(llm: Any) -> str:
     """The API key: the env var named by ``llm.api_key_env`` first, then the
     keyring. ``""`` when none is set. Never logged."""

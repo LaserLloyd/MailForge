@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from ..config import AiSettings
-from ..llm.providers import PRESETS, resolve_api_key, validate_base_url
+from ..llm.providers import PRESETS, resolve_api_key, validate_remote_url
 from .anthropic_compat import AnthropicCompatBackend
 from .base import Backend, TaskResult
 from .legacy import map_legacy
@@ -130,7 +130,7 @@ def build_backend(level: str, ai: AiSettings, key_for: KeyFor = default_key_for)
         )
     if level == "hosted":
         base, model = hosted_preset(ai)
-        base = validate_base_url(base)  # a hosted endpoint must be https
+        base = validate_remote_url(base)  # a hosted endpoint must be https
         cls = AnthropicCompatBackend if ai.hosted.kind == "anthropic" else OpenAICompatBackend
         extra = dict(ai.hosted.extra_body)
         if not extra and ai.hosted.preset.strip().lower() in PRESETS:
@@ -142,7 +142,7 @@ def build_backend(level: str, ai: AiSettings, key_for: KeyFor = default_key_for)
     if level == "platform":
         p = ai.platform
         return OpenAICompatBackend(
-            level="platform", remote=True, base_url=validate_base_url(p.base_url), model=p.model, key=key_for("platform", ai),
+            level="platform", remote=True, base_url=validate_remote_url(p.base_url), model=p.model, key=key_for("platform", ai),
         )
     raise ValueError(f"unknown AI level {level!r}")
 
