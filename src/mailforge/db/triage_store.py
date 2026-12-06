@@ -225,6 +225,7 @@ class TriageStoreMixin:
         sql = (
             "SELECT m.triage_state AS s, COUNT(*) AS n FROM messages m "
             "JOIN accounts a ON a.id=m.account_id WHERE m.purged_at IS NULL "
+            "AND m.found_in_trash=0 "
         )
         params: list[Any] = []
         if not include_hidden:
@@ -411,6 +412,7 @@ class TriageStoreMixin:
             "JOIN accounts a ON a.id=m.account_id WHERE t.removed=0 AND m.trashed=0 "
             "AND m.purged_at IS NULL AND m.found_in_trash=0 "
             "AND (t.tag='spam' OR m.screening_status!='SPAM') "
+            "AND (t.confidence>=0.6 OR t.source IN ('user','sender_rule')) "
         )
         params: list[Any] = []
         if account_name:

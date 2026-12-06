@@ -102,10 +102,15 @@ def test_redeleting_does_not_restart_the_holding_period(tmp_path):
 
 
 @pytest.mark.parametrize("status", ["SPAM", "POTENTIAL_SPAM", "POTENTIAL_ISSUE"])
-def test_spam_and_scam_mail_is_due_immediately(tmp_path, status):
+def test_spam_and_scam_mail_is_due_once_the_undo_window_ends(tmp_path, status):
     store = _store(tmp_path)
     message_id = _message(store, status=status)
     store.set_message_trashed(message_id)
+    assert store.trash_due_ids(retention_days=60) == []  # an Undo is still possible
+    store.conn.execute(
+        "UPDATE messages SET trashed_at=datetime('now', ?) WHERE id=?",
+        (f"-{store.IMMEDIATE_GRACE_MIN + 1} minutes", message_id),
+    )
     assert store.trash_due_ids(retention_days=60) == [message_id]
     assert store.trash_queue(retention_days=60)[0]["due_at"] is None
 
@@ -224,6 +229,7 @@ def test_sweep_takes_only_what_is_due(tmp_path, monkeypatch):
     for message_id in (spam, fresh, old):
         store.set_message_trashed(message_id)
     _age_trash(store, old, 90)
+    _age_trash(store, spam, 1)  # past the undo window
 
     monkeypatch.setattr(
         retention,

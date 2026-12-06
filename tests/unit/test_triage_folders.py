@@ -85,7 +85,7 @@ def test_restore_moves_confident_logs_and_lists_uncertain(store, tmp_path):
     assert len(srv.boxes["INBOX"]) == 1  # invoice back to the inbox
     assert set(srv.boxes["Trash"]) == {uids["u"], uids["o"]}  # nothing else touched
     assert "EXPUNGE" not in srv.commands() and "STORE" not in srv.commands()
-    lines = [json.loads(x) for x in log_path.read_text().splitlines()]
+    lines = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines()]
     assert {(x["tag"], x["to_folder"]) for x in lines} == {
         ("receipt", "Receipts"), ("payment", "Payments"), ("invoice", "INBOX")}
     assert all({"account", "uid", "date", "from_domain", "new_uid"} <= set(x) for x in lines)

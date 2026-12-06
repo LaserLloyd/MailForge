@@ -754,6 +754,11 @@ class Store(TriageStoreMixin):
         drafted_only: bool = False,
         offset: int = 0,
         ai_caller: bool = False,
+        triage_state: str | None = None,
+        triage_tag: str | None = None,
+        found_in_trash: bool = False,
+        id_in: Iterable[int] | None = None,
+        any_place: bool = False,
     ) -> list[sqlite3.Row]:
         """Received messages for the Mail page, newest first, joined with the
         account label. Optional account filter + substring search over
@@ -779,7 +784,8 @@ class Store(TriageStoreMixin):
             "m.screening_status, m.screening_reason, m.screening_source, "
             "m.thread_id, a.name AS account_name, a.username AS account_username, "
             "a.site_id AS site_id, c.category, c.priority, c.rationale, "
-            "c.injection_risk, d.id AS draft_id, d.state AS draft_state "
+            "c.injection_risk, d.id AS draft_id, d.state AS draft_state, "
+            "m.triage_state, m.preview, m.found_in_trash, m.unsubscribe "
             "FROM messages m LEFT JOIN accounts a ON a.id = m.account_id "
             "LEFT JOIN classifications c ON c.message_id = m.id "
             "LEFT JOIN drafts d ON d.id = ("
@@ -792,10 +798,29 @@ class Store(TriageStoreMixin):
         # A purged message keeps a one-line tombstone (the spam filter learns from
         # it) but has no content left — it must never surface in a list again.
         sql += " AND m.purged_at IS NULL"
-        if trashed_only:
+        # Mail found in the provider's Trash waits in its own review view.
+        sql += " AND m.found_in_trash=1" if found_in_trash else " AND m.found_in_trash=0"
+        if id_in is not None:
+            wanted = self._message_ids(id_in)
+            if not wanted:
+                return []
+            sql += f" AND m.id IN ({','.join('?' for _ in wanted)})"
+            params.extend(wanted)
+        if triage_state:
+            sql += " AND m.triage_state=?"
+            params.append(str(triage_state))
+        if triage_tag:
+            sql += (" AND m.id IN (SELECT message_id FROM message_tags WHERE tag=? AND removed=0 "
+                    "AND (confidence>=0.6 OR source IN ('user','sender_rule')))")
+            params.append(str(triage_tag))
+        if found_in_trash:
+            pass
+        elif trashed_only:
             sql += " AND m.trashed=1"
         elif archived_only:
             sql += " AND m.archived=1 AND m.trashed=0"
+        elif any_place:  # inbox and Saved (tag views, search)
+            sql += " AND m.trashed=0"
         else:
             sql += " AND m.archived=0 AND m.trashed=0"
         if site_id is not None:
