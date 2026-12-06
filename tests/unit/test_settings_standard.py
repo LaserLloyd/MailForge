@@ -250,3 +250,16 @@ def test_simulated_settings_page_tests_pass_in_their_own_process(tmp_path: Path)
     )
     assert out.returncode == 0, out.stdout[-4000:] + out.stderr[-1500:]
     assert " passed" in out.stdout and "failed" not in out.stdout
+
+
+def test_touch_screens_get_44px_buttons_that_beat_the_desktop_height() -> None:
+    """The coarse-pointer rule must out-rank the button rule (which carries a :not list):
+    a zero-specificity :where() selector alone leaves every button at the 36px desktop height."""
+    css = re.sub(r"/\*.*?\*/", "", CSS.read_text(encoding="utf-8"), flags=re.S)
+    block = css[css.index("@media (pointer: coarse)"):]
+    block = block[: block.index("\n}\n")]
+    rules = [r for r in re.findall(r"([^{}]+)\{\s*min-height: 44px;\s*\}", block)]
+    assert any(
+        r.strip().startswith("#mf-settings .mf-pane :is(.btn-primary, .btn-secondary, .ui-btn):not(")
+        for r in rules
+    ), rules

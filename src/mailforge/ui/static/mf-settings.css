@@ -521,6 +521,9 @@
 @media (pointer: coarse) {
   :where(#mf-settings .mf-pane) :is(.btn-primary, .btn-secondary, .ui-btn, button.set-mark, select, .ui-select, .ui-input, .lang-select,
     input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]) { min-height: 44px; }
+  /* The button rule above sits at a higher specificity (it carries the :not list), so a zero-specificity
+     :where() rule alone leaves buttons at the 36px desktop height: repeat its selector here. */
+  #mf-settings .mf-pane :is(.btn-primary, .btn-secondary, .ui-btn):not(.ui-btn--sm, .ui-btn--icon, .pin-toggle) { min-height: 44px; }
   :where(#mf-settings .mf-pane) label.ui-check { min-height: 44px; align-content: center; }
   :where(#mf-settings .mf-pane) button.set-mark { min-width: 44px; }
 }
