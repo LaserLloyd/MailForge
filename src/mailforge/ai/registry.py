@@ -28,6 +28,20 @@ ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 #: A spent plan window is not asked again for this long.
 PLAN_LIMIT_PAUSE_S = 3600.0
 
+#: Plan-window pauses are process-wide: every chain (and so every caller) that
+#: reaches the same endpoint and model stops asking while the window is spent.
+_PLAN_PAUSES: dict[tuple[str, str, str], float] = {}
+
+
+def _identity(backend: Any) -> tuple[str, str, str]:
+    return (str(getattr(backend, "level", "")), str(getattr(backend, "base_url", "")), str(getattr(backend, "model", "")))
+
+
+def reset_plan_pauses() -> None:
+    """Forget every plan pause (tests; an owner pressing 'try again')."""
+    _PLAN_PAUSES.clear()
+
+
 FEATURE_OF_TASK = {"tag": "tags", "needs": "needs", "summary": "summaries", "learn": "learning"}
 
 
@@ -142,10 +156,9 @@ class BackendChain:
     features: Any = None
     problem: str = ""
     clock: Callable[[], float] = time.monotonic
-    _blocked: dict[int, float] = field(default_factory=dict)
 
     def _usable(self, backend: Backend) -> bool:
-        return self._blocked.get(id(backend), 0.0) <= self.clock()
+        return _PLAN_PAUSES.get(_identity(backend), 0.0) <= self.clock()
 
     def feature_enabled(self, task_name: str) -> bool:
         key = FEATURE_OF_TASK.get(task_name)
@@ -168,7 +181,9 @@ class BackendChain:
                 return result
             last = result
             if result.reason == "plan_limit":
-                self._blocked[id(backend)] = self.clock() + PLAN_LIMIT_PAUSE_S
+                _PLAN_PAUSES[_identity(backend)] = self.clock() + PLAN_LIMIT_PAUSE_S
+            if result.reason == "busy" and result.status == 429 and backend.remote:
+                continue  # rate limited by the provider: the local fallback may still answer
             if result.reason in ("busy", "refused", "nothing_to_send"):
                 return result  # the caller waits (busy) or stops (refused); nothing else would help
         if self.problem and last.reason == "none":

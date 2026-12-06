@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import httpx
-
 from ..llm.bridge import _inline_refs, _strip_think
 from ..llm.structured import json_schema_for
-from ._http import HttpBackend, map_status
+from ._http import HttpBackend
 from .base import BackendError, Task
 
 
@@ -38,16 +36,8 @@ class OpenAICompatBackend(HttpBackend):
                 body.setdefault(str(k), v)
         if self._key:
             headers["Authorization"] = f"Bearer {self._key}"
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(f"{self.base_url}/chat/completions", json=body, headers=headers)
-        try:
-            err_body = resp.json() if resp.status_code >= 400 else None
-        except ValueError:
-            err_body = resp.text[:200] if resp.status_code >= 400 else None
-        err = map_status(resp.status_code, err_body)
-        if err is not None:
-            raise err
-        msg = resp.json()["choices"][0]["message"]
+        answer = await self._post_json(f"{self.base_url}/chat/completions", body, headers)
+        msg = answer["choices"][0]["message"]
         text = msg.get("content") or msg.get("reasoning_content") or ""
         if not isinstance(text, str):
             raise BackendError("unexpected answer shape")

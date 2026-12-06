@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,12 +42,26 @@ FICTIONAL_MAIL = {
 }
 
 
+#: Words in an error body that mean "the plan or balance is spent", not "slow
+#: down". Kept as one small table so a provider's wording is added in one place.
+PLAN_MARKERS = ("insufficient_quota", "insufficient", "quota", "balance", "billing", "plan", "usage limit")
+_PLAN_RE = re.compile(r"(?<![a-z])(?:" + "|".join(re.escape(m) for m in PLAN_MARKERS) + r")(?![a-z])")
+
+#: MiniMax-style ``base_resp.status_code`` values that mean the plan or balance
+#: is spent (the HTTP status is 200 for these).
+PLAN_STATUS_CODES = frozenset({1008, 2056})
+
+
+def _has_plan_marker(text: str) -> bool:
+    return _PLAN_RE.search(text.lower()) is not None  # whole words: "explanation" is not "plan"
+
+
 def map_status(status: int, body: Any = None) -> BackendError | None:
     """The error for an HTTP status (None when it is a success)."""
     if status < 400:
         return None
     text = str(body)[:400].lower() if body is not None else ""
-    if status == 402 or (status == 429 and ("insufficient_quota" in text or "quota" in text and "exceed" in text)):
+    if status == 402 or (status == 429 and _has_plan_marker(text)):
         return PlanLimitReached("plan limit reached", status)
     if status in (401, 403):
         return BackendAuth("the key was refused", status)
@@ -55,6 +70,25 @@ def map_status(status: int, body: Any = None) -> BackendError | None:
     if status in (429, 503):
         return BackendBusy("the server is busy or rate limited", status)
     return BackendError(f"HTTP {status}", status)
+
+
+def plan_limit_in_body(body: Any) -> PlanLimitReached | None:
+    """A provider that answers HTTP 200 with an error object (``base_resp``) when
+    the plan or balance is spent. Only a recognised plan/quota meaning counts;
+    any other non-zero code is left to the normal failure path."""
+    resp = body.get("base_resp") if isinstance(body, dict) else None
+    if not isinstance(resp, dict):
+        return None
+    code = resp.get("status_code")
+    if code in (0, None, "0"):
+        return None
+    try:
+        known = int(code) in PLAN_STATUS_CODES
+    except (TypeError, ValueError):
+        known = False
+    if known or _has_plan_marker(str(resp.get("status_msg") or "")):
+        return PlanLimitReached("plan limit reached", 200)
+    return None
 
 
 def _host(url: str) -> str:
@@ -99,6 +133,25 @@ class HttpBackend:
         raise NotImplementedError
 
     # -- shared ------------------------------------------------------------
+    async def _post_json(self, url: str, body: dict[str, Any], headers: dict[str, str]) -> Any:
+        """POST and return the parsed JSON answer; HTTP and provider-body errors
+        become the matching :class:`BackendError`."""
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(url, json=body, headers=headers)
+        try:
+            parsed = resp.json()
+        except ValueError:
+            parsed = None
+        err = map_status(resp.status_code, parsed if parsed is not None else resp.text[:200])
+        if err is not None:
+            raise err
+        if parsed is None:
+            raise ValueError("the answer was not JSON")
+        err = plan_limit_in_body(parsed)
+        if err is not None:
+            raise err
+        return parsed
+
     async def run(self, task: Task, payload: dict[str, Any]) -> TaskResult:
         messages = build_messages(task, payload, remote=self.remote)
         if messages is None:
@@ -116,7 +169,7 @@ class HttpBackend:
             except BackendRefused as exc:
                 return TaskResult(None, "refused", self.name, self.model, str(exc), calls)
             except BackendBusy as exc:
-                return TaskResult(None, "busy", self.name, self.model, str(exc), calls)
+                return TaskResult(None, "busy", self.name, self.model, str(exc), calls, exc.status)
             except BackendError as exc:
                 if exc.status == 400 and attempt == 0:  # server may not take json_schema: ask once more plainly
                     last = "unavailable"

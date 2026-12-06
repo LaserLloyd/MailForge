@@ -156,3 +156,98 @@ def test_unlabelled_mail_is_withheld_from_remote_backends():
         # the connection test sends only its own fictional mail, which is labelled
         srv.push("/v1/chat/completions", 200, openai_answer({"items": [{"id": 1, "label": "pay", "confidence": 0.5}]}))
         assert run(hosted.test()).passed and len(srv.requests) == 1
+
+
+# 6 ------------------------------------------------------------------------
+NEEDS_OK = {"items": [{"id": 7, "label": "pay", "confidence": 0.9, "reason": "invoice"}]}
+MAIL = {"id": 7, "from": "Shop <orders@example.test>", "subject": "Invoice 12", "attachments": [],
+        "excerpt": "Please pay 12,000 JPY.", "screening_status": "CONTENT"}
+
+
+def _oa(base, level="local", key="k"):
+    from mailforge.ai.openai_compat import OpenAICompatBackend
+
+    return OpenAICompatBackend(level=level, remote=level != "local", base_url=base + "/v1", model="m1", key=key)
+
+
+@pytest.fixture
+def fresh_pauses():
+    from mailforge.ai import registry
+
+    registry.reset_plan_pauses()
+    yield
+    registry.reset_plan_pauses()
+
+
+def test_hosted_429_tries_the_local_fallback(fresh_pauses):
+    from mailforge.ai.registry import BackendChain
+
+    with FakeAI() as hosted, FakeAI() as local:
+        chain = BackendChain(_oa(hosted.url, "hosted"), _oa(local.url, "local", ""))
+        hosted.push("/v1/chat/completions", 429, {"error": {"message": "Rate limit reached, slow down"}})
+        local.push("/v1/chat/completions", 200, openai_answer(NEEDS_OK))
+        res = run(chain.run_task("needs", {"items": [MAIL]}))
+        assert res.ok and res.backend.startswith("local:") and len(hosted.requests) == 1
+        # a 503 hold from the same hosted server is still waited out, not walked around
+        hosted.push("/v1/chat/completions", 503, {"error": "priority_hold"})
+        n = len(local.requests)
+        assert run(chain.run_task("needs", {"items": [MAIL]})).reason == "busy" and len(local.requests) == n
+        # both busy -> the no-AI path (data None)
+        hosted.push("/v1/chat/completions", 429, {})
+        local.push("/v1/chat/completions", 429, {})
+        assert run(chain.run_task("needs", {"items": [MAIL]})).data is None
+
+
+def test_plan_pause_is_shared_by_every_chain(fresh_pauses):
+    from mailforge.ai.registry import BackendChain
+
+    clock = {"t": 100.0}
+    with FakeAI() as hosted:
+        a = BackendChain(_oa(hosted.url, "hosted"), None, clock=lambda: clock["t"])
+        b = BackendChain(_oa(hosted.url, "hosted"), None, clock=lambda: clock["t"])  # another chain object, same endpoint
+        hosted.push("/v1/chat/completions", 402, {})
+        assert run(a.run_task("needs", {"items": [MAIL]})).reason == "plan_limit"
+        res = run(b.run_task("needs", {"items": [MAIL]}))
+        assert res.reason == "plan_limit" and len(hosted.requests) == 1  # b never asked
+        clock["t"] += 4000
+        hosted.push("/v1/chat/completions", 200, openai_answer(NEEDS_OK))
+        assert run(b.run_task("needs", {"items": [MAIL]})).ok
+
+
+@pytest.mark.parametrize("status,body,limit", [
+    (429, {"error": {"message": "You exceeded your current quota, check your plan"}}, True),
+    (429, {"error": {"message": "insufficient balance"}}, True),
+    (429, {"error": {"message": "Your plan window is used up"}}, True),
+    (429, {"error": {"message": "Rate limit reached for requests"}}, False),
+    (429, {"error": {"message": "Too many requests; see the explanation in the docs"}}, False),
+    (402, {}, True),
+])
+def test_plan_limit_markers_in_429_bodies(status, body, limit):
+    from mailforge.ai._http import map_status
+    from mailforge.ai.base import BackendBusy, PlanLimitReached
+
+    err = map_status(status, body)
+    assert isinstance(err, PlanLimitReached) == limit
+    if not limit:
+        assert isinstance(err, BackendBusy)
+
+
+@pytest.mark.parametrize("base_resp,limit", [
+    ({"status_code": 1008, "status_msg": "insufficient balance"}, True),
+    ({"status_code": 2056, "status_msg": "usage limit exceeded (2056)"}, True),
+    ({"status_code": 1999, "status_msg": "your plan quota is spent"}, True),
+    ({"status_code": 1002, "status_msg": "rate limit"}, False),
+    ({"status_code": 0, "status_msg": "success"}, False),
+])
+def test_http_200_with_a_provider_error_body_is_a_plan_limit(base_resp, limit):
+    with FakeAI() as srv:
+        body = {"choices": [{"message": {"content": "{}"}}], "base_resp": base_resp} if base_resp["status_code"] == 0 \
+            else {"base_resp": base_resp}
+        srv.push("/v1/chat/completions", 200, body)
+        res = run(_oa(srv.url, "hosted").run(__import__("mailforge.ai.tasks", fromlist=["x"]).get_task("needs"), {"items": [MAIL]}))
+        assert (res.reason == "plan_limit") == limit, res
+        t = None
+        if limit:
+            srv.push("/v1/chat/completions", 200, body)
+            t = run(_oa(srv.url, "hosted").test())
+            assert t.plan_limit

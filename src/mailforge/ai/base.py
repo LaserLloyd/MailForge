@@ -66,6 +66,8 @@ class TaskResult:
     model: str = ""
     detail: str = ""
     calls: int = 0
+    #: HTTP status of the failure when the backend knows it (429 vs 503 matters).
+    status: int | None = None
 
     @property
     def ok(self) -> bool:
