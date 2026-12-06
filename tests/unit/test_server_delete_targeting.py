@@ -290,3 +290,10 @@ def test_mismatch_and_transport_failure_keep_their_own_errors(tmp_path, box):
     assert store.get_message(mismatched)["server_delete_error"] == store.UID_MISMATCH_ERROR
     assert "abort" in store.get_message(broken)["server_delete_error"]
     assert store.server_retry_ids() == [broken]
+
+
+def test_trash_mode_never_expunges_mail_already_in_trash(box):
+    mb = box(FakeMailbox(server={10: "<a@x>"}))
+    out = delete_uids(ACCOUNT, {"Trash": [(1, 10)]}, mode="trash", expected_ids={1: "<a@x>"})
+    assert out.deleted_ids == [1] and out.mode == "trash"
+    assert "EXPUNGE" not in _commands(mb) and "MOVE" not in _commands(mb)

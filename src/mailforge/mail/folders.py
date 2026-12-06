@@ -1,0 +1,526 @@
+"""Mailbox folders for filing (Receipts, Payments), server-side moves, and
+recovery of deleted money mail from the provider's Trash.
+
+Why real folders: tags live in MailForge only. For taxes the mail must be
+findable in ANY mail client and exportable by an accountant, so Receipt mail
+is filed in a ``Receipts`` folder and Payment mail in ``Payments`` on the
+mail server (on Gmail-style servers a folder is a label; CREATE works the
+same). Folder names follow the server's hierarchy: a server whose folders all
+live under ``INBOX`` with a ``.`` separator gets ``INBOX.Receipts``.
+
+Every server write here is a ``UID MOVE`` of an exact, verified UID (the
+Message-ID is re-read first). Nothing in this module expunges, deletes or
+empties anything, and nothing sends mail.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from imap_tools import AND, MailBox
+from imap_tools.utils import encode_folder
+
+from .imap_listener import _login, open_mailbox
+from .server_delete import IMAP_ERRORS, _capabilities, _check, _norm_msgid, find_trash_folder
+
+log = logging.getLogger(__name__)
+
+JUNK_FOLDER_CANDIDATES = ("Junk", "Spam", "Junk E-mail", "[Gmail]/Spam", "INBOX.Junk", "INBOX.Spam")
+ROLE_SETTING = {"receipts": "receipts_folder", "payments": "payments_folder"}
+
+
+class MoveRefused(RuntimeError):
+    """The server cannot do an exact UID MOVE; nothing was changed."""
+
+
+# --------------------------------------------------------------------------- #
+# Folder names
+# --------------------------------------------------------------------------- #
+def _folders(mailbox: MailBox) -> list[Any]:
+    return list(mailbox.folder.list())
+
+
+def hierarchy(mailbox: MailBox, folders: list[Any] | None = None) -> tuple[str, str]:
+    """``(prefix, delimiter)`` new top-level folders should use.
+
+    Courier-style servers keep every folder under ``INBOX`` (``INBOX.Sent``);
+    a folder created at the top level there is refused or hidden.
+    """
+    folders = folders if folders is not None else _folders(mailbox)
+    delim = "/"
+    for f in folders:
+        d = getattr(f, "delim", None)
+        if d:
+            delim = str(d)
+            break
+    names = [str(f.name) for f in folders]
+    others = [n for n in names if n.upper() != "INBOX"]
+    if others and all(n.upper().startswith("INBOX" + delim.upper()) for n in others):
+        return "INBOX" + delim, delim
+    return "", delim
+
+
+def folder_name(mailbox: MailBox, wanted: str, folders: list[Any] | None = None) -> str:
+    """The full name for ``wanted`` on this server, matching an existing folder
+    case-insensitively (with or without the INBOX prefix) if there is one."""
+    folders = folders if folders is not None else _folders(mailbox)
+    prefix, delim = hierarchy(mailbox, folders)
+    wanted = wanted.strip().strip(delim)
+    for f in folders:
+        name = str(f.name)
+        tail = name.split(delim)[-1] if delim else name
+        if name.lower() == wanted.lower() or (
+            tail.lower() == wanted.lower() and name.lower() in
+            {wanted.lower(), (prefix + wanted).lower()}
+        ):
+            return name
+    return prefix + wanted
+
+
+def ensure_folder(mailbox: MailBox, wanted: str) -> str:
+    """Return the folder's full name, creating (and subscribing) it if missing."""
+    folders = _folders(mailbox)
+    name = folder_name(mailbox, wanted, folders)
+    if name not in {str(f.name) for f in folders}:
+        _check(mailbox.client.create(encode_folder(name)), "CREATE")
+        try:
+            mailbox.client.subscribe(encode_folder(name))
+        except IMAP_ERRORS:
+            pass
+        log.info("Created folder %s", name)
+    return name
+
+
+def role_folder(mailbox: MailBox, role: str, settings: Any) -> str:
+    """Destination folder for a move role (``receipts``/``payments``/``inbox``)."""
+    if role == "inbox":
+        return "INBOX"
+    tagging = getattr(settings, "tagging", None)
+    wanted = getattr(tagging, ROLE_SETTING[role], role.title()) if tagging else role.title()
+    return ensure_folder(mailbox, str(wanted or role.title()))
+
+
+def find_junk_folder(mailbox: MailBox) -> str | None:
+    try:
+        folders = _folders(mailbox)
+    except IMAP_ERRORS:
+        return None
+    names = {str(f.name) for f in folders}
+    for cand in JUNK_FOLDER_CANDIDATES:
+        if cand in names:
+            return cand
+    for f in folders:
+        if "\\junk" in {str(x).lower() for x in (getattr(f, "flags", None) or ())}:
+            return str(f.name)
+    return None
+
+
+# --------------------------------------------------------------------------- #
+# Moves
+# --------------------------------------------------------------------------- #
+def _expand(uidset: str) -> list[int]:
+    out: list[int] = []
+    for part in str(uidset).split(","):
+        if ":" in part:
+            a, b = part.split(":", 1)
+            lo, hi = int(a), int(b)
+            out.extend(range(lo, hi + 1) if lo <= hi else range(lo, hi - 1, -1))
+        elif part.strip():
+            out.append(int(part))
+    return out
+
+
+def parse_copyuid(data: Iterable[Any]) -> dict[int, int]:
+    """``{old uid: new uid}`` from COPYUID response codes (RFC 4315)."""
+    mapping: dict[int, int] = {}
+    for item in data or ():
+        text = item.decode("ascii", "replace") if isinstance(item, bytes) else str(item or "")
+        m = re.search(r"(\d+)\s+([\d:,]+)\s+([\d:,]+)", text)
+        if not m:
+            continue
+        src, dst = _expand(m.group(2)), _expand(m.group(3))
+        if len(src) == len(dst):
+            mapping.update(zip(src, dst))
+    return mapping
+
+
+def verify_uid(mailbox: MailBox, uid: int, message_id_header: str | None) -> bool:
+    """True when ``uid`` in the selected folder still holds that message."""
+    want = _norm_msgid(message_id_header)
+    for msg in mailbox.fetch(AND(uid=[str(uid)]), headers_only=True, mark_seen=False, bulk=True):
+        vals = (msg.headers or {}).get("message-id") or ("",)
+        return not want or _norm_msgid(vals[0]) == want
+    return False
+
+
+def move_uid(mailbox: MailBox, uid: int, destination: str) -> int | None:
+    """``UID MOVE`` one message out of the selected folder. Returns its new UID
+    when the server reports it (UIDPLUS), else None. Refuses servers without
+    MOVE rather than COPY + EXPUNGE."""
+    caps = _capabilities(mailbox)
+    if "MOVE" not in caps:
+        raise MoveRefused("server lacks MOVE; refusing COPY + EXPUNGE")
+    mailbox.client.untagged_responses.pop("COPYUID", None)
+    _check(mailbox.client.uid("MOVE", str(int(uid)), encode_folder(destination)), "UID MOVE")
+    data = mailbox.client.untagged_responses.pop("COPYUID", None) or []
+    return parse_copyuid(data).get(int(uid))
+
+
+def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
+                  opener: Callable[[Any], Any] | None = None) -> dict[str, int]:
+    """Run every due queued move (quick-pick filing, restores). Per account one
+    connection; a failure leaves the move queued for a later attempt."""
+    due = store.due_server_moves(now_iso)
+    stats = {"done": 0, "failed": 0}
+    if not due:
+        return stats
+    accounts = {a.name: a for a in (getattr(settings, "imap_accounts", None) or [])}
+    by_account: dict[int, list[Any]] = {}
+    for mv in due:
+        by_account.setdefault(int(mv["account_id"]), []).append(mv)
+    for account_id, moves in by_account.items():
+        row = store.conn.execute("SELECT name FROM accounts WHERE id=?", (account_id,)).fetchone()
+        account = accounts.get(str(row["name"])) if row else None
+        if account is None:
+            for mv in moves:
+                store.record_server_move(int(mv["id"]), ok=False, error="mailbox not configured")
+                stats["failed"] += 1
+            continue
+        try:
+            cm = opener(account) if opener else _open(account)
+            with cm as mailbox:
+                for mv in moves:
+                    try:
+                        dest = role_folder(mailbox, str(mv["to_role"]), settings)
+                        mailbox.folder.set(str(mv["from_folder"]))
+                        if not verify_uid(mailbox, int(mv["from_uid"]), mv["message_id_header"]):
+                            raise MoveRefused("message is no longer at that UID")
+                        if mv["message_id"] is not None:
+                            store.conn.execute(
+                                "UPDATE messages SET move_target=? WHERE id=?",
+                                (dest, int(mv["message_id"])),
+                            )
+                            store.conn.commit()
+                        new_uid = move_uid(mailbox, int(mv["from_uid"]), dest)
+                        store.record_server_move(int(mv["id"]), ok=True, to_folder=dest,
+                                                 new_uid=new_uid)
+                        stats["done"] += 1
+                    except (MoveRefused, *IMAP_ERRORS) as e:
+                        if mv["message_id"] is not None:
+                            store.conn.execute(
+                                "UPDATE messages SET move_target=NULL WHERE id=?",
+                                (int(mv["message_id"]),),
+                            )
+                        store.record_server_move(int(mv["id"]), ok=False,
+                                                 error=f"{type(e).__name__}: {e}")
+                        stats["failed"] += 1
+        except IMAP_ERRORS as e:
+            for mv in moves:
+                store.record_server_move(int(mv["id"]), ok=False, error=f"{type(e).__name__}: {e}")
+                stats["failed"] += 1
+    return stats
+
+
+class _open:
+    """Logged-in mailbox as a context manager."""
+
+    def __init__(self, account: Any) -> None:
+        self.account = account
+        self.mailbox: MailBox | None = None
+
+    def __enter__(self) -> MailBox:
+        self.mailbox = open_mailbox(self.account.host, self.account.port)
+        self.mailbox.__enter__()
+        _login(self.mailbox, self.account)
+        return self.mailbox
+
+    def __exit__(self, *exc: Any) -> bool:
+        if self.mailbox is not None:
+            self.mailbox.__exit__(*exc)
+        return False
+
+
+def auto_file_candidates(store: Any, since_iso: str, limit: int = 50) -> list[tuple[int, str]]:
+    """Mail that arrived after auto-filing was turned on, tagged Receipt or
+    Payment by a RULE at rule-level confidence, still in the inbox."""
+    from ..triage.tags import CONFIDENT
+
+    rows = store.conn.execute(
+        "SELECT m.id, t.tag FROM messages m JOIN message_tags t ON t.message_id=m.id "
+        "WHERE t.tag IN ('receipt','payment') AND t.removed=0 AND t.source IN ('rule','sender_rule',"
+        "'user') AND t.confidence>=? AND m.folder='INBOX' AND m.purged_at IS NULL AND m.trashed=0 "
+        "AND m.found_in_trash=0 AND datetime(m.received_at)>=datetime(?) AND m.id NOT IN "
+        "(SELECT message_id FROM server_moves WHERE message_id IS NOT NULL) LIMIT ?",
+        (CONFIDENT, since_iso, int(limit)),
+    ).fetchall()
+    return [(int(r["id"]), "receipts" if r["tag"] == "receipt" else "payments") for r in rows]
+
+
+def file_message(store: Any, message_id: int, role: str, *, delay_s: float = 15.0,
+                 action_id: int | None = None) -> int | None:
+    """Mark a message filed (Done, under Saved) and queue its server move."""
+    store.set_messages_archived([int(message_id)], True)
+    return store.queue_server_move(int(message_id), role, delay_s=delay_s,
+                                   reason=f"file:{role}", action_id=action_id)
+
+
+# --------------------------------------------------------------------------- #
+# Trash recovery
+# --------------------------------------------------------------------------- #
+RECOVER_TAGS = ("receipt", "payment", "invoice", "tax", "statement")
+RESTORE_TAGS = ("receipt", "payment", "invoice", "tax")
+
+
+@dataclass
+class TrashFind:
+    account: str
+    folder: str
+    uid: int
+    date: str
+    from_domain: str
+    subject30: str
+    message_id: str
+    tags: dict[str, float] = field(default_factory=dict)
+    reasons: dict[str, str] = field(default_factory=dict)
+    in_store: str = ""  # "" | "live" | "local-trash" | "purged"
+
+    def best(self) -> str:
+        return max(self.tags, key=self.tags.get) if self.tags else ""
+
+    def confident_restore_tag(self, threshold: float) -> str:
+        """The tag that decides where a confident find goes, else ''."""
+        for tag in ("receipt", "payment", "invoice", "tax"):
+            if self.tags.get(tag, 0.0) >= threshold:
+                return tag
+        return ""
+
+
+@dataclass
+class TrashReport:
+    account: str
+    folder: str = ""
+    total: int = 0
+    oldest: str = ""
+    newest: str = ""
+    junk_folder: str = ""
+    junk_total: int = 0
+    finds: list[TrashFind] = field(default_factory=list)
+    #: Normalised Message-IDs of everything in Trash (to tell what is gone).
+    message_ids: set[str] = field(default_factory=set)
+    error: str = ""
+
+
+def _store_state(store: Any, account_id: int | None, message_id: str) -> str:
+    if not message_id or account_id is None:
+        return ""
+    row = store.conn.execute(
+        "SELECT purged_at, trashed FROM messages WHERE account_id=? AND message_id=? "
+        "ORDER BY id DESC LIMIT 1",
+        (int(account_id), message_id),
+    ).fetchone()
+    if row is None:
+        return ""
+    if row["purged_at"]:
+        return "purged"
+    return "local-trash" if int(row["trashed"] or 0) else "live"
+
+
+def _tag_parsed(msg: Any) -> Any:
+    from ..triage.tags import tag_message
+    from .header_facts import extract_header_facts
+    from .normalize import normalize_email
+    from .sanitize import prefer_plain
+
+    body = prefer_plain(msg.text, msg.html)
+    text = normalize_email(body, is_html=False).text
+    try:
+        facts = extract_header_facts(msg.headers)
+    except Exception:  # noqa: BLE001
+        facts = {}
+    names = [str(getattr(a, "filename", "") or "") for a in (msg.attachments or [])]
+    return tag_message(
+        subject=" ".join((msg.subject or "").split()),
+        text=text,
+        from_addr=msg.from_ or "",
+        from_name=(msg.from_values.name if msg.from_values else "") or "",
+        attachments=names,
+        header_meta=facts,
+    )
+
+
+def scan_trash(store: Any, account: Any, *, opener: Callable[[Any], Any] | None = None,
+               chunk: int = 40) -> TrashReport:
+    """READ-ONLY scan of one mailbox's Trash: count, date range, and the rule
+    tags of every message. Selects the folder read-only and fetches with
+    BODY.PEEK, so nothing (not even \\Seen) changes on the server."""
+    from datetime import datetime as _dt
+
+    from ..triage.tags import sender_domain
+
+    report = TrashReport(account=account.name)
+    acc_row = store.conn.execute("SELECT id FROM accounts WHERE name=?", (account.name,)).fetchone()
+    account_id = int(acc_row["id"]) if acc_row else None
+    try:
+        cm = opener(account) if opener else _open(account)
+        with cm as mailbox:
+            trash = find_trash_folder(mailbox)
+            junk = find_junk_folder(mailbox)
+            if junk:
+                report.junk_folder = junk
+                try:
+                    report.junk_total = int(mailbox.folder.status(junk, ["MESSAGES"]).get("MESSAGES") or 0)
+                except IMAP_ERRORS:
+                    pass
+            if not trash:
+                report.error = "no trash folder"
+                return report
+            report.folder = trash
+            mailbox.folder.set(trash, readonly=True)
+            uids = [int(u) for u in mailbox.uids()]
+            report.total = len(uids)
+            dates: list[str] = []
+            for i in range(0, len(uids), chunk):
+                part = [str(u) for u in uids[i : i + chunk]]
+                for msg in mailbox.fetch(AND(uid=part), mark_seen=False, bulk=True):
+                    when = msg.date.isoformat() if isinstance(msg.date, _dt) and msg.date.year > 1971 else ""
+                    if when:
+                        dates.append(when)
+                    mid = (msg.headers.get("message-id") or ("",))[0]
+                    if mid:
+                        report.message_ids.add(_norm_msgid(mid))
+                    result = _tag_parsed(msg)
+                    money = {k: h for k, h in result.hits.items() if k in RECOVER_TAGS}
+                    if not money:
+                        continue
+                    report.finds.append(TrashFind(
+                        account=account.name, folder=trash, uid=int(msg.uid), date=when,
+                        from_domain=sender_domain(msg.from_ or ""),
+                        subject30=" ".join((msg.subject or "").split())[:30],
+                        message_id=str(mid or ""),
+                        tags={k: h.confidence for k, h in money.items()},
+                        reasons={k: h.reason for k, h in money.items()},
+                        in_store=_store_state(store, account_id, str(mid or "")),
+                    ))
+            if dates:
+                ordered = sorted(dates)
+                report.oldest, report.newest = ordered[0], ordered[-1]
+    except IMAP_ERRORS as e:
+        report.error = f"{type(e).__name__}: {e}"
+    return report
+
+
+def _log_line(path: Path, record: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def restore_from_trash(
+    store: Any,
+    settings: Any,
+    account: Any,
+    finds: list[TrashFind],
+    *,
+    log_path: Path,
+    threshold: float,
+    opener: Callable[[Any], Any] | None = None,
+    ingest: Callable[[Any, Any, str], int | None] | None = None,
+) -> dict[str, Any]:
+    """MOVE the confident finds out of Trash, one by one, logging each move.
+
+    Receipt -> the Receipts folder, Payment -> Payments, Invoice/Tax (without
+    either) -> INBOX. Uncertain finds are NOT moved: they are stored locally as
+    "Found in Trash" rows (left in Trash at the provider) for one-tap review.
+    ``ingest(mailbox, msg, folder)`` stores a moved or found message locally.
+    Never expunges, never empties Trash, never touches any other message.
+    """
+    stats: dict[str, Any] = {"moved": 0, "review": 0, "skipped": 0, "errors": []}
+    if not finds:
+        return stats
+    trash = finds[0].folder
+    with (opener(account) if opener else _open(account)) as mailbox:
+        dest_for = {}
+        for f in finds:
+            tag = f.confident_restore_tag(threshold)
+            mailbox.folder.set(trash)
+            if not verify_uid(mailbox, f.uid, f.message_id):
+                stats["skipped"] += 1
+                continue
+            if not tag:
+                if ingest is not None:
+                    for msg in mailbox.fetch(AND(uid=[str(f.uid)]), mark_seen=False, bulk=True):
+                        ingest(mailbox, msg, trash)
+                stats["review"] += 1
+                continue
+            role = {"receipt": "receipts", "payment": "payments"}.get(tag, "inbox")
+            if role not in dest_for:
+                dest_for[role] = role_folder(mailbox, role, settings)
+            dest = dest_for[role]
+            mailbox.folder.set(trash)
+            try:
+                new_uid = move_uid(mailbox, f.uid, dest)
+            except (MoveRefused, *IMAP_ERRORS) as e:
+                stats["errors"].append(f"{f.uid}: {type(e).__name__}")
+                continue
+            _log_line(log_path, {
+                "at": datetime.now(timezone.utc).isoformat(), "account": account.name,
+                "from_folder": trash, "uid": f.uid, "to_folder": dest, "new_uid": new_uid,
+                "message_id": f.message_id, "date": f.date, "tag": tag,
+                "from_domain": f.from_domain,
+            })
+            stats["moved"] += 1
+            if ingest is not None and new_uid is not None and role != "inbox":
+                mailbox.folder.set(dest)
+                for msg in mailbox.fetch(AND(uid=[str(new_uid)]), mark_seen=False, bulk=True):
+                    ingest(mailbox, msg, dest)
+    return stats
+
+
+def undo_restore(account: Any, log_path: Path, *, opener: Callable[[Any], Any] | None = None,
+                 store: Any = None) -> dict[str, int]:
+    """Move every logged restore of ``account`` back to the folder it came from
+    (its Trash), verifying the Message-ID first. Appends ``undo`` records."""
+    stats = {"moved_back": 0, "skipped": 0}
+    records = [json.loads(line) for line in Path(log_path).read_text(encoding="utf-8").splitlines()
+               if line.strip()]
+    undone = {(r["account"], r["to_folder"], r.get("new_uid")) for r in records if r.get("undo")}
+    todo = [r for r in records if not r.get("undo") and r["account"] == account.name
+            and (r["account"], r["to_folder"], r.get("new_uid")) not in undone]
+    if not todo:
+        return stats
+    with (opener(account) if opener else _open(account)) as mailbox:
+        for r in todo:
+            uid = r.get("new_uid")
+            if uid is None:
+                stats["skipped"] += 1
+                continue
+            mailbox.folder.set(r["to_folder"])
+            if not verify_uid(mailbox, int(uid), r.get("message_id")):
+                stats["skipped"] += 1
+                continue
+            back = move_uid(mailbox, int(uid), r["from_folder"])
+            _log_line(Path(log_path), {**r, "undo": True, "at": datetime.now(timezone.utc).isoformat(),
+                                       "back_uid": back})
+            if store is not None:
+                store.conn.execute(
+                    "UPDATE messages SET found_in_trash=1, folder=?, uid=? WHERE message_id=? "
+                    "AND folder=? AND uid=?",
+                    (r["from_folder"], back if back is not None else -abs(int(uid)),
+                     r.get("message_id"), r["to_folder"], int(uid)),
+                )
+                store.conn.commit()
+            stats["moved_back"] += 1
+    return stats
+
+
+def report_dict(report: TrashReport) -> dict[str, Any]:
+    d = asdict(report)
+    d["finds"] = len(report.finds)
+    d["message_ids"] = len(report.message_ids)
+    return d

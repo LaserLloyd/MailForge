@@ -237,6 +237,12 @@ def delete_uids(
                         _uid_move(mailbox, uidset, trash, caps)
                         outcome.destination = trash
                         outcome.mode = "trash"
+                    elif mode == "trash":
+                        # Already in the provider's Trash (a message found there
+                        # and reviewed in MailForge): "trash" mode never
+                        # expunges, so the provider's own Trash keeps it.
+                        outcome.destination = folder
+                        outcome.mode = "trash"
                     else:
                         _uid_expunge(mailbox, uidset, caps)
                         outcome.mode = "expunge"

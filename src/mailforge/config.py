@@ -438,6 +438,30 @@ class TranslationSettings(BaseModel):
     local_only: bool = False
 
 
+class TaggingSettings(BaseModel):
+    """Automatic tags, quick picks and filing (see mailforge/triage/).
+
+    The rule tagger always runs (local, no model). A model is asked only about
+    mail the rules leave uncertain, and only when ``model_enabled`` is on:
+    it then receives the sender, the subject, a short body excerpt and the
+    attachment file names (never attachments, never held or quarantined mail).
+    """
+
+    model_enabled: bool = False
+    #: "local" = the configured local server at background priority (free);
+    #: "api" = the configured API model (billed by the provider).
+    model_route: Literal["local", "api"] = "local"
+    #: File Receipt/Payment mail into the mailbox folders by itself (rule-level
+    #: confidence only). Off: the tag is shown with a one-tap "File" pick.
+    auto_file: bool = False
+    receipts_folder: str = "Receipts"
+    payments_folder: str = "Payments"
+    #: One-tap actions on every row, in order.
+    quick_picks: list[str] = Field(
+        default_factory=lambda: ["later", "done", "archive", "spam", "delete"]
+    )
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="MAILFORGE_",
@@ -458,6 +482,7 @@ class Settings(BaseSettings):
     compose: ComposeSettings = Field(default_factory=ComposeSettings)
     openclaw: OpenClawSettings = Field(default_factory=OpenClawSettings)
     translation: TranslationSettings = Field(default_factory=TranslationSettings)
+    tagging: TaggingSettings = Field(default_factory=TaggingSettings)
     category_rules: list[CategoryRule] = Field(default_factory=default_category_rules)
     db_path: str = Field(default_factory=lambda: str(default_db_path()))
 
