@@ -3,7 +3,7 @@
 Modelled on DisPatch's sign-in so both apps give the same guarantees:
 
 * The secret is stored only as a salted PBKDF2-HMAC-SHA256 hash (200,000 rounds, 16-byte
-  random salt) in ``ui_pin`` next to ``ui_launcher_key`` (0600). Compared in constant time.
+  random salt) in ``private/ui_pin`` next to ``ui_launcher_key`` (0600). Compared in constant time.
 * Failed tries are throttled three ways: per device (5 failures, then 5 s doubling up to
   about 5 min), per client address (15 failures, same doubling) and install-wide (60
   failures in 10 min, then 30 s doubling). A locked bucket refuses *before* the secret is
@@ -27,7 +27,7 @@ import threading
 import time
 from typing import Any
 
-from ..paths import runtime_file
+from ..paths import private_file
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +75,7 @@ def _hash(secret: str, salt_hex: str, iterations: int) -> str:
 
 
 def _path():
-    return runtime_file(PIN_FILE)
+    return private_file(PIN_FILE)
 
 
 def pin_is_set() -> bool:

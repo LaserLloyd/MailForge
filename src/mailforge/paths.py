@@ -56,8 +56,143 @@ def default_db_path() -> Path:
 
 
 def runtime_file(name: str) -> Path:
-    """Small runtime state files (UI port, launch token) live next to data."""
+    """Small runtime state files that are not secret (the UI port) live next to data.
+
+    The web UI's secrets never come from here: use :func:`private_file`.
+    """
+    if name in PRIVATE_FILES:
+        raise ValueError(f"{name} is a private file; use paths.private_file()")
     return data_dir() / name
+
+
+# --- Owner-session secrets ----------------------------------------------------
+#: Files that let their reader open an owner session in the web UI: the launcher
+#: key, the PIN/password hash and the cookie-signing secret. They live in
+#: ``<data>/private/`` (0700, files 0600) so a deployment can hide that one
+#: directory from other local processes (a sandbox, a container mount) while
+#: those still read the mail store. A directory is used rather than single files
+#: because the launcher key is replaced by rename after every launch, and a
+#: replaced file escapes a per-file mount.
+PRIVATE_DIR_NAME = "private"
+PRIVATE_FILES = ("ui_launcher_key", "ui_pin", "ui_storage_secret")
+#: Written once the one-time move from the old layout (the files directly in the
+#: data folder) has finished. After that, a file at an old path is never moved in
+#: again (it could have been planted by anyone who can write the data folder); it
+#: is deleted.
+PRIVATE_LAYOUT_MARKER = ".layout"
+
+
+class PrivateDirError(RuntimeError):
+    """The private directory is unsafe or the move into it failed. Never carries a secret."""
+
+
+def _check_private_dir(d: Path) -> None:
+    import stat
+
+    try:
+        st = os.lstat(d)
+    except OSError as e:
+        raise PrivateDirError(f"cannot read {d}: {e.__class__.__name__}") from None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise PrivateDirError(f"{d} must be a real directory (not a link or a file)")
+    if os.name == "posix":
+        if st.st_uid != os.geteuid():
+            raise PrivateDirError(f"{d} is owned by another user")
+        if stat.S_IMODE(st.st_mode) != 0o700:
+            try:
+                os.chmod(d, 0o700)
+            except OSError as e:
+                raise PrivateDirError(f"cannot set {d} to 0700: {e.__class__.__name__}") from None
+
+
+def _fsync_dir(d: Path) -> None:
+    if os.name != "posix":
+        return
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _migrate_into_private(data: Path, d: Path) -> None:
+    """Move the secrets from the old layout once; atomic per file (same filesystem rename)."""
+    import stat
+
+    for name in PRIVATE_FILES:
+        old, new = data / name, d / name
+        try:
+            st = os.lstat(old)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            raise PrivateDirError(f"{old} is not a regular file; move or delete it by hand")
+        # Before the marker, the file at the old path is the owner's real one: it replaces
+        # anything already in private/ (which only someone who could write there put there).
+        try:
+            os.replace(old, new)
+        except FileNotFoundError:  # another process moved it first
+            if not new.exists():
+                raise PrivateDirError(f"{name} vanished during the move") from None
+        if os.name == "posix":
+            os.chmod(new, 0o600)
+    _fsync_dir(d)
+    _fsync_dir(data)
+    try:
+        fd = os.open(d / PRIVATE_LAYOUT_MARKER, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("1\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    _fsync_dir(d)
+
+
+def private_dir() -> Path:
+    """``<data>/private/``: created 0700 on first use, old-layout files moved in once.
+
+    Raises :class:`PrivateDirError` when the directory is unsafe (a link, another
+    owner) or a secret cannot be moved or removed from the old location: callers
+    must not fall back to the old paths.
+    """
+    data = data_dir()
+    d = data / PRIVATE_DIR_NAME
+    try:
+        d.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    except OSError as e:
+        raise PrivateDirError(f"cannot create {d}: {e.__class__.__name__}") from None
+    _check_private_dir(d)
+    try:
+        if not (d / PRIVATE_LAYOUT_MARKER).exists():
+            _migrate_into_private(data, d)
+        else:
+            for name in PRIVATE_FILES:  # stray copies at the old paths (an older version, or planted)
+                old = data / name
+                if os.path.lexists(old):
+                    old.unlink()
+                    log.warning("removed %s from the old location; the copy in %s is used", name, d)
+    except PrivateDirError:
+        raise
+    except OSError as e:
+        raise PrivateDirError(f"moving the UI secrets into {d} failed: {e.__class__.__name__}") from None
+    return d
+
+
+def private_file(name: str) -> Path:
+    """Path of one owner-session secret (see :data:`PRIVATE_FILES`)."""
+    if name not in PRIVATE_FILES:
+        raise ValueError(f"{name} is not a private file")
+    return private_dir() / name
+
+
+def nicegui_storage_dir() -> Path:
+    """NiceGUI's per-browser session store. It records which browser is signed in,
+    so it sits in the private directory too (its default is ``./.nicegui`` in the
+    working directory, often the home folder)."""
+    return private_dir() / "nicegui"
 
 
 def prompt_override_dir() -> Path:

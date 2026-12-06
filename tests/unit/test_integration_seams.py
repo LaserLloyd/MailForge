@@ -124,7 +124,7 @@ def test_launcher_key_is_stable_and_0600(tmp_path, monkeypatch, assert_private_m
     k1 = ui_app.launcher_key()
     k2 = ui_app.launcher_key()
     assert k1 and k1 == k2  # reusable, stable across calls
-    f = tmp_path / "ui_launcher_key"
+    f = tmp_path / "private" / "ui_launcher_key"
     assert_private_mode(f)
 
 

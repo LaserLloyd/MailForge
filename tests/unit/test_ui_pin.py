@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 from mailforge import cli
 from mailforge.config import Settings
 from mailforge.db.store import open_store
-from mailforge.paths import runtime_file
+from mailforge.paths import private_file
 from mailforge.ui import app as ui_app
 from mailforge.ui import pin_auth
 
@@ -44,7 +44,7 @@ def test_acceptable_secrets(good):
 def test_set_stores_only_a_salted_hash_0600():
     assert not pin_auth.pin_is_set()
     assert pin_auth.set_secret("482913") == "pin"
-    f = runtime_file("ui_pin")
+    f = private_file("ui_pin")
     if os.name == "posix":  # Windows has no owner-only mode bits to check
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
     raw = f.read_text(encoding="utf-8")
@@ -56,9 +56,9 @@ def test_set_stores_only_a_salted_hash_0600():
 
 def test_salt_differs_per_set():
     pin_auth.set_secret("482913")
-    a = json.loads(runtime_file("ui_pin").read_text(encoding="utf-8"))
+    a = json.loads(private_file("ui_pin").read_text(encoding="utf-8"))
     pin_auth.set_secret("482913")
-    b = json.loads(runtime_file("ui_pin").read_text(encoding="utf-8"))
+    b = json.loads(private_file("ui_pin").read_text(encoding="utf-8"))
     assert a["salt"] != b["salt"] and a["hash"] != b["hash"]
 
 
@@ -69,7 +69,7 @@ def test_set_weak_raises_and_changes_nothing():
 
 
 def test_corrupt_file_fails_closed():
-    runtime_file("ui_pin").write_text("not json", encoding="utf-8")
+    private_file("ui_pin").write_text("not json", encoding="utf-8")
     assert pin_auth.pin_is_set()
     assert not pin_auth.verify("anything1")
 

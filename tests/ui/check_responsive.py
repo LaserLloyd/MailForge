@@ -13,7 +13,7 @@ foldable and desktop sizes and asserts, per viewport and page:
 Usage (see tests/ui/README.md)::
 
     python tests/ui/check_responsive.py --base http://127.0.0.1:61777 \
-        --key-file <data>/ui_launcher_key --message-id 339 --draft-id 1 \
+        --key-file <data>/private/ui_launcher_key --message-id 339 --draft-id 1 \
         [--shots DIR] [--only inbox-open,settings] [--viewports 390x844,...]
 
 Exit code 0 = clean, 1 = violations (listed), 2 = could not run.
@@ -141,7 +141,7 @@ JS = r"""
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", required=True, help="scratch instance, e.g. http://127.0.0.1:61777")
-    ap.add_argument("--key-file", required=True, help="scratch <data>/ui_launcher_key")
+    ap.add_argument("--key-file", required=True, help="scratch <data>/private/ui_launcher_key")
     ap.add_argument("--message-id", default="1")
     ap.add_argument("--draft-id", default="1")
     ap.add_argument("--viewports", default=",".join(VIEWPORTS))

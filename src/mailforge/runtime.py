@@ -64,10 +64,32 @@ def _brand_terms(settings, site_id):
     return brand_pattern(names)
 
 
+def prepare_private_state(start_ui: bool = True) -> None:
+    """Make ``<data>/private/`` ready before anything reads a UI secret.
+
+    The UI secrets live there (moved once from the old layout). A failed move or
+    an unsafe directory stops the start: running on would leave the secrets where
+    other local processes can read them, or open the UI with no PIN because the
+    PIN file was not found at its new place.
+    """
+    from .paths import PrivateDirError, nicegui_storage_dir, private_dir
+
+    try:
+        private_dir()
+        if start_ui and not os.environ.get("NICEGUI_STORAGE_PATH"):
+            # Which browser is signed in is recorded here; read by NiceGUI at import.
+            os.environ["NICEGUI_STORAGE_PATH"] = str(nicegui_storage_dir())
+    except PrivateDirError as e:
+        log.error("MailForge will not start: %s", e)
+        raise SystemExit(f"MailForge will not start: {e}") from None
+
+
 def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
     settings = load_settings()
     settings.assert_invariants()
     install_redaction()
+
+    prepare_private_state(start_ui)
 
     # Lockout recovery: a RESET_LOGIN file in the data dir is read ONCE, here, before
     # any credential is touched, and deleted (see recovery.consume_reset_sentinel).

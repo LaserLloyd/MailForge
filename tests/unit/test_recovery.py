@@ -304,7 +304,7 @@ def test_token_rotate_changes_both_secrets_and_signs_browsers_out(home, runner):
 # RESET_LOGIN sentinel
 # --------------------------------------------------------------------------- #
 def _ui_files(home):
-    d = home / "data"
+    d = home / "data" / "private"
     return {n: (d / n).read_bytes() for n in ("ui_launcher_key", "ui_storage_secret")}
 
 

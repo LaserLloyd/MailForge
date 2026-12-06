@@ -29,6 +29,7 @@ from nicegui import app as nicegui_app
 from nicegui import context, ui
 
 from ..paths import (
+    private_file,
     runtime_file,
     ui_extra_allowed_hosts,
     ui_host,
@@ -146,7 +147,7 @@ def launcher_key() -> str:
     127.0.0.1 bind + Host-header guard already assume. It is reusable (the
     launcher runs every time you click the icon), unlike the one-shot token.
     """
-    f = runtime_file("ui_launcher_key")
+    f = private_file("ui_launcher_key")
     if f.exists():
         try:
             v = f.read_text(encoding="utf-8").strip()
@@ -174,7 +175,7 @@ def rotate_launcher_key(*, strict: bool = False) -> str:
     """
     key = _pysecrets.token_urlsafe(32)
     try:
-        _write_secret_file(runtime_file("ui_launcher_key"), key)
+        _write_secret_file(private_file("ui_launcher_key"), key)
     except OSError as e:
         if strict:
             raise
@@ -184,7 +185,7 @@ def rotate_launcher_key(*, strict: bool = False) -> str:
 
 def _load_or_create_storage_secret() -> str:
     """A stable signing secret for the signed session cookie (spec §0.7)."""
-    f = runtime_file("ui_storage_secret")
+    f = private_file("ui_storage_secret")
     if f.exists():
         try:
             v = f.read_text(encoding="utf-8").strip()
@@ -207,7 +208,7 @@ def rotate_storage_secret() -> str:
     ``mailforge token rotate`` and the lockout-recovery startup reset.
     """
     secret = _pysecrets.token_urlsafe(48)
-    _write_secret_file(runtime_file("ui_storage_secret"), secret)
+    _write_secret_file(private_file("ui_storage_secret"), secret)
     return secret
 
 
@@ -846,6 +847,23 @@ def _register_health(store: object) -> None:
         nicegui_app.get("/healthz")(_healthz)
 
 
+def _pin_session_store() -> None:
+    """Point NiceGUI's per-browser store at ``NICEGUI_STORAGE_PATH``.
+
+    NiceGUI reads that variable once, at import; when something imported it
+    earlier, the class default still points at ``./.nicegui``. The store records
+    which browser is signed in, so it must be the private one ``run_serve`` chose.
+    """
+    import os
+    from pathlib import Path
+
+    from nicegui.storage import Storage
+
+    want = os.environ.get("NICEGUI_STORAGE_PATH")
+    if want:
+        Storage.path = Path(want).resolve()
+
+
 def run_ui(
     store: object,
     settings: object,
@@ -862,6 +880,7 @@ def run_ui(
     ``show=False``.
     """
     host = host or ui_host()
+    _pin_session_store()
     cfg = build_app(store, settings, bridge, host=host, port=port)
     # The sign-in token is a credential: it must not reach stdout or the journal.
     # ``mailforge open --no-browser`` prints a fresh sign-in URL to a terminal only.

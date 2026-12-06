@@ -240,7 +240,7 @@ def cmd_run(args) -> int:
     info = {
         "pid": os.getpid(), "home": str(home),
         "ui_url": f"http://127.0.0.1:{ui_port}", "ui_port": ui_port,
-        "launcher_key_file": str(home / "data" / "ui_launcher_key"),
+        "launcher_key_file": str(home / "data" / "private" / "ui_launcher_key"),
         "api_base": f"http://127.0.0.1:{ui_port}/healthz",
         "imap_host": "127.0.0.1", "imap_port": imap.port, "imap_tls": "implicit, self-signed",
         "imap_cert": str(cert), "mailbox_user": MAILBOX_USER, "mailbox_password": MAILBOX_PASSWORD,

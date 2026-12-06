@@ -6,7 +6,7 @@ only access to the machine (never the network):
 | What | Where it lives | If you lose it |
 |---|---|---|
 | **Mailbox passwords** (the credential store) | the OS keyring (Windows Credential Manager, macOS Keychain, GNOME/KDE Secret Service); on a headless Linux box and in Docker an encrypted file opened with a password you chose (`MAILFORGE_KEYRING_PASSWORD_FILE` in Docker, or `MAILFORGE_KEYRING_PASSWORD` for a quick test) | `unlock reset` wipes the store; you re-enter each mailbox password. Config and mail are **kept**. |
-| **Web-UI access** (a one-shot login URL, a launcher key, and the secret that signs browser cookies) | `ui_launcher_key` and `ui_storage_secret` (both 0600) in the data folder | `token rotate` makes new ones; every browser is signed out at the next restart (the running server keeps the old secrets until then). |
+| **Web-UI access** (a one-shot login URL, a launcher key, and the secret that signs browser cookies) | `ui_launcher_key` and `ui_storage_secret` (both 0600) in the data folder's `private/` subfolder (0700) | `token rotate` makes new ones; every browser is signed out at the next restart (the running server keeps the old secrets until then). |
 
 Where the folders are (every command prints the ones it is acting on, so you can check):
 
@@ -87,7 +87,7 @@ mailforge ui-pin clear    # back to launcher-key access only
 
 With a PIN set, anyone who is not signed in gets a sign-in page. "Remember this device" keeps a
 browser signed in for 30 days; otherwise it ends when the browser closes. Only a salted
-PBKDF2-HMAC-SHA256 hash is stored (`ui_pin`, mode 0600, next to `ui_launcher_key`) and it applies
+PBKDF2-HMAC-SHA256 hash is stored (`private/ui_pin`, mode 0600, next to `ui_launcher_key`) and it applies
 at once, no restart. After 5 wrong tries from one device (15 from one address) sign-in waits, with a
 growing delay. Behind a proxy on the same machine the real client address is
 read from `X-Forwarded-For`. The launcher link still works as before.
