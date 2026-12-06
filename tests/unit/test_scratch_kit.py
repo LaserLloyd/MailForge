@@ -135,6 +135,16 @@ def test_scratch_instance_starts(tmp_path):
             time.sleep(0.5)
         assert health["accounts"]["scratch"]["healthy"], health
         assert "UID FETCH" in (home / "imap-commands.log").read_text(encoding="utf-8")
+        # the agent API is mounted; an agent call mints no browser session cookie
+        # (the session layer exists only in a running instance, not in-process tests)
+        assert info["api_base"] == info["ui_url"] + "/api/v1"
+        req = urllib.request.Request(info["api_base"] + "/mailboxes")
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req, timeout=5)
+        assert err.value.code == 401 and json.loads(err.value.read())["ok"] is False
+        assert err.value.headers.get("Set-Cookie") is None, err.value.headers
+        with urllib.request.urlopen(info["ui_url"] + "/healthz", timeout=5) as r:
+            assert r.headers.get("Set-Cookie")  # the UI's own responses still carry it
         # the sign-in URL works once and leads to the mail list
         url = subprocess.run([*base, "url", "--home", str(home)], capture_output=True,
                              text=True, timeout=30).stdout.strip()

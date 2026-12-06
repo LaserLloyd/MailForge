@@ -284,6 +284,18 @@ def make_handler(spec: registry.RouteSpec):
 
 
 # ------------------------------------------------------------------ the app
+def _drop_minted_session(scope: Any, headers: dict[str, list[str]]) -> None:
+    """The UI's session layer mints a browser session (and a Set-Cookie) for every
+    request without one. An agent call is not a browser visit: when the request
+    brought no session cookie, empty the fresh session so no cookie is set."""
+    session = scope.get("session")
+    if not isinstance(session, dict) or not session:
+        return
+    cookies = ";".join(headers.get("cookie", []))
+    if not any(c.strip().startswith("session=") for c in cookies.split(";")):
+        session.clear()
+
+
 class _Transport:
     """Raw ASGI wrapper: the transport rules of :mod:`.auth` for every request
     under ``/api/`` (known paths or not), and the API's headers."""
@@ -299,9 +311,10 @@ class _Transport:
         if kind != "http":
             await self.app(scope, receive, send)
             return
+        headers = header_lists(scope)
+        _drop_minted_session(scope, headers)
         client = scope.get("client") or ("", 0)
-        refusal = transport_refusal(header_lists(scope), str(client[0] or ""), CTX.port,
-                                    _allow_remote())
+        refusal = transport_refusal(headers, str(client[0] or ""), CTX.port, _allow_remote())
         if refusal is not None:
             await error_response(refusal)(scope, receive, send)
             return
