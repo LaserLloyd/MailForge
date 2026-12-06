@@ -104,21 +104,7 @@ def _build(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
 
     with kit.section("Where the AI runs", "Pick one. You can change it at any time; nothing is sent anywhere "
                      "until you save a level that sends mail text.", id="ai-backend"):
-        holder: dict[str, Any] = {}
-
-        def choose(level: str) -> None:
-            state["sel"] = level
-            state["gate"] = ch.Gate()
-            slot = holder["slot"]
-            slot.clear()
-            with slot:
-                _level_form(ctx, state, rebuild)
-
-        picker = kit.Form("ai-level")
-        picker.radios("level", "Level", LEVEL_OPTIONS, state["sel"], on_change=choose)
-        holder["slot"] = slot = ui.element("div").style("margin-top: var(--space-3)")
-        with slot:
-            _level_form(ctx, state, rebuild)
+        picker(ctx, state, rebuild)
 
     _features(ctx, ai)
     with kit.section("Models", "What the model server offers, and which models MailForge uses.", id="ai-models-sec"):
@@ -127,6 +113,28 @@ def _build(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
                 with kit.row("Models page", "Opens the list of models on your local server.", id="ai-models-link"):
                     ui.link("Open models", "/settings/ai/models").classes("btn-secondary")
     _advanced(ctx, ai)
+
+
+def picker(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
+    """The four level radios and the form of the chosen level (shared with the first-run wizard).
+
+    ``state`` holds ``sel`` (the chosen level), ``gate`` and, optionally, ``prefill`` (url, model
+    to offer for the local level) and ``after_save`` (called instead of ``rebuild`` once saved)."""
+    holder: dict[str, Any] = {}
+
+    def choose(level: str) -> None:
+        state["sel"] = level
+        state["gate"] = ch.Gate()
+        slot = holder["slot"]
+        slot.clear()
+        with slot:
+            _level_form(ctx, state, rebuild)
+
+    form = kit.Form("ai-level")
+    form.radios("level", "Level", LEVEL_OPTIONS, state["sel"], on_change=choose)
+    holder["slot"] = slot = ui.element("div").style("margin-top: var(--space-3)")
+    with slot:
+        _level_form(ctx, state, rebuild)
 
 
 # ----------------------------------------------------------------------- one level's form
@@ -145,9 +153,10 @@ def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
                          id="ai-none-note"):
                 pass
         elif level == "local":
+            pre_url, pre_model = state.get("prefill") or (ai.local.base_url, ai.local.model)
             form.text("url", "Server address", "Any OpenAI-compatible server, for example LM Studio or llama.cpp.",
-                      value=ai.local.base_url, placeholder="http://localhost:1234/v1")
-            form.text("model", "Model", "The model's name as the server lists it.", value=ai.local.model)
+                      value=pre_url, placeholder="http://localhost:1234/v1")
+            form.text("model", "Model", "The model's name as the server lists it.", value=pre_model)
         elif level == "hosted":
             cur = ch.hosted_choice_of(ai)
 
@@ -259,7 +268,7 @@ def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
             return
         _bridge_follows(ctx)
         state["note"] = "Saved."
-        rebuild()
+        (state.get("after_save") or rebuild)()
 
 
 def _key_stored(ai: Any, level: str) -> bool:

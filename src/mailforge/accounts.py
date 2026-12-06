@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 
 from . import secrets as secrets_mod
 from .config import IMAPAccount, SMTPAccount
+from .paths import config_file
 
 if TYPE_CHECKING:
     from .config import Settings
@@ -170,7 +171,69 @@ def test_imap_login(
         # Server errors arrive as b'[AUTHENTICATIONFAILED] ...'; keep it short and
         # never echo the credential back.
         detail = str(e).strip().strip("[]") or e.__class__.__name__
+        if "AUTHENTICATIONFAILED" in detail.upper() or "invalid credentials" in detail.lower():
+            detail = "the server refused the address or password"
         raise AccountError(f"IMAP login failed: {detail[:160]}") from None
+
+
+def test_smtp_login(
+    host: str,
+    port: object,
+    username: str,
+    secret: str,
+    starttls: bool = True,
+) -> None:
+    """Prove the outgoing server accepts the credential: connect, EHLO, STARTTLS (when
+    on) and AUTH, then QUIT. No message is sent. Raises :class:`AccountError`."""
+    import smtplib
+    import ssl
+
+    if not secret:
+        raise AccountError("No password/token to test.")
+    checked = _norm_port(port, "SMTP port")
+    server = None
+    try:
+        if checked == 465:
+            server = smtplib.SMTP_SSL((host or "").strip(), checked, timeout=20,
+                                      context=ssl.create_default_context())
+        else:
+            server = smtplib.SMTP((host or "").strip(), checked, timeout=20)
+        server.ehlo()
+        if starttls and checked != 465:
+            server.starttls(context=ssl.create_default_context())
+            server.ehlo()
+        server.login(username, secret)
+    except smtplib.SMTPAuthenticationError as e:
+        detail = (e.smtp_error or b"").decode("utf-8", "replace").strip() or "the server refused the login"
+        raise AccountError(f"Outgoing mail login failed: {detail[:160]}") from None
+    except Exception as e:  # noqa: BLE001 - smtplib/ssl/socket all land here
+        detail = str(e).strip() or e.__class__.__name__
+        raise AccountError(f"Outgoing mail server check failed: {detail[:160]}") from None
+    finally:
+        if server is not None:
+            try:
+                server.quit()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def check_credentials(
+    imap_host: str,
+    imap_port: object,
+    username: str,
+    secret: str,
+    *,
+    auth_method: str = "password",
+    smtp_host: str = "",
+    smtp_port: object = 587,
+    smtp_starttls: bool = True,
+    smtp_secret: str | None = None,
+) -> None:
+    """The wizard's Test: IMAP login, then (when an outgoing server is given) SMTP
+    EHLO/AUTH. Nothing is saved and no mail is sent."""
+    test_imap_login(imap_host, imap_port, username, secret, auth_method)
+    if (smtp_host or "").strip() and (auth_method or "password").strip().lower() == "password":
+        test_smtp_login(smtp_host, smtp_port, username, smtp_secret or secret, smtp_starttls)
 
 
 def add_account(
@@ -242,44 +305,86 @@ def add_account(
             settings.smtp = None
         raise AccountError(str(e)) from None
 
-    # Snapshot before writing so a failed config save restores the exact prior
-    # keyring state instead of leaving a live credential for a phantom account.
+    # Three stores, written in this order, each undone if a later one fails:
+    #   keyring -> DB row -> config.toml (the file the service starts listeners from, so
+    #   last: until it is written the mailbox does not exist). A failure anywhere leaves
+    #   all three as they were.
     prior_imap = secrets_mod.get_secret("imap", fields["name"])
     prior_smtp = secrets_mod.get_secret("smtp", fields["username"])
+    cfg_path = config_file()
+    try:
+        prior_cfg: bytes | None = cfg_path.read_bytes()
+    except FileNotFoundError:
+        prior_cfg = None
+    except OSError as e:
+        _undo_memory(settings, account, created_relay)
+        raise AccountError(f"Could not read the settings file: {e.__class__.__name__}") from None
+    row_written = False
     try:
         secrets_mod.set_imap_secret(fields["name"], imap_secret)
         secrets_mod.set_smtp_secret(fields["username"], smtp_secret or imap_secret)
+        row_written = True  # set first: the upsert may commit before a later step in it fails
+        _write_account_row(settings, fields)
         path = settings.save_added_account(account, settings.smtp if created_relay else None)
     except Exception as e:
-        settings.imap_accounts.remove(account)
-        if created_relay:
-            settings.smtp = None
+        _undo_memory(settings, account, created_relay)
         _restore_secret("imap", fields["name"], prior_imap)
         _restore_secret("smtp", fields["username"], prior_smtp)
+        if row_written:
+            _drop_account_row(settings, fields["name"])
+        _restore_config(cfg_path, prior_cfg)
         raise AccountError(f"Could not save mailbox: {e}") from None
 
     log.info("Added mailbox %s (%s) to %s", fields["username"], fields["name"], path)
-
-    # Convenience only — IMAPListener upserts this row itself on startup, so a
-    # failure here costs a UI label until restart, not the mailbox.
-    try:
-        with open_store(settings.resolved_db_path()) as store:
-            store.upsert_account(
-                fields["name"],
-                "imap",
-                fields["imap_host"],
-                fields["imap_port"],
-                fields["username"],
-                fields["site_id"],
-            )
-            # A mailbox added under the name of a hand-removed one starts bare.
-            from .agents.store import drop_mailbox_grants
-
-            drop_mailbox_grants(store, fields["name"])
-    except Exception as e:  # noqa: BLE001
-        log.warning("Mailbox saved, but the DB account row was not written: %s", e)
-
     return account
+
+
+def _undo_memory(settings: "Settings", account: IMAPAccount, created_relay: bool) -> None:
+    if account in settings.imap_accounts:
+        settings.imap_accounts.remove(account)
+    if created_relay:
+        settings.smtp = None
+
+
+def _write_account_row(settings: "Settings", fields: dict) -> None:
+    from .agents.store import drop_mailbox_grants
+    from .db.store import open_store
+
+    with open_store(settings.resolved_db_path()) as store:
+        store.upsert_account(
+            fields["name"], "imap", fields["imap_host"], fields["imap_port"],
+            fields["username"], fields["site_id"],
+        )
+        # A mailbox added under the name of a hand-removed one starts bare.
+        drop_mailbox_grants(store, fields["name"])
+
+
+def _drop_account_row(settings: "Settings", name: str) -> None:
+    """Take back the row this add made. A row that existed before (a re-added mailbox keeps
+    its history) is left: it only exists here when the add created it."""
+    try:
+        from .db.store import open_store
+
+        with open_store(settings.resolved_db_path()) as store:
+            store.conn.execute(
+                "DELETE FROM accounts WHERE name=? AND NOT EXISTS "
+                "(SELECT 1 FROM messages WHERE messages.account_id = accounts.id)", (name,))
+            store.conn.commit()
+    except Exception as e:  # noqa: BLE001 - rollback is best-effort
+        log.warning("Could not roll back the account row for %s: %s", name, e)
+
+
+def _restore_config(path, prior: bytes | None) -> None:
+    """Put config.toml back byte for byte (absent stays absent)."""
+    try:
+        if prior is None:
+            path.unlink(missing_ok=True)
+        else:
+            from .config import Settings as _S
+
+            _S._write_text(path, prior.decode("utf-8"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("Could not restore the settings file: %s", e)
 
 
 def remove_account(

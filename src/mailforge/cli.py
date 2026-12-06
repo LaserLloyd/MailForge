@@ -144,20 +144,22 @@ def version() -> None:
 
 @app.command("setup-wizard")
 def setup_wizard() -> None:
-    """Interactive setup: accounts, credentials (keyring), config, DB init."""
-    from . import secrets as secrets_mod
-    from .config import IMAPAccount, SecuritySettings, Settings, SMTPAccount
-    from .db.store import open_store
+    """Interactive setup: one mailbox, added by the same function as Settings > Mailboxes
+    (keyring, database row and config.toml together, or nothing)."""
+    from .accounts import AccountError, add_account
+    from .ai import choice as ai_choice
+    from .config import load_settings
 
     typer.secho("\n=== MailForge — Setup Wizard ===\n", fg="cyan", bold=True)
     typer.echo("Credentials are stored in your OS keyring, never on disk in plaintext.\n")
 
-    # --- IMAP account ---
+    settings = load_settings()
+    first = not settings.imap_accounts
     name = typer.prompt("Account label (e.g. 'work')", default="primary")
     imap_host = typer.prompt("IMAP host", default="imap.example.com")
     imap_port = typer.prompt("IMAP port", default=993, type=int)
     username = typer.prompt("Email / username")
-    site_ids = list(Settings().sites.keys())
+    site_ids = list(settings.sites.keys())
     inferred_site = _infer_site(username, site_ids)
     site_id = typer.prompt(f"Site [{'/'.join(site_ids)}]", default=inferred_site).strip().lower()
     if site_id not in site_ids:
@@ -167,42 +169,25 @@ def setup_wizard() -> None:
         "IMAP auth method [password/xoauth2]", default="password"
     ).strip()
     secret = getpass.getpass("IMAP password or OAuth2 token (hidden): ")
-    secrets_mod.set_imap_secret(name, secret)
 
-    # --- SMTP account ---
     typer.echo("")
     smtp_host = typer.prompt("SMTP host", default="smtp.example.com")
     smtp_port = typer.prompt("SMTP port", default=587, type=int)
-    smtp_user = typer.prompt("SMTP username", default=username)
     same = typer.confirm("Use the same secret for SMTP?", default=True)
     smtp_secret = secret if same else getpass.getpass("SMTP password/token (hidden): ")
-    # Send paths select an identity by SMTP username, so key the credential by
-    # that same stable value (account labels are only for IMAP listener names).
-    secrets_mod.set_smtp_secret(smtp_user, smtp_secret)
-
-    settings = Settings(
-        imap_accounts=[
-            IMAPAccount(
-                name=name,
-                site_id=site_id,
-                host=imap_host,
-                port=imap_port,
-                username=username,
-                auth_method="xoauth2" if auth_method == "xoauth2" else "password",
-            )
-        ],
-        smtp=SMTPAccount(host=smtp_host, port=smtp_port, username=smtp_user),
-        security=SecuritySettings(),
-    )
-    settings.assert_invariants()
-    cfg_path = settings.save()
-    typer.secho(f"\nConfig written to {cfg_path}", fg="green")
-
-    store = open_store(settings.resolved_db_path())
-    store.upsert_account(name, "imap", imap_host, imap_port, username, site_id)
-    store.upsert_account(name, "smtp", smtp_host, smtp_port, smtp_user, site_id)
-    typer.secho(f"Database initialised at {store.db_path} (chmod 0600)", fg="green")
-    store.close()
+    # Outgoing mail signs in as the mailbox address (the send path picks its identity by it).
+    try:
+        if first:
+            ai_choice.set_no_ai_if_unset(settings)  # no model is used until one is chosen
+        add_account(
+            settings, name=name, username=username, site_id=site_id, imap_host=imap_host,
+            imap_port=imap_port, auth_method="xoauth2" if auth_method == "xoauth2" else "password",
+            imap_secret=secret, smtp_secret=smtp_secret, smtp_host=smtp_host, smtp_port=smtp_port,
+        )
+    except AccountError as e:
+        typer.secho(f"{e} Nothing changed.", fg="red")
+        raise typer.Exit(code=2) from None
+    typer.secho(f"\nMailbox '{name}' added (config, database and keyring).", fg="green")
 
     typer.secho(
         "\nDone. Start the agent with:  mailforge serve\n"

@@ -1,24 +1,57 @@
 # Install
 
-Every install path for MailForge. The short version is in the [README](../README.md#quick-start).
+Every install path for MailForge, and what happens the first time you open it. The short version is in the [README](../README.md#quick-start).
 
-Pick your platform; in each, method 1 is the simplest. MailForge needs Python 3.12 or newer (the `uv` methods fetch it for you) and a **local
-OpenAI-compatible LLM server** serving a chat model and an embedding model: the StudioForge gateway, LM Studio, llama.cpp's server, vLLM or Ollama.
-By default MailForge looks for it at `localhost:1234`.
+MailForge needs Python 3.12 or newer (the `uv` methods fetch it for you). **It does not need an AI.** Without one, rules sort your mail and
+nothing is ever sent to a model; add a model later if you want one.
+
+## First run
+
+1. Install it (pick your platform below) and start it: `mailforge serve`.
+2. Open it: `mailforge open` opens your browser signed in (or `mailforge open --no-browser` prints the link; the link is a one-time sign-in, keep it out of chats).
+3. With no mailbox yet, MailForge opens a short setup (`/setup`):
+   - **Your mailbox.** Pick your provider (Gmail, iCloud Mail, Fastmail, Yahoo Mail or any IMAP server), type your address and an app password. The
+     servers fill in. MailForge logs in to your mail server and its outgoing server first; if the password is wrong it says so and **saves nothing**. Outlook.com and
+     Microsoft 365 are not supported yet (Microsoft no longer accepts a password over IMAP).
+   - **AI.** Choose how much AI to use (below). The default is **No AI**.
+   - **PIN.** A PIN (6+ digits) or password (8+ characters) for signing in from a browser. You may skip it only when MailForge is reachable from this computer alone.
+   - Then your mail starts arriving. MailForge never sends anything by itself: every message waits for your approval, and no agent has access until you give one a key.
+4. Prefer to look around first? `mailforge demo` starts a throwaway copy with fictional mail (nothing is sent; Ctrl+C removes it).
+
+Your passwords live in the system keyring (the encrypted file fallback in containers), never in the settings file.
+
+## The four AI levels
+
+Settings > AI (and the setup) offer one choice with four levels. Each says where your mail text goes.
+
+| Level | What it is | Where mail text goes |
+|---|---|---|
+| **No AI** (default) | Rules sort your mail. Everything keeps working. | Nowhere. |
+| **Local model** | A model server on your own computer or network: LM Studio, Ollama, llama.cpp's server, vLLM. MailForge suggests one it finds on this computer. | Stays on your network. |
+| **Hosted service** | A provider you pay or subscribe to (MiniMax, DeepSeek, OpenAI, Anthropic and others). | Sent to that provider, after you pass a Test and confirm what is sent. |
+| **Platform** | An agent platform's model endpoint. | Enters the platform's sessions and may stay in its memory. |
+
+Quarantined and held mail is never given to any AI. See [Safety](safety.md).
+
+## Agents
+
+A program that works on your mail (a script, an assistant, another app) uses the agents API with its own key and only the permissions you tick, per mailbox, in
+Settings > Agents and permissions. Nothing is given by default, and no route sends mail. See [the API](api.md) and [accounts](accounts.md).
+
+## Ports and keys
 
 Ports: 8090 in Docker (the approval UI and `/healthz`, published on the host's loopback only). Natively the UI binds `127.0.0.1` on a random port
-that `mailforge serve` prints in its login URL; set `MAILFORGE_UI_PORT` to pin one. If your server needs a key, set `MAILFORGE_LLM_API_KEY`.
+that `mailforge open` uses; set `MAILFORGE_UI_PORT` to pin one.
 
-The `[llm,rag]` extras add the LM Studio SDK bridge to your local model server (`llm`) and the sqlite-vec vector index plus the PDF/DOCX document readers
+The `[llm,rag]` extras add the LM Studio SDK bridge to a local model server (`llm`) and the sqlite-vec vector index plus the PDF/DOCX document readers
 behind retrieval over your own mail and the Knowledge library (`rag`). They are the same two the Docker image installs by default (`ARG EXTRAS="llm rag"`).
-Without `rag`, vector search is disabled and uploads fall back to plain-text reading, so a plain `uv tool install .` is only for a bare-bones trial. `security-ml` is a
-separate optional extra (torch and model downloads, several GB) that most installs can skip: without it the regex and heuristic guardrails still run.
+Without `llm` MailForge still installs and runs (the SDK is only one way to talk to a local model); without `rag`, vector search is disabled and uploads
+fall back to plain-text reading. `security-ml` is a separate optional extra (torch and model downloads, several GB) that most installs can skip: without
+it the regex and heuristic guardrails still run.
 
-**Model ids.** Out of the box MailForge asks the server for the LM Studio catalogue ids `qwen/qwen3.6-35b-a3b` (chat) and
-`text-embedding-nomic-embed-text-v1.5` (embeddings). A server that does not list those ids (StudioForge, for example, names models
-`publisher/repo/stem`) makes `mailforge llm-check` exit 1 and say so. Set the ids your server lists in the `[llm]` section of `config.toml`
-(`chat_model`, `embedding_model`; see [Configuration](configuration.md)) or per run with the environment variables
-`MAILFORGE_LLM__CHAT_MODEL` and `MAILFORGE_LLM__EMBEDDING_MODEL`, then run `mailforge llm-check` again.
+**Model ids (local model).** A local server must list the model ids MailForge asks for. Settings > AI > Local model takes the server's address and the model's
+name as the server lists it; `mailforge llm-check` says whether the server is reachable and the ids are served. If your server needs a key, set `MAILFORGE_LLM_API_KEY`.
+Older installs may still carry the `[llm]` table in `config.toml`; `mailforge migrate` brings it up to the current `[ai]` layout (see [Configuration](configuration.md)).
 
 ### Windows
 

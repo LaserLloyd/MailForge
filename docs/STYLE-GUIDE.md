@@ -398,7 +398,7 @@ security actions, the user opens the provider's known site independently.
   `"Save Changes"`, `"Compose"`, `"Reply"`, `"AI draft"` / `"AI Revise"`.
 - **Security copy is short, factual, and names the mechanism**, not just
   the conclusion:
-  - `"No AI (local model or OpenClaw) can read this message until you
+  - `"No AI (local, hosted or an agent) can read this message until you
     release it. Reading it here is safe."`
   - `"Links shown as RESOLVED targets (you see real URLs; the LLM never
     did)."`

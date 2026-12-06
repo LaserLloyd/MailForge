@@ -112,7 +112,7 @@ _NOTE_KINDS = {
 def _agent_notes(store: object) -> None:
     """Durable agent-notes log: what automated agents observed/did and why.
 
-    This is the memory that stops OpenClaw from re-diagnosing its own past
+    This is the memory that stops an agent from re-diagnosing its own past
     actions (e.g. a burst of confirmation mails its own
     actions triggered) as an incident."""
     try:
@@ -124,7 +124,7 @@ def _agent_notes(store: object) -> None:
         f"Agent notes — {len(rows)} recorded", icon="sticky_note_2", value=bool(rows)
     ).classes("w-full bb-card"):
         ui.label(
-            "Durable memory shared with the OpenClaw email agents: recorded "
+            "Durable memory shared with your email agents: recorded "
             "actions and context that explain mail patterns (kept even after "
             "chat history is gone)."
         ).style("font-size: 12px; color: var(--text-secondary)")

@@ -822,7 +822,7 @@ def _message_reader(
                     )
                     ui.label(
                         str(_value(msg, "quarantine_reason", "") or "")
-                        + " · No AI (local model or OpenClaw) can read this "
+                        + " · No AI (local, hosted or an agent) can read this "
                         "message until you release it. Reading it here is safe."
                     ).style("font-size: 12px; color: var(--text-secondary)")
 

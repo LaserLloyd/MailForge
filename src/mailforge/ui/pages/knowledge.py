@@ -1,4 +1,4 @@
-"""Readable handbook pages shared by users and the two OpenClaw response bots."""
+"""Readable handbook pages shared by users and the response bots."""
 
 from __future__ import annotations
 

@@ -482,7 +482,7 @@ def refresh(store: object, settings: object) -> None:
             "that site's knowledge.\n"
             "4. AI prepares a draft; it **cannot send**.\n"
             "5. You review, revise (chat with the AI), and explicitly approve.\n"
-            "6. Email activity and agent notes feed the OpenClaw brief."
+            "6. Email activity and agent notes feed your agents' daily brief."
         )
         if accounts:
             ui.label(

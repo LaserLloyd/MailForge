@@ -468,6 +468,14 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         if not _gate(token):
             _denied()
             return
+        from .pages import setup as setup_page
+
+        if setup_page.needs_setup(settings):  # first run: the wizard, not an empty inbox
+            ui.navigate.to("/setup")
+            return
+        from .. import runtime as _runtime
+
+        _runtime.ensure_listeners(settings)
         if not (message_id or account or q or filter or tag or page or sort):
             from . import nav_order
 
@@ -481,6 +489,18 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
                 message_id=_int_or_none(message_id), account=account, q=q,
                 filter=filter or "new", tag=tag, page=max(0, _int_or_none(page) or 0), sort=sort,
             )
+
+    @ui.page("/setup")
+    def _setup(token: str | None = None) -> None:
+        if not _gate(token):
+            _denied()
+            return
+        from .pages import setup as setup_page
+
+        if not setup_page.needs_setup(settings):  # already set up: nothing to do here
+            ui.navigate.to("/")
+            return
+        setup_page.render(store, settings, bridge)
 
     @ui.page("/taxes")
     def _taxes(year: str = "", group: str = "month", token: str | None = None) -> None:
@@ -516,6 +536,14 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         if not _gate(token):
             _denied()
             return
+        from .pages import setup as setup_page
+
+        if setup_page.needs_setup(settings):
+            ui.navigate.to("/setup")
+            return
+        from .. import runtime as _runtime
+
+        _runtime.ensure_listeners(settings)
         saved = filter in {"archived", "saved"}
         active = "saved" if saved else "inbox"
         with theme.shell(

@@ -142,8 +142,8 @@ def render(store: object, settings: object, bridge: object | None) -> None:
             with ui.column().classes("col").style("gap: 2px"):
                 ui.label("Response-bot site handbooks").style("font-weight: 800")
                 ui.label(
-                    "Generated from each local canonical site, copied to its dedicated "
-                    "OpenClaw email bot, and indexed into the matching site library."
+                    "Generated from each local canonical site, shared with the agents you "
+                    "allow to read it, and indexed into the matching site library."
                 ).style("font-size: 12px; color: var(--text-secondary)")
             ui.button(
                 "Refresh handbooks",

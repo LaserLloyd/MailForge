@@ -231,3 +231,21 @@ def restore(settings: Any, snap: dict[str, Any]) -> None:
     for name in ("llm", "tagging", "translation"):
         if snap.get(name) is not None:
             setattr(settings, name, snap[name])
+
+
+def set_no_ai_if_unset(settings: Any) -> bool:
+    """Write ``[ai] backend = none`` when the config has no ``[ai]`` table. Without one the
+    older ``[llm]`` keys decide, and their defaults point at a local server, so a first mailbox
+    would start sending mail text to a model nobody chose. True when it wrote. A level the
+    person already chose is never touched. Raises on a save failure (state put back)."""
+    if getattr(settings, "ai", None) is not None:
+        return False
+    snap = snapshot(settings)
+    try:
+        apply(settings, candidate(settings, Choice(level="none")))
+        settings.assert_invariants()
+        settings.save()
+    except Exception:
+        restore(settings, snap)
+        raise
+    return True

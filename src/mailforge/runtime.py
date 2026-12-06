@@ -84,6 +84,28 @@ def prepare_private_state(start_ui: bool = True) -> None:
         raise SystemExit(f"MailForge will not start: {e}") from None
 
 
+#: Set by run_serve while it runs: starts a listener for a mailbox added after start-up.
+_live_add_listener = None
+
+
+def start_listener_for(account) -> bool:
+    """Begin collecting ``account`` now, in the running service. False when no service is
+    running here (a test, the CLI) or nothing needed starting: the next start picks it up."""
+    hook = _live_add_listener
+    return bool(hook(account)) if callable(hook) else False
+
+
+def ensure_listeners(settings) -> None:
+    """Make sure every configured mailbox is being collected: one whose wizard was left after
+    the mailbox step (or added in Settings) starts when the owner next reaches the inbox,
+    not only at the next restart. Safe to call often; a no-op outside a running service."""
+    for acct in list(getattr(settings, "imap_accounts", None) or []):
+        try:
+            start_listener_for(acct)
+        except Exception:  # noqa: BLE001 - the inbox must open even if a listener cannot start
+            log.exception("could not start the listener for %s", getattr(acct, "name", "?"))
+
+
 def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
     settings = load_settings()
     settings.assert_invariants()
@@ -127,11 +149,10 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
     accounts_to_listen = [] if os.environ.get("MAILFORGE_NO_LISTENERS") == "1" else list(
         settings.imap_accounts
     )
-    for acct in accounts_to_listen:
-        lstore = open_store(db_path, init=False)
-        listener = IMAPListener(
+    def _make_listener(acct) -> IMAPListener:
+        return IMAPListener(
             acct,
-            lstore,
+            open_store(db_path, init=False),
             work_q.put,
             security=settings.security,
             screening_mode=settings.site_screening_mode(acct.site_id),
@@ -144,7 +165,26 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
             # block ALL listeners (and the UI) from starting.
             bootstrap_allowlist_on_start=True,
         )
-        listeners.append(listener)
+
+    for acct in accounts_to_listen:
+        listeners.append(_make_listener(acct))
+    background_started = False
+
+    def _add_listener(acct) -> bool:
+        """Start collecting a mailbox added while the service runs (the first-run wizard).
+        False when nothing was started (demo mode, or already listening)."""
+        if os.environ.get("MAILFORGE_NO_LISTENERS") == "1":
+            return False
+        if any(getattr(lst, "account", None) is not None and lst.account.name == acct.name for lst in listeners):
+            return False
+        lst = _make_listener(acct)
+        listeners.append(lst)
+        if background_started:
+            lst.start()
+        return True
+
+    global _live_add_listener
+    _live_add_listener = _add_listener
 
     # The monitor polls from its own thread: give it its own connection so it
     # can never commit or roll back the UI/graph connection's transaction.
@@ -285,6 +325,8 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         await needs_forever(store, settings, stop_event)
 
     def _start_background() -> None:
+        nonlocal background_started
+        background_started = True
         for lst in listeners:
             lst.start()
         monitor.start()

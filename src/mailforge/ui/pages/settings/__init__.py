@@ -115,7 +115,7 @@ INDEX: list[tuple[str, str, str, str]] = [
     ("drafting", "drafting-context-paths", "Context files", "documents background"),
     ("drafting", "drafting-templates", "Response templates", "saved replies canned"),
     ("drafting", "drafting-knowledge", "Knowledge", "handbook references documents"),
-    ("agents", "agents-list", "Your agents", "assistant program bot key seat openclaw api permissions"),
+    ("agents", "agents-list", "Your agents", "assistant program bot key seat api permissions"),
     ("agents", "agents-add", "Add an agent", "new connect key bot program assistant preset reader sorter drafter"),
     ("triage", "triage-picks", "Quick picks", "buttons one tap later done spam delete file"),
     ("filing", "filing-auto", "File receipts and payments automatically", "auto file folders move"),

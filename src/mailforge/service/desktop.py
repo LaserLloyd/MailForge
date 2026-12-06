@@ -43,7 +43,7 @@ def _desktop_entry(exec_cmd: str) -> str:
         "Icon=mailforge\n"
         "Terminal=false\n"
         "Categories=Network;Email;\n"
-        "Keywords=email;mail;llm;openclaw;triage;\n"
+        "Keywords=email;mail;llm;ai;triage;\n"
         "StartupNotify=true\n"
     )
 
