@@ -222,7 +222,7 @@ def test_l3_db_folder_outside_data_dir_is_checked_never_chmodded(tmp_path):
     wide.mkdir()
     os.chmod(wide, 0o755)
     inner = wide / "keep.txt"
-    inner.write_text("x")
+    inner.write_text("x", encoding="utf-8")
     os.chmod(inner, 0o644)
     with pytest.raises(DataDirError):
         ensure_db_folder_private(wide)
