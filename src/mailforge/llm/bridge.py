@@ -217,10 +217,16 @@ def _scheme_of(host: str) -> str:
 
 def _ai_overrides(ai: Any) -> dict[str, Any]:
     """Bridge arguments from the ``[ai]`` table (facade for callers that have not
-    moved to ``mailforge.ai`` yet). Levels the bridge cannot speak (an
-    Anthropic-compatible host, a platform) leave the legacy ``[llm]`` values in
-    place and say so once; the ``none`` level is enforced by the callers that
-    use ``mailforge.ai`` (see ``ai.registry.resolve``)."""
+    moved to ``mailforge.ai`` yet). Every level is honoured, and a level the
+    bridge cannot speak never falls back to a hosted route:
+
+    * ``none``: no model at all. The bridge refuses chat calls (callers get
+      their usual "no model" answer) and the legacy hosted values are cleared.
+    * ``local``: the local server only.
+    * ``hosted``: an OpenAI-style provider; an Anthropic-style one is not
+      spoken by the bridge, so those older paths stay on the local server.
+    * ``platform``: the platform's OpenAI-style endpoint (same route as hosted).
+    """
     from types import SimpleNamespace
 
     from ..ai.registry import hosted_preset
@@ -232,10 +238,15 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
         out["host"] = re.sub(r"/v1/?$", "", loc.base_url.strip())
     if loc.model.strip():
         out["model_id"] = loc.model.strip()
-    if ai.backend == "hosted":
+    no_cloud = dict(primary="local", cloud_base_url="", cloud_model="", cloud_key="", cloud_extra_body={})
+    if ai.backend == "none":
+        out.update(no_cloud, ai_disabled=True)
+    elif ai.backend == "local":
+        out.update(no_cloud)
+    elif ai.backend == "hosted":
         if ai.hosted.kind != "openai":
             log.warning("ai: the %s-compatible hosted backend is not used by the older chat paths yet; they stay on the local server", ai.hosted.kind)
-            out.update(primary="local", cloud_base_url="", cloud_model="", cloud_key="")
+            out.update(no_cloud)
         else:
             base, model = hosted_preset(ai)
             out.update(
@@ -243,8 +254,15 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
                 cloud_key=resolve_api_key(SimpleNamespace(cloud_key_env=ai.hosted.key_env)),
                 primary="api", fallback_to_local=ai.fallback == "local",
             )
-    elif ai.backend == "local":
-        out["primary"] = "local"
+    elif ai.backend == "platform":
+        import os
+
+        p = ai.platform
+        out.update(
+            cloud_base_url=p.base_url, cloud_model=p.model, cloud_extra_body={},
+            cloud_key=(os.environ.get(p.key_env) or "").strip() if p.key_env else "",
+            primary="api", fallback_to_local=ai.fallback == "local",
+        )
     return out
 
 
@@ -281,7 +299,10 @@ class LMStudioBridge:
         cloud_extra_body: dict[str, Any] | None = None,
         primary: str = "local",
         fallback_to_local: bool = True,
+        ai_disabled: bool = False,
     ) -> None:
+        #: ``[ai] backend = "none"``: this bridge answers no chat call at all.
+        self.ai_disabled = bool(ai_disabled)
         self.host = _normalize_host(host)
         self._scheme = _scheme_of(host)
         self.model_id = model_id
@@ -455,6 +476,8 @@ class LMStudioBridge:
     def is_up(self) -> bool:
         """True when chat work can be attempted: the API model is configured
         as primary, or the local server answers. See :meth:`local_up`."""
+        if self.ai_disabled:
+            return False
         if self.use_cloud:
             return True
         return self.local_up()
@@ -609,6 +632,8 @@ class LMStudioBridge:
         Harmless extra fields for a plain LM Studio backend; load-bearing
         for one that supports request-tier scheduling.
         """
+        if self.ai_disabled:  # [ai] backend = "none": no model call of any kind
+            return ""
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
@@ -704,6 +729,8 @@ class LMStudioBridge:
         """
         from .structured import coerce_dict
 
+        if self.ai_disabled:
+            return {}
         # LM Studio's structured-output validator does not accept ``$ref`` /
         # ``$defs`` (Pydantic emits these for enums/nested models). Inline them
         # into a self-contained schema before sending, else we get HTTP 400.

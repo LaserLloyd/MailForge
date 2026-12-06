@@ -78,3 +78,61 @@ def test_settings_page_save_keeps_ai_table_in_step(home):
     third = Settings()
     assert third.ai.backend == "hosted" and third.ai.fallback == "local"
     assert third.ai.hosted.base_url == "https://api.deepseek.com/v1" and third.ai.hosted.model == "deepseek-v4-flash"
+
+
+# 2 ------------------------------------------------------------------------
+NEEDS_REPLY = {"is_english": True, "source_language": "English", "subject": "", "body": ""}
+
+
+def _llm_pointing_at(hosted_url: str, local_url: str) -> dict:
+    return {
+        "primary": "api", "api_base_url": hosted_url + "/v1", "api_model": "hm",
+        "lm_studio_host": local_url.removeprefix("http://"), "chat_model": "lm",
+    }
+
+
+class _Store:
+    def __init__(self):
+        self.saved = []
+
+    def get_message(self, _id):
+        return {"subject": "Bonjour", "sanitized_text": "Merci beaucoup pour votre commande de hier.",
+                "quarantined": 0, "purged_at": None, "screening_status": "CLEAN"}
+
+    def save_translation(self, *a, **k):
+        self.saved.append((a, k))
+
+
+@pytest.mark.parametrize("level", ["none", "platform"])
+def test_old_callers_never_reach_the_hosted_route(level, monkeypatch):
+    from mailforge.llm.bridge import LMStudioBridge
+    from mailforge.translate import translate_message
+
+    monkeypatch.setenv("MAILFORGE_CLOUD_API_KEY", "k-hosted")
+    with FakeAI() as hosted, FakeAI() as local:
+        ai = {"backend": level, "fallback": "none",
+              "local": {"base_url": local.url + "/v1", "model": "lm"}}
+        s = Settings(llm=_llm_pointing_at(hosted.url, local.url), ai=ai)
+        b = LMStudioBridge.from_settings(s)
+        assert not b.use_cloud or b.cloud_base_url != hosted.url + "/v1"
+        out = run(b.chat_structured([{"role": "user", "content": "x"}], {"type": "object"}))
+        status = run(translate_message(_Store(), b, s, 1, on_request=True))
+        assert hosted.requests == [], level
+        if level == "none":
+            assert out == {} and local.requests == [] and status == "unavailable"
+            assert run(b.chat([{"role": "user", "content": "x"}])) == "" and not b.is_up()
+
+
+def test_platform_level_uses_the_platform_endpoint(monkeypatch):
+    from mailforge.llm.bridge import LMStudioBridge
+
+    monkeypatch.setenv("S7A_PLATFORM_KEY", "k-plat")
+    with FakeAI() as plat, FakeAI() as hosted, FakeAI() as local:
+        plat.push("/v1/chat/completions", 200, openai_answer({"ok": 1}))
+        ai = {"backend": "platform", "fallback": "none", "local": {"base_url": local.url + "/v1"},
+              "platform": {"base_url": plat.url + "/v1", "model": "pm", "key_env": "S7A_PLATFORM_KEY"}}
+        b = LMStudioBridge.from_settings(Settings(llm=_llm_pointing_at(hosted.url, local.url), ai=ai))
+        assert b.use_cloud and b.cloud_base_url == plat.url + "/v1" and b.cloud_model == "pm"
+        assert run(b.chat([{"role": "user", "content": "x"}])) != ""
+        assert len(plat.requests) == 1 and hosted.requests == []
+        assert plat.requests[0]["headers"]["Authorization"] == "Bearer k-plat"
