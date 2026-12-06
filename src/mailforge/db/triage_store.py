@@ -503,7 +503,8 @@ class TriageStoreMixin:
             ph = ",".join("?" for _ in chunk)
             for r in self.conn.execute(
                 "SELECT id, seen, archived, trashed, trashed_at, triage_state, screening_status, "
-                f"screening_reason, screening_source FROM messages WHERE id IN ({ph})",
+                "screening_reason, screening_source, found_in_trash, server_deleted_at "
+                f"FROM messages WHERE id IN ({ph})",
                 chunk,
             ):
                 d = dict(r)
@@ -545,10 +546,12 @@ class TriageStoreMixin:
                     "UPDATE messages SET seen=?, seen_sync_pending=CASE WHEN seen!=? THEN 1 "
                     "ELSE seen_sync_pending END, archived=?, trashed=?, trashed_at=?, "
                     "triage_state=?, state_at=?, screening_status=?, screening_reason=?, "
-                    "screening_source=? WHERE id=? AND purged_at IS NULL",
+                    "screening_source=?, found_in_trash=?, server_deleted_at=? "
+                    "WHERE id=? AND purged_at IS NULL",
                     (snap["seen"], snap["seen"], snap["archived"], snap["trashed"],
                      snap["trashed_at"], snap["triage_state"], _now(), snap["screening_status"],
-                     snap["screening_reason"], snap["screening_source"], mid),
+                     snap["screening_reason"], snap["screening_source"],
+                     snap.get("found_in_trash", 0), snap.get("server_deleted_at"), mid),
                 )
                 self.conn.execute("DELETE FROM message_tags WHERE message_id=?", (mid,))
                 for t in snap.get("tags", []):

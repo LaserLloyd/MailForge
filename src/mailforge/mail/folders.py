@@ -524,3 +524,30 @@ def report_dict(report: TrashReport) -> dict[str, Any]:
     d["finds"] = len(report.finds)
     d["message_ids"] = len(report.message_ids)
     return d
+
+
+MOVE_POLL_S = 15
+
+
+def move_pass(store: Any, settings: Any) -> dict[str, int]:
+    """One pass of the move worker: auto-file (if on) and run due moves."""
+    tagging = getattr(settings, "tagging", None)
+    if tagging is not None and getattr(tagging, "auto_file", False):
+        since = store.triage_meta("auto_file_since")
+        if since:
+            for mid, role in auto_file_candidates(store, since):
+                file_message(store, mid, role, delay_s=0)
+    return process_moves(store, settings)
+
+
+def move_pass_isolated(store: Any, settings: Any) -> dict[str, int]:
+    """:func:`move_pass` on a private connection (worker thread)."""
+    from .retention import _private_store
+
+    own = _private_store(store)
+    if own is None:
+        return move_pass(store, settings)
+    try:
+        return move_pass(own, settings)
+    finally:
+        own.close()

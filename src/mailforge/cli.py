@@ -1227,3 +1227,213 @@ def rescreen_command(
         typer.secho("Applied." if report.applied else "Nothing to change.", fg="green")
     else:
         typer.secho("Dry run - pass --apply to write.", fg="yellow")
+
+
+# --------------------------------------------------------------------------- #
+# Triage: search, tags, states, Trash recovery, tax exports
+# --------------------------------------------------------------------------- #
+def _open_triage_store():
+    from .config import load_settings
+    from .db.store import open_store
+
+    settings = load_settings()
+    return settings, open_store(settings.resolved_db_path())
+
+
+def _short(text: object, n: int = 30) -> str:
+    return " ".join(str(text or "").split())[:n]
+
+
+@app.command("triage-backfill")
+def triage_backfill_command() -> None:
+    """Build the search index, previews and rule tags for stored mail (local,
+    no model, nothing sent to a mail server). Safe to run again."""
+    import time
+
+    settings, store = _open_triage_store()
+    start = time.perf_counter()
+
+    def progress(stage: str, done: int, total: int) -> None:
+        typer.echo(f"  {stage} {done}/{total}", err=True)
+
+    out = store.triage_backfill(progress)
+    typer.echo(f"Backfill: {out} in {time.perf_counter() - start:.1f} s")
+    typer.echo(f"States: {store.state_counts(include_hidden=True)}")
+    typer.echo(f"Tags: {store.tag_totals()}")
+
+
+@app.command("search")
+def search_command(
+    query: str = typer.Argument(..., help='Words, "phrases", from:, tag:, has:attachment, before:, after:'),
+    newest: bool = typer.Option(False, "--newest", help="Newest first instead of best match."),
+    limit: int = typer.Option(20, "--limit", help="Rows to list (subjects cut to 30 characters)."),
+) -> None:
+    """Search stored mail the way the search box does."""
+    from .triage.search import search
+
+    _settings, store = _open_triage_store()
+    res = search(store, query, order="newest" if newest else "relevance", limit=300)
+    typer.echo(f"{len(res.ids)}{'+' if res.truncated else ''} result(s) in {res.elapsed_ms:.1f} ms")
+    for mid in res.ids[:limit]:
+        row = store.get_message(mid)
+        typer.echo(f"  #{mid:>6}  {str(row['received_at'])[:10]}  {_short(row['subject'])}")
+
+
+@app.command("tag-cost")
+def tag_cost_command(
+    price_in: float = typer.Option(0.0, "--price-in", help="USD per million input tokens (API route)."),
+    price_out: float = typer.Option(0.0, "--price-out", help="USD per million output tokens."),
+) -> None:
+    """What a model pass over the queued (uncertain) mail would send and cost.
+    Sends nothing."""
+    from .triage.model_tagger import EXCERPT_CHARS, estimate
+
+    settings, store = _open_triage_store()
+    est = estimate(store)
+    cost = est["prompt_tokens"] / 1e6 * price_in + est["output_tokens"] / 1e6 * price_out
+    typer.echo(
+        f"Queued for a model: {est['queued']} (eligible {est['eligible']}; held or quarantined "
+        f"mail is never sent). Batches: {est['batches']}. About {est['prompt_tokens']} input + "
+        f"{est['output_tokens']} output tokens (sender, subject, first {EXCERPT_CHARS} characters, "
+        "attachment names)."
+    )
+    route = settings.tagging.model_route
+    typer.echo(f"Route: {route}; model tagging is {'ON' if settings.tagging.model_enabled else 'OFF'}.")
+    if price_in or price_out:
+        typer.echo(f"Estimated cost at the given prices: {cost:.4f} USD")
+    elif route == "local":
+        typer.echo("Local route: no per-token cost.")
+
+
+def _accounts(settings, only: str):
+    accts = list(settings.imap_accounts or [])
+    if only:
+        accts = [a for a in accts if a.name == only]
+        if not accts:
+            raise typer.BadParameter(f"no mailbox named {only!r}")
+    return accts
+
+
+@app.command("trash-scan")
+def trash_scan_command(
+    account: str = typer.Option("", "--account", help="Only this mailbox."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable summary."),
+) -> None:
+    """READ-ONLY: per mailbox, what is in the provider's Trash and Junk, which of
+    it looks like receipts/payments/invoices/tax, what MailForge's own Trash
+    holds, and what the provider already purged. Changes nothing anywhere."""
+    import json as _json
+
+    from .mail import folders as F
+    from .mail.retention import retention_days
+    from .triage import recovery as R
+
+    settings, store = _open_triage_store()
+    reports = [F.scan_trash(store, a) for a in _accounts(settings, account)]
+    days = retention_days(settings)
+    local = R.local_trash_candidates(store)
+    queue = {int(r["id"]): r["due_at"] for r in store.trash_queue(retention_days=days)}
+    out = {
+        "provider": [R.summarize(r) for r in reports],
+        "gone": R.gone_from_provider(store, reports),
+        "local_trash": {
+            "retention_days": days,
+            "money_candidates": len(local),
+            "confident": sum(1 for c in local if R.classify_local(c)),
+            "earliest_due": min((str(queue.get(c["id"]) or "") for c in local), default=""),
+            "by_account": {a: sum(1 for c in local if c["account"] == a)
+                           for a in sorted({c["account"] for c in local})},
+        },
+    }
+    if as_json:
+        typer.echo(_json.dumps(out, indent=2, ensure_ascii=False))
+        return
+    for p in out["provider"]:
+        typer.echo(f"{p['account']}: Trash {p['trash_folder'] or '-'} {p['trash_total']} "
+                   f"({p['trash_oldest']}..{p['trash_newest']}), Junk {p['junk_total']}; "
+                   f"money mail {p['money_finds']} ({p['confident']} confident) {p['by_tag']}"
+                   + (f" ERROR {p['error']}" if p["error"] else ""))
+    for name, g in out["gone"].items():
+        typer.echo(f"{name}: sent to provider Trash by MailForge {g['shredded_here_and_sent_to_trash']}, "
+                   f"gone {g['gone']} (received {g['gone_received_from']}..{g['gone_received_to']}), "
+                   f"looked like money mail {g['gone_money_by_subject']}")
+    typer.echo(f"MailForge Trash: {out['local_trash']}")
+
+
+@app.command("trash-restore")
+def trash_restore_command(
+    go: bool = typer.Option(False, "--go", help="Move mail. Without it: dry run."),
+    account: str = typer.Option("", "--account", help="Only this mailbox."),
+    log_path: str = typer.Option("", "--log", help="JSONL log of every move (default: data dir)."),
+) -> None:
+    """Bring deleted money mail back. Confident Receipt -> Receipts folder,
+    Payment -> Payments, Invoice/Tax -> Inbox, by UID MOVE out of Trash (never
+    a copy-and-delete, never an expunge). Uncertain finds go to "Found in
+    Trash" for review. MailForge's own Trash is restored the same way."""
+    from pathlib import Path
+
+    from .mail import folders as F
+    from .paths import data_dir
+    from .triage import recovery as R
+    from .triage.tags import CONFIDENT
+
+    settings, store = _open_triage_store()
+    path = Path(log_path) if log_path else data_dir() / "restored.jsonl"
+    for acct in _accounts(settings, account):
+        rep = F.scan_trash(store, acct)
+        s = R.summarize(rep)
+        typer.echo(f"{acct.name}: {s['confident']} confident, {s['uncertain']} to review"
+                   + (f" ERROR {rep.error}" if rep.error else ""))
+        if go and rep.finds and not rep.error:
+            stats = F.restore_from_trash(store, settings, acct, rep.finds, log_path=path,
+                                         threshold=CONFIDENT,
+                                         ingest=R.make_ingester(store, settings, acct))
+            typer.echo(f"  moved {stats['moved']}, review {stats['review']}, "
+                       f"skipped {stats['skipped']}, errors {len(stats['errors'])}")
+    local = R.local_trash_candidates(store)
+    typer.echo(f"MailForge Trash: {sum(1 for c in local if R.classify_local(c))} confident, "
+               f"{sum(1 for c in local if not R.classify_local(c))} left for review")
+    if go:
+        typer.echo(f"  {R.restore_local(store, local, log_path=path)}")
+        typer.echo(f"Log: {path}")
+    else:
+        typer.secho("Dry run: pass --go to move.", fg="yellow")
+
+
+@app.command("trash-restore-undo")
+def trash_restore_undo_command(
+    log_path: str = typer.Option(..., "--log", help="The JSONL log written by trash-restore."),
+    account: str = typer.Option("", "--account", help="Only this mailbox."),
+) -> None:
+    """Reverse trash-restore: provider moves go back to Trash (Message-ID
+    checked first); local restores go back to MailForge's Trash."""
+    from pathlib import Path
+
+    from .mail import folders as F
+    from .triage import recovery as R
+
+    settings, store = _open_triage_store()
+    for acct in _accounts(settings, account):
+        typer.echo(f"{acct.name}: {F.undo_restore(acct, Path(log_path), store=store)}")
+    typer.echo(f"local: {R.undo_local(store, Path(log_path))} back in Trash")
+
+
+@app.command("taxes-export")
+def taxes_export_command(
+    year: int = typer.Option(..., "--year"),
+    out: str = typer.Option(..., "--out", help="File to write (.csv or .zip)."),
+) -> None:
+    """Receipts, Payments, Tax and Statements of one year: a CSV, or a zip with
+    the CSV, the messages (.eml) and their PDF attachments. Local only."""
+    from pathlib import Path
+
+    from .triage import taxes as T
+
+    _settings, store = _open_triage_store()
+    ty = T.tax_year(store, year)
+    target = Path(out)
+    if target.suffix.lower() == ".zip":
+        target.write_bytes(T.to_zip(store, ty))
+    else:
+        target.write_text(T.to_csv(ty), encoding="utf-8")
+    typer.echo(f"{len(ty.rows)} message(s) -> {target}; totals {ty.totals} ({T.UNVERIFIED_NOTE})")

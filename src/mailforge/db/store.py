@@ -1769,6 +1769,8 @@ class Store(TriageStoreMixin):
     #: Screening statuses that skip the holding period entirely — spam and scam
     #: mail is deleted the moment the user says so, here and at the provider.
     PURGE_IMMEDIATELY = ("SPAM", "POTENTIAL_SPAM", "POTENTIAL_ISSUE")
+    #: ...but never inside the Undo window of the delete that put it there.
+    IMMEDIATE_GRACE_MIN = 15
 
     def trash_queue(
         self, *, retention_days: int = 60, site_id: str | None = None
@@ -1801,10 +1803,11 @@ class Store(TriageStoreMixin):
         placeholders = ",".join("?" for _ in self.PURGE_IMMEDIATELY)
         rows = self.conn.execute(
             "SELECT id FROM messages WHERE trashed=1 AND purged_at IS NULL AND ("
-            f"screening_status IN ({placeholders}) "
+            f"(screening_status IN ({placeholders}) "
+            "AND datetime(COALESCE(trashed_at, received_at), ?) <= datetime('now')) "
             "OR datetime(COALESCE(trashed_at, received_at), ?) <= datetime('now')"
             ") ORDER BY id",
-            (*self.PURGE_IMMEDIATELY, f"+{days} days"),
+            (*self.PURGE_IMMEDIATELY, f"+{self.IMMEDIATE_GRACE_MIN} minutes", f"+{days} days"),
         ).fetchall()
         return [int(r["id"]) for r in rows]
 

@@ -215,6 +215,30 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
 
         await run_forever(store, bridge, settings, stop_event)
 
+    async def _mover() -> None:
+        """Run queued folder moves (File, Restore) and, when switched on,
+        file new Receipt/Payment mail. Off the event loop; never sends."""
+        from .mail.folders import MOVE_POLL_S, move_pass_isolated
+
+        while not stop_event.is_set():
+            try:
+                if store.due_server_moves() or settings.tagging.auto_file:
+                    out = await asyncio.to_thread(move_pass_isolated, store, settings)
+                    if out.get("done") or out.get("failed"):
+                        log.info("Folder moves: %s", out)
+            except Exception as e:  # noqa: BLE001
+                log.exception("Folder move pass failed: %s", e)
+            for _ in range(int(MOVE_POLL_S)):
+                if stop_event.is_set():
+                    return
+                await asyncio.sleep(1)
+
+    async def _tagger() -> None:
+        """Model tags for mail the rules left uncertain (idle unless enabled)."""
+        from .triage.model_tagger import run_forever as tag_forever
+
+        await tag_forever(store, bridge, settings, stop_event)
+
     def _start_background() -> None:
         for lst in listeners:
             lst.start()
@@ -231,6 +255,8 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         nicegui_app.on_startup(lambda: asyncio.create_task(_refresh_bot_knowledge()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_retention_sweep()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_translator()))
+        nicegui_app.on_startup(lambda: asyncio.create_task(_mover()))
+        nicegui_app.on_startup(lambda: asyncio.create_task(_tagger()))
 
         def _shutdown() -> None:
             stop_event.set()
@@ -253,6 +279,8 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     _refresh_bot_knowledge(),
                     _retention_sweep(),
                     _translator(),
+                    _mover(),
+                    _tagger(),
                 )
 
             asyncio.run(_headless())
