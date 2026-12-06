@@ -81,3 +81,38 @@ async def test_reader_history_line_and_undo(tmp_path):
     with pytest.raises(OpConflict):
         owner_undo(store, settings, aid)
     store.close()
+
+
+def _many_agent_done(store, ids, agent_id="sorter"):
+    """One agent action covering far more than 1000 messages (the id cap of the write paths)."""
+    astore.add_agent(store, agent_id, "Sorter")
+    before, after = [], []
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        before += store.snapshot(chunk)
+        store.set_triage_state(chunk, "done")
+        after += store.snapshot(chunk)
+    return astore.record_action(store, agent_id=agent_id, key_id="k", op="state", capability="change_state",
+                                mailbox="main", message_ids=ids, outcome="ok", before=before, after=after,
+                                undo_ref="ui_action:1")
+
+
+async def test_inbox_and_filter_view_render_with_over_1000_agent_changes(tmp_path):
+    from _triage_data import MAILS
+
+    mails = [("m%d" % n, "a%d@x.example" % n, "A", "Bulk %d" % n, "body", 1, [], 0) for n in range(1100)]
+    store, ids = build_store(tmp_path / "big.db", mails=mails + list(MAILS))
+    settings = Settings(imap_accounts=[])
+    moved = [ids["m%d" % n] for n in range(1100)]
+    _agent_done_many = _many_agent_done(store, moved)
+    assert len(astore.moved_out_of_new(store)) == 1100 and _agent_done_many
+    async with user_simulation(lambda: mail_page.render(store, settings, None, filter="new")) as user:
+        await user.open("/")
+        html = " ".join(str(getattr(e, "content", "")) for e in user.client.elements.values())
+        assert "Changed by agents" in " ".join(_texts(user))
+        assert '<span class="mf-count">1100</span>' in html
+    async with user_simulation(lambda: mail_page.render(store, settings, None, filter="agents")) as user:
+        await user.open("/")
+        html = " ".join(str(getattr(e, "content", "")) for e in user.client.elements.values())
+        assert html.count('data-agent-chip="1"') == 300  # one page, newest first
+    store.close()

@@ -811,11 +811,13 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
         # Mail found in the provider's Trash waits in its own review view.
         sql += " AND m.found_in_trash=1" if found_in_trash else " AND m.found_in_trash=0"
         if id_in is not None:
-            wanted = self._message_ids(id_in)
+            # A read: no 1000-id cap (that guards writes); the ids go in as one JSON
+            # array so the SQL variable limit never applies.
+            wanted = list(dict.fromkeys(int(i) for i in id_in))
             if not wanted:
                 return []
-            sql += f" AND m.id IN ({','.join('?' for _ in wanted)})"
-            params.extend(wanted)
+            sql += " AND m.id IN (SELECT value FROM json_each(?))"
+            params.append(json.dumps(wanted))
         if triage_state:
             sql += " AND m.triage_state=?"
             params.append(str(triage_state))
@@ -1580,6 +1582,21 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
         sql += " ORDER BY id DESC LIMIT ?"
         params.append(max(1, min(int(limit), 200)))
         return self.conn.execute(sql, tuple(params)).fetchall()
+
+    def count_received_in(self, ids: Iterable[int], account_name: str | None = None) -> int:
+        """How many of ``ids`` are live received mail (not purged, not in the provider's
+        Trash view), in any place: inbox, Saved, Spam, Trash. Any number of ids."""
+        wanted = list(dict.fromkeys(int(i) for i in ids))
+        if not wanted:
+            return 0
+        sql = ("SELECT COUNT(*) FROM messages m LEFT JOIN accounts a ON a.id = m.account_id "
+               "WHERE m.purged_at IS NULL AND m.found_in_trash=0 "
+               "AND m.id IN (SELECT value FROM json_each(?))")
+        params: list[Any] = [json.dumps(wanted)]
+        if account_name:
+            sql += " AND a.name = ?"
+            params.append(account_name)
+        return int(self.conn.execute(sql, params).fetchone()[0])
 
     @staticmethod
     def _message_ids(message_ids: Iterable[int]) -> list[int]:

@@ -1080,11 +1080,10 @@ def render(
     try:
         agent_changes = _astore.changed_by_agents(store)
         agent_moved = _astore.moved_out_of_new(store)
+        agent_count = store.count_received_in(agent_moved, account or None) if agent_moved else 0  # type: ignore[attr-defined]
     except Exception as e:  # noqa: BLE001 - agents are optional; the inbox must still open
         log.warning("agent change lookup failed: %s", e)
-        agent_changes, agent_moved = {}, []
-    agent_count = len(store.list_received(  # type: ignore[attr-defined]
-        limit=1000, id_in=agent_moved, everywhere=True, account_name=account or None)) if agent_moved else 0
+        agent_changes, agent_moved, agent_count = {}, [], 0
 
     # ---- toolbar: compose, search, mailbox
     with ui.row().classes("w-full items-center bb-toolbar bb-mail-filters"):
