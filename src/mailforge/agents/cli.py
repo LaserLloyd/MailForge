@@ -281,7 +281,7 @@ def activity(
 @agents_app.command("undo")
 def undo(action_id: int = typer.Argument(..., help="Action number from 'agents activity'.")) -> None:
     """Undo one agent action as the owner (refused if the mail changed since)."""
-    from .gate import owner_undo
+    from .owner import owner_undo
     from .ops import OpConflict, OpInputError
     from .undo import UndoFailed
 

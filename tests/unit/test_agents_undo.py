@@ -9,7 +9,7 @@ import pytest
 from _agentkit import _registry_and_limits  # noqa: F401  (autouse fixture)
 from _agentkit import agent, inbound, ok, refused, settings
 
-from mailforge.agents.gate import owner_undo
+from mailforge.agents.owner import owner_undo
 from mailforge.agents.undo import UndoFailed
 from mailforge.db.store import open_store
 

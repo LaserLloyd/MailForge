@@ -13,7 +13,7 @@ from _agentkit import USERS, agent, inbound, ok, settings
 
 from mailforge.agents import store as astore
 from mailforge.agents.capabilities import PRESETS
-from mailforge.agents.gate import owner_undo, owner_undo_since
+from mailforge.agents.owner import owner_undo, owner_undo_since
 from mailforge.agents.keys import issue_key, list_keys
 from mailforge.db.store import open_store
 

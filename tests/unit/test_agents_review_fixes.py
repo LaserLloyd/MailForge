@@ -304,7 +304,7 @@ def test_l4_opened_while_model_thinks_discards_agent_revision(tmp_path, monkeypa
 # ---------------------------------------------------------------- L6
 def test_l6_revoked_grant_means_no_undo_but_owner_undo_works(tmp_path):
     from mailforge.agents import store as astore
-    from mailforge.agents.gate import owner_undo
+    from mailforge.agents.owner import owner_undo
 
     s = settings()
     with open_store(tmp_path / "l6.db") as store:

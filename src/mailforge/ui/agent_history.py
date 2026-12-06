@@ -1,6 +1,6 @@
 """The reader's History line: what agents changed on this mail, who, when, and Undo.
 
-Undo here is the owner's undo (:func:`mailforge.agents.gate.owner_undo`): it is refused when the
+Undo here is the owner's undo (:func:`mailforge.agents.owner.owner_undo`): it is refused when the
 mail changed since the agent's action, and a failure is shown, never reported as done.
 """
 
@@ -11,7 +11,7 @@ from typing import Any
 
 from nicegui import ui
 
-from ..agents import gate as agate
+from ..agents import owner as agate
 from ..agents import store as astore
 
 log = logging.getLogger(__name__)

@@ -8,7 +8,7 @@ from nicegui import events, ui
 from nicegui.testing import user_simulation
 
 from mailforge.agents import store as astore
-from mailforge.agents.gate import owner_undo
+from mailforge.agents.owner import owner_undo
 from mailforge.config import Settings
 from mailforge.ui.pages import mail as mail_page
 

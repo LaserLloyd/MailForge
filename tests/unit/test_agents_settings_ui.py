@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 #: local command line; nothing an agent can reach may name them.
 OWNER_ONLY = {"grant", "revoke_grant", "set_tick", "apply_preset", "add_agent", "set_disabled",
               "set_agent_limit", "issue_key", "rotate_key", "revoke_key", "drop_mailbox_grants",
-              "create_agent"}
+              "create_agent", "owner_undo", "owner_undo_since"}
 
 
 def _agent_reachable_files() -> list[Path]:
@@ -41,6 +41,8 @@ def _names(tree: ast.AST) -> set[str]:
             out.add(n.attr)
         elif isinstance(n, ast.ImportFrom):
             out.update(a.name for a in n.names)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.add(n.name)  # a definition counts too: owner functions must not live in agent-reachable files
     return out
 
 

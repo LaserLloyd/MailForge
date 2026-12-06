@@ -19,7 +19,7 @@ from urllib.parse import quote
 
 from nicegui import ui
 
-from ....agents import gate as agate
+from ....agents import owner as agate
 from ....agents import store as astore
 from ....agents.capabilities import LABELS, PRESETS, Capability
 from ....agents.keys import issue_key, revoke_key, rotate_key
