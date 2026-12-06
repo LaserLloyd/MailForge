@@ -219,6 +219,10 @@ class AiFeatures(_WarnsOnUnknown):
     #: When it is reached the rules answer alone until tomorrow. 0 = never ask a model.
     needs_daily_cap: int = Field(default=100, ge=0, le=100000)
     summaries_daily_cap: int = Field(default=100, ge=0, le=100000)
+    #: Most model calls per day for handling arriving mail (the plan, the category and
+    #: the draft are one call each). Counts hosted and platform calls only; a model server
+    #: of your own is free. At the cap new mail is left to the rules and drafts wait.
+    arrival_daily_cap: int = Field(default=300, ge=0, le=100000)
     auto_drafts: bool = False
     learning: bool = True
     translation: bool = True

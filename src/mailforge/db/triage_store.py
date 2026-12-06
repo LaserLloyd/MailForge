@@ -612,30 +612,38 @@ class TriageStoreMixin:
         self.conn.commit()
         return self.ai_calls_today(feature, day)
 
-    def _model_candidates(self, where: str, limit: int) -> list[sqlite3.Row]:
-        from ..security.inbound_screening import ai_may_read
-        from .store import _INBOX_VISIBLE_SQL
+    def _model_candidates(self, where: str, limit: int, *, allow_unscreened: bool = True) -> list[sqlite3.Row]:
+        """Mail a model may be asked about. The screening gate is applied in SQL, before
+        the LIMIT, so withheld mail can never crowd the pass out."""
+        from ..security.inbound_screening import AI_READABLE_STATUSES, sql_status_list
+        from .store import _INBOX_VISIBLE_SQL, _SCREEN
 
-        rows = self.conn.execute(
+        statuses = set(AI_READABLE_STATUSES)
+        if not allow_unscreened:
+            statuses.discard("UNSCREENED")
+        if not statuses:
+            return []
+        return self.conn.execute(
             "SELECT m.id, m.from_addr, m.subject, m.sanitized_text, m.screening_status, m.quarantined "
             "FROM messages m WHERE m.purged_at IS NULL AND m.found_in_trash=0 AND m.archived=0 "
             f"AND m.trashed=0 AND m.triage_state='new' AND m.quarantined=0 AND {_INBOX_VISIBLE_SQL} "
+            f"AND UPPER({_SCREEN}) IN ({sql_status_list(statuses)}) "
             f"AND {where} ORDER BY datetime(m.received_at) DESC LIMIT ?",
-            (int(limit) * 3,),
+            (int(limit),),
         ).fetchall()
-        out = [r for r in rows if not int(r["quarantined"] or 0) and ai_may_read(r["screening_status"])]
-        return out[: int(limit)]
 
-    def needs_candidates(self, limit: int = 8) -> list[sqlite3.Row]:
+    def needs_candidates(self, limit: int = 8, *, allow_unscreened: bool = True) -> list[sqlite3.Row]:
         """New mail whose rule label is a guess and a model has not been asked
-        about it too often. Withheld, held and unscreened mail never qualifies."""
+        about it too often. Withheld and held mail never qualifies; unscreened mail
+        only when ``allow_unscreened`` (a local model), never for a hosted one."""
         from ..triage import needs as N
 
         return self._model_candidates(
-            f"m.needs_source='rule' AND m.needs_conf<{N.SURE} AND m.needs_asks<{N.MAX_ASKS}", limit
+            f"m.needs_source='rule' AND m.needs_conf<{N.SURE} AND m.needs_asks<{N.MAX_ASKS}", limit,
+            allow_unscreened=allow_unscreened,
         )
 
-    def summary_candidates(self, limit: int = 8) -> list[sqlite3.Row]:
+    def summary_candidates(self, limit: int = 8, *, allow_unscreened: bool = True) -> list[sqlite3.Row]:
         """New mail worth a model summary: not junk, no extracted fact to show
         instead, no summary yet."""
         from ..triage import needs as N
@@ -644,7 +652,7 @@ class TriageStoreMixin:
             "m.summary IS NULL AND m.summary_asks<" + str(N.MAX_ASKS)
             + " AND COALESCE(m.needs,'fyi')!='junk' "
             "AND NOT EXISTS (SELECT 1 FROM message_facts f WHERE f.message_id=m.id AND f.amount IS NOT NULL)",
-            limit,
+            limit, allow_unscreened=allow_unscreened,
         )
 
     def bump_asks(self, column: str, message_ids: Iterable[int]) -> None:

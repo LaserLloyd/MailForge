@@ -8,8 +8,11 @@
 * Each feature has a daily cap on requests (``[ai.features] needs_daily_cap`` /
   ``summaries_daily_cap``). At the cap the rules carry on alone until tomorrow
   and the inbox says so quietly (:func:`cap_notices`).
-* Held, quarantined and unscreened mail is never sent (the candidate query and
-  the prompt builder both refuse it).
+* Only mail whose screening status allows an AI to read it is sent (``UNSCREENED``
+  or ``CONTENT``; anything held, spam or questionable is not), and never quarantined
+  mail. ``UNSCREENED`` mail goes to a model server of your own only: a hosted or
+  platform backend waits until screening has run. The candidate query and the
+  prompt builder both refuse the rest.
 * Summaries are off unless ``[ai.features] summaries = true``; junk and mail
   that already has an extracted fact line are not summarised.
 """
@@ -47,9 +50,32 @@ def _features(settings: Any) -> Any:
     return effective_ai(settings).features
 
 
+_CAP_FIELDS = {"needs": ("needs_daily_cap", 100), "summaries": ("summaries_daily_cap", 100),
+               "arrival": ("arrival_daily_cap", 300)}
+
+
 def cap_for(settings: Any, feature: str) -> int:
-    f = _features(settings)
-    return int(getattr(f, "needs_daily_cap" if feature == "needs" else "summaries_daily_cap", 100))
+    name, default = _CAP_FIELDS[feature]
+    return int(getattr(_features(settings), name, default))
+
+
+def is_remote(settings: Any) -> bool:
+    """True when the chosen level sends mail text off the machine (hosted or platform)."""
+    from ..ai.registry import effective_ai
+
+    return str(getattr(effective_ai(settings), "backend", "")) in ("hosted", "platform")
+
+
+def spend_arrival_call(store: Any, settings: Any) -> bool:
+    """Ask for one model call while handling arriving mail. A model server of your own is
+    always allowed and never counted; a hosted or platform call is counted, and refused
+    once the day's ``arrival_daily_cap`` is used up."""
+    if not is_remote(settings):
+        return True
+    if cap_reached(store, settings, "arrival"):
+        return False
+    store.note_ai_calls("arrival", 1)
+    return True
 
 
 def cap_reached(store: Any, settings: Any, feature: str) -> bool:
@@ -60,6 +86,9 @@ def cap_notices(store: Any, settings: Any) -> list[str]:
     """Quiet one-liners for the inbox when a daily cap has been reached."""
     out = []
     f = _features(settings)
+    if is_remote(settings) and cap_reached(store, settings, "arrival"):
+        out.append("Today's AI limit for new-mail handling is reached: new mail is labelled by rules "
+                   "and drafts wait until tomorrow.")
     if getattr(f, "needs", False) and cap_reached(store, settings, "needs") and store.needs_candidates(1):
         out.append("Today's AI limit for 'what it needs' is reached: the rules label the rest until tomorrow.")
     if getattr(f, "summaries", False) and cap_reached(store, settings, "summaries") and store.summary_candidates(1):
@@ -126,6 +155,10 @@ async def run_needs_pass(store: Any, settings: Any, chain: Any = None) -> PassRe
     chain = chain or _resolve(settings)
     if chain is None or chain.primary.level == "none":
         return PassResult("off")
+    if chain.primary.level in ("hosted", "platform"):
+        rows = store.needs_candidates(BATCH, allow_unscreened=False)  # screening must have run first
+        if not rows:
+            return PassResult("idle")
     result, requests = await _run(store, settings, chain, "needs", "needs", rows)
     ids = [int(r["id"]) for r in rows]
     if not result.ok:
@@ -158,6 +191,10 @@ async def run_summary_pass(store: Any, settings: Any, chain: Any = None) -> Pass
     chain = chain or _resolve(settings)
     if chain is None or chain.primary.level == "none":
         return PassResult("off")
+    if chain.primary.level in ("hosted", "platform"):
+        rows = store.summary_candidates(BATCH, allow_unscreened=False)
+        if not rows:
+            return PassResult("idle")
     result, requests = await _run(store, settings, chain, "summaries", "summary", rows)
     ids = [int(r["id"]) for r in rows]
     if not result.ok:

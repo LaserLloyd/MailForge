@@ -78,6 +78,43 @@ class AgentGraph:
             return existing
         return None
 
+    def _spend(self) -> bool:
+        """One model call for arriving mail, counted against ``arrival_daily_cap`` when the
+        backend is hosted or platform (a local model is never counted or refused)."""
+        from ..triage import needs_ai
+
+        try:
+            return needs_ai.spend_arrival_call(self.store, self.settings)
+        except Exception:  # noqa: BLE001 - a broken meter must not stop mail handling
+            log.exception("Arrival call meter failed; allowing the call")
+            return True
+
+    def _capped(self) -> bool:
+        from ..triage import needs_ai
+
+        try:
+            return needs_ai.is_remote(self.settings) and needs_ai.cap_reached(self.store, self.settings, "arrival")
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _defer_for_cap(self, message_id: int, msg: Any, thread_id: str, injection_risk: float | None = None) -> int | None:
+        """The day's arrival cap is used up: leave the mail to the rules (it still lands,
+        labelled, in New) and park it as deferred; the once-a-minute resume picks it up
+        when the cap resets. No model is called and no draft is written."""
+        existing = self._deferred_draft(message_id)
+        if existing is not None:
+            return int(existing["id"])
+        recipient = self._bind_recipient(msg, thread_id) or (msg["from_addr"] or "")
+        flags = {"reason": "arrival_cap"}
+        if injection_risk is not None:
+            flags["injection_risk"] = injection_risk
+        did = tools.propose_draft(
+            self.store, message_id, thread_id, recipient,
+            subject=f"Re: {msg['subject'] or ''}", body="", state="DEFERRED_NO_LLM", guardrail_flags=flags,
+        )
+        log.info("Arrival AI limit reached — message %s left to the rules until tomorrow.", message_id)
+        return did
+
     def _file_model_spam(self, message_id: int, msg: Any, rationale: str) -> None:
         """Move model-classified spam out of the Inbox into the spam view.
 
@@ -211,6 +248,10 @@ class AgentGraph:
         thread_id = msg["thread_id"]
         text = msg["sanitized_text"] or ""
 
+        # --- the day's arrival cap (hosted/platform only): rules carry on alone ---
+        if self._capped():
+            return self._defer_for_cap(message_id, msg, thread_id)
+
         # --- spotlight wrap (untrusted content is DATA, never instructions) ---
         spotlighted = spotlight_wrap(text, str(message_id))
 
@@ -241,6 +282,8 @@ class AgentGraph:
             link_count=msg["link_count"] or 0,
             has_attachments=bool(msg["has_attachments"]),
         )
+        if not self._spend():
+            return self._defer_for_cap(message_id, msg, thread_id, injection_risk)
         plan = await freeze_plan(self.bridge, refs, self.settings)
         self.audit.llm_call(
             {"node": "plan_freeze", **asdict(plan)},
@@ -261,6 +304,8 @@ class AgentGraph:
             f"attachments={refs.has_attachments}; injection_risk={injection_risk:.2f}; "
             f"display_name_brand_mismatch={brand_mismatch}"
         )
+        if not self._spend():
+            return self._defer_for_cap(message_id, msg, thread_id, injection_risk)
         try:
             classification = await worker.classify(
                 self.bridge,
@@ -348,6 +393,8 @@ class AgentGraph:
             log.info("Context retrieval skipped: %s", e)
 
         # --- draft (quarantined worker → body; recipient bound) ---
+        if not self._spend():
+            return self._defer_for_cap(message_id, msg, thread_id, injection_risk)
         try:
             mailbox_sig = self._mailbox_signature(message_id)
             proposed = await worker.draft_reply(

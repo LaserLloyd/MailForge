@@ -441,3 +441,158 @@ def test_backfill_all_labels_every_old_mail_in_one_go(tmp_path):
     assert N.backfill_all(store, batch=7) == total
     assert store.conn.execute("SELECT COUNT(*) FROM messages WHERE needs IS NULL").fetchone()[0] == 0
     assert N.backfill_all(store, batch=7) == 0
+
+
+# ------------------------------------------------------------------ arrival cap, candidate paging, unscreened
+
+class _Res:
+    def __init__(self, data=None):
+        self.ok, self.reason, self.calls, self.data, self.model, self.backend = True, "ok", 1, data or {}, "m", "hosted"
+
+
+class _HostedChain:
+    """A stand-in for a hosted chain: records which mails it was asked about."""
+
+    class primary:  # noqa: N801
+        level = "hosted"
+
+    def __init__(self):
+        self.asked = []
+
+    async def run_task(self, name, payload):
+        ids = [int(i["id"]) for i in payload["items"]]
+        self.asked.append(ids)
+        return _Res({"items": [{"id": i, "label": "reply", "confidence": 0.7, "reason": "x"} for i in ids]})
+
+
+def test_withheld_mail_cannot_starve_the_pass(tmp_path):
+    mails = [("old_ok", "ok@company.example", "Ok", "Following up", "Checking in.", 5, [], 0)]
+    mails += [(f"held{i}", f"h{i}@company.example", "H", f"Held {i}", "Checking in.", 0, [], 0) for i in range(30)]
+    store, ids = build_store(tmp_path / "starve.db", mails)
+    for i in range(30):
+        store.conn.execute("UPDATE messages SET screening_status='POTENTIAL_SPAM' WHERE id=?", (ids[f"held{i}"],))
+    store.conn.commit()
+    assert [int(r["id"]) for r in store.needs_candidates(8)] == [ids["old_ok"]]
+    store.close()
+
+
+def test_hosted_needs_pass_never_sends_unscreened_mail(tmp_path):
+    store, ids = _unsure_store(tmp_path, 3)
+    for k in ("odd1", "odd2"):
+        store.conn.execute("UPDATE messages SET screening_status='UNSCREENED' WHERE id=?", (ids[k],))
+    store.conn.commit()  # odd0 stays CONTENT (screened), odd1 and odd2 are unscreened
+    chain = _HostedChain()
+    res = run(needs_ai.run_needs_pass(store, settings(), chain))
+    assert res.status == "done" and chain.asked == [[ids["odd0"]]]
+    assert run(needs_ai.run_needs_pass(store, settings(), chain)).status == "idle"  # the other two keep waiting
+    # a model server of your own may read unscreened mail
+    with FakeAI() as ai:
+        ai.answer_with(_answer("reply", 0.7))
+        s = settings()
+        s.ai.local.base_url = ai.url + "/v1"
+        run(needs_ai.run_needs_pass(store, s))
+        assert sorted(describe(ai.requests[0]["body"])["ids"]) == sorted([ids["odd1"], ids["odd2"]])
+    store.close()
+
+
+def test_docstring_names_the_real_rule():
+    doc = needs_ai.__doc__
+    assert "UNSCREENED" in doc and "CONTENT" in doc and "hosted" in doc
+
+
+class _Bridge:
+    def __init__(self, category="FYI"):
+        self.calls = []
+        self.category = category
+
+    def is_up(self):
+        return True
+
+    async def embed(self, texts):
+        return []
+
+    async def chat_structured(self, messages, schema, schema_name="", **kw):
+        self.calls.append(schema_name)
+        if schema_name == "plan_decision":
+            return {"should_draft": True, "reason": "x"}
+        if schema_name == "classification":
+            return {"category": self.category, "priority": 1, "rationale": "x"}
+        return {"subject": "Re: x", "body": "Hello."}
+
+
+def _arrival_store(tmp_path, n, backend="hosted", cap=300):
+    from mailforge.db.store import register_sites
+
+    register_sites(["main"])
+    mails = [(f"arr{i}", f"a{i}@company.example", "A", f"Arrival {i}", "Checking in.", 0, [], 0) for i in range(n)]
+    store, ids = build_store(tmp_path / "arr.db", mails)
+    s = Settings(imap_accounts=[])
+    s.ai = AiSettings(backend=backend, features={"arrival_daily_cap": cap})
+    s.ai.local.base_url = "http://127.0.0.1:1/v1"
+    s.ai.local.model = "m"
+    return store, ids, s
+
+
+def _graph(store, s, bridge):
+    from mailforge.agent.graph import AgentGraph
+
+    return AgentGraph(store, s, bridge)
+
+
+def test_arrival_cap_default_is_300():
+    assert settings().ai.features.arrival_daily_cap == 300
+
+
+def test_arrival_cap_zero_means_no_model_call_and_mail_still_lands(tmp_path):
+    store, ids, s = _arrival_store(tmp_path, 3, cap=0)
+    bridge = _Bridge()
+    g = _graph(store, s, bridge)
+    for mid in ids.values():
+        run(g.process_message(mid))
+    assert bridge.calls == [] and store.ai_calls_today("arrival") == 0
+    for mid in ids.values():
+        assert label_of(store, mid)[0] in N.NEEDS  # labelled by rules
+        assert store.conn.execute("SELECT triage_state FROM messages WHERE id=?", (mid,)).fetchone()[0] == "new"
+        d = store.latest_draft_for_message(mid)
+        assert d["state"] == "DEFERRED_NO_LLM"  # parked, no draft text
+        assert not d["body"]
+    assert any("new-mail handling" in n for n in needs_ai.cap_notices(store, s))
+    # the once-a-minute resume does not pile up rows or calls while the cap holds
+    for mid in ids.values():
+        run(g.process_message(mid))
+    assert bridge.calls == []
+    assert store.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0] == 3
+    # startup queue: deferred mail is not queued again
+    assert store.unprocessed_message_ids() == []
+    store.close()
+
+
+def test_arrival_cap_n_counts_exactly_n_calls(tmp_path):
+    store, ids, s = _arrival_store(tmp_path, 4, cap=3)
+    bridge = _Bridge()
+    g = _graph(store, s, bridge)
+    for mid in ids.values():
+        run(g.process_message(mid))
+    assert len(bridge.calls) == 3 and store.ai_calls_today("arrival") == 3
+    assert bridge.calls == ["plan_decision", "classification", "plan_decision"]
+    assert any("new-mail handling" in n for n in needs_ai.cap_notices(store, s))
+    store.close()
+
+
+def test_arrival_cap_also_covers_the_draft_call(tmp_path):
+    store, ids, s = _arrival_store(tmp_path, 1, cap=2)
+    bridge = _Bridge("RESPOND")
+    run(_graph(store, s, bridge).process_message(next(iter(ids.values()))))
+    assert bridge.calls == ["plan_decision", "classification"] and store.ai_calls_today("arrival") == 2
+    store.close()
+
+
+def test_local_backend_is_never_counted_or_capped(tmp_path):
+    store, ids, s = _arrival_store(tmp_path, 2, backend="local", cap=0)
+    bridge = _Bridge()
+    g = _graph(store, s, bridge)
+    for mid in ids.values():
+        run(g.process_message(mid))
+    assert len(bridge.calls) == 4 and store.ai_calls_today("arrival") == 0
+    assert not any("new-mail handling" in n for n in needs_ai.cap_notices(store, s))
+    store.close()
