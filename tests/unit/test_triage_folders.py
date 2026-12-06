@@ -101,6 +101,33 @@ def test_restore_moves_confident_logs_and_lists_uncertain(store, tmp_path):
     assert F.undo_restore(ACCOUNT, log_path, opener=_opener(srv))["moved_back"] == 0
 
 
+def test_sender_marked_spam_waits_for_review_and_undo_leaves_it_untouched(store, tmp_path):
+    srv = FakeServer()
+    settings = Settings(imap_accounts=[ACCOUNT])
+    # A person once marked this sender as spam.
+    acc = store.conn.execute("SELECT id FROM accounts WHERE name='main'").fetchone()["id"]
+    old = store.insert_message(
+        account_id=acc, folder="INBOX", uid=900, message_id="<old@bank.example>", thread_id="t",
+        from_addr="alerts@bank.example", from_name="Bank", to_addrs="", cc_addrs="",  # scrub-check: allow
+        subject="Earlier mail", received_at="2026-10-01T00:00:00+00:00", raw_html=None,
+        sanitized_text="x", has_attachments=0, link_count=0, screening_status="CONTENT")
+    store.record_screening_feedback(old, "SPAM", learn_similar=True)
+    srv.add("Trash", raw_mail(**PAYMENT))
+    srv.add("Trash", raw_mail(**RECEIPT))
+    rep = F.scan_trash(store, ACCOUNT, opener=_opener(srv))
+    log_path = tmp_path / "restored.jsonl"
+    stats = F.restore_from_trash(store, settings, ACCOUNT, rep.finds, log_path=log_path,
+                                 threshold=CONFIDENT, opener=_opener(srv),
+                                 ingest=R.make_ingester(store, settings, ACCOUNT))
+    assert stats["moved"] == 1 and stats["review"] == 1
+    assert not srv.boxes.get("Payments")
+    back = F.undo_restore(ACCOUNT, log_path, opener=_opener(srv), store=store)
+    assert back["moved_back"] == 1
+    rows = store.conn.execute(
+        "SELECT found_in_trash, server_deleted_at FROM messages WHERE folder='Trash'").fetchall()
+    assert rows and all(r["found_in_trash"] == 1 and r["server_deleted_at"] for r in rows)
+
+
 def test_server_without_move_is_refused_not_copied(store, tmp_path):
     srv = FakeServer(caps=("IMAP4REV1", "UIDPLUS"))
     srv.add("Trash", raw_mail(**RECEIPT))

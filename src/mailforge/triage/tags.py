@@ -32,7 +32,7 @@ CONFIDENT = 0.8
 #: Hits below this are not stored at all.
 FLOOR = 0.45
 #: Bumped when the rules change; the backfill re-tags rows tagged by an older version.
-RULES_VERSION = 1
+RULES_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -232,6 +232,13 @@ _PROMO = _rx(
     r"\d+\s*%\s*off|\bsale\b|\bdeal(?:s)?\b|\bsave\s+(?:up\s+to|\$|\d)|\bcoupon\b|"
     r"\bdiscount\b|\bpromo(?:tion)?\b|\blimited\s+time\b|\bfree\s+shipping\b|\bshop\s+now\b|"
     r"\bwin\b|\bgiveaway\b|\bnew\s+arrivals\b|セール|クーポン|割引|キャンペーン|ポイント\d+倍|プレゼント"
+)
+#: Marketing about money features ("All your recurring payments in one
+#: place", "Track your receipts"): talks about payments, moves none.
+_MONEY_PITCH = _rx(
+    r"\b(?:all|manage|track|organi[sz]e|keep\s+track\s+of|simplify)\s+(?:all\s+)?"
+    r"(?:of\s+)?your\s+(?:\w+\s+){0,2}(?:payments?|receipts?|bills?|invoices?|subscriptions?)\b|"
+    r"\bin\s+one\s+place\b"
 )
 _NOREPLY = _rx(
     r"^(?:no-?reply|do-?not-?reply|donotreply|notifications?|notify|info|news|newsletter|"
@@ -452,7 +459,7 @@ def tag_message(
     forwarded = not re.match(_FWD, subj, re.I)
     bulk = bool(meta.get("list_unsubscribe") or meta.get("list_id")
                 or str(meta.get("precedence") or "").lower() in {"bulk", "list", "junk"})
-    promo = bool(_PROMO.search(subj))
+    promo = bool(_PROMO.search(subj) or _MONEY_PITCH.search(subj))
 
     for tag, rules in SUBJECT_RULES.items():
         for pattern, conf, why in rules:

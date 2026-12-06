@@ -289,6 +289,8 @@ class TrashFind:
     tags: dict[str, float] = field(default_factory=dict)
     reasons: dict[str, str] = field(default_factory=dict)
     in_store: str = ""  # "" | "live" | "local-trash" | "purged"
+    from_addr: str = ""
+    subject: str = ""
 
     def best(self) -> str:
         return max(self.tags, key=self.tags.get) if self.tags else ""
@@ -406,6 +408,8 @@ def scan_trash(store: Any, account: Any, *, opener: Callable[[Any], Any] | None 
                         tags={k: h.confidence for k, h in money.items()},
                         reasons={k: h.reason for k, h in money.items()},
                         in_store=_store_state(store, account_id, str(mid or "")),
+                        from_addr=str(msg.from_ or ""),
+                        subject=" ".join((msg.subject or "").split()),
                     ))
             if dates:
                 ordered = sorted(dates)
@@ -419,6 +423,26 @@ def _log_line(path: Path, record: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def _taught_spam(store: Any, account: Any) -> Callable[[TrashFind], bool]:
+    """``find -> True`` when a person marked that sender (or that exact
+    subject pattern) as spam in this mailbox's site."""
+    from ..security.inbound_screening import _learned_label
+
+    site = str(getattr(account, "site_id", "") or "main")
+    try:
+        examples = list(store.screening_examples(site))
+    except Exception:  # noqa: BLE001
+        examples = []
+
+    def check(f: TrashFind) -> bool:
+        if not examples or not f.from_addr:
+            return False
+        hit = _learned_label(examples, f.from_addr, f.subject)
+        return bool(hit and hit[0] == "SPAM")
+
+    return check
 
 
 def restore_from_trash(
@@ -444,10 +468,15 @@ def restore_from_trash(
     if not finds:
         return stats
     trash = finds[0].folder
+    taught_spam = _taught_spam(store, account)
     with (opener(account) if opener else _open(account)) as mailbox:
         dest_for = {}
         for f in finds:
             tag = f.confident_restore_tag(threshold)
+            # Mail from a sender you marked as spam is never moved on its own:
+            # it waits for review even when its subject looks like money.
+            if tag and taught_spam(f):
+                tag = ""
             mailbox.folder.set(trash)
             if not verify_uid(mailbox, f.uid, f.message_id):
                 stats["skipped"] += 1
@@ -509,9 +538,11 @@ def undo_restore(account: Any, log_path: Path, *, opener: Callable[[Any], Any] |
                                        "back_uid": back})
             if store is not None:
                 store.conn.execute(
-                    "UPDATE messages SET found_in_trash=1, folder=?, uid=? WHERE message_id=? "
+                    "UPDATE messages SET found_in_trash=1, folder=?, uid=?, "
+                    "server_deleted_at=COALESCE(server_deleted_at,?) WHERE message_id=? "
                     "AND folder=? AND uid=?",
                     (r["from_folder"], back if back is not None else -abs(int(uid)),
+                     datetime.now(timezone.utc).isoformat(),
                      r.get("message_id"), r["to_folder"], int(uid)),
                 )
                 store.conn.commit()

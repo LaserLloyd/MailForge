@@ -125,3 +125,15 @@ def test_search_aliases():
     assert T.tag_key("receipts") == "receipt" and T.tag_key("領収書") == "receipt"
     assert T.tag_key("taxes") == "tax" and T.tag_key("banana") is None
     assert len(T.MAIN_TAGS) == 6
+
+
+def test_marketing_about_payments_is_not_a_payment():
+    # A wallet's newsletter about its features names "recurring payments" but moves none.
+    r = T.tag_message(subject="All your recurring payments, found in one place",
+                      text="Sign up today to see every subscription.",
+                      from_addr="news@wallet.example", from_name="Wallet", header_meta=LIST)  # scrub-check: allow
+    assert r.hits.get("payment") is None or r.hits["payment"].confidence < T.CONFIDENT
+    # A real recurring charge still is one.
+    real = T.tag_message(subject="Your recurring payment of $9.99 was processed",
+                         text="Charged $9.99", from_addr="billing@app.example")  # scrub-check: allow
+    assert real.hits["payment"].confidence >= T.CONFIDENT
