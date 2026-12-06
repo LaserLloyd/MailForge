@@ -277,6 +277,13 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
 
         await tag_forever(store, bridge, settings, stop_event)
 
+    async def _needs() -> None:
+        """Labels (what each mail needs) and optional summaries: rules first, a model
+        only for the unsure rest, under daily caps."""
+        from .triage.needs_ai import run_forever as needs_forever
+
+        await needs_forever(store, settings, stop_event)
+
     def _start_background() -> None:
         for lst in listeners:
             lst.start()
@@ -295,6 +302,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         nicegui_app.on_startup(lambda: asyncio.create_task(_translator()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_mover()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_tagger()))
+        nicegui_app.on_startup(lambda: asyncio.create_task(_needs()))
 
         def _shutdown() -> None:
             stop_event.set()
@@ -319,6 +327,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     _translator(),
                     _mover(),
                     _tagger(),
+                    _needs(),
                 )
 
             asyncio.run(_headless())

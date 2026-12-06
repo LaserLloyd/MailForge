@@ -75,7 +75,18 @@ TRIAGE_COLUMNS = {
     "unsubscribe": "TEXT",
     "found_in_trash": "INTEGER NOT NULL DEFAULT 0",
     "move_target": "TEXT",
+    # S8: what the mail needs from its reader, who said so, and a model's one-line summary.
+    "needs": "TEXT",
+    "needs_source": "TEXT",
+    "needs_conf": "REAL",
+    "needs_reason": "TEXT",
+    "needs_asks": "INTEGER NOT NULL DEFAULT 0",
+    "summary": "TEXT",
+    "summary_asks": "INTEGER NOT NULL DEFAULT 0",
 }
+
+#: Draft states that count as "a draft is ready for you" on a list row.
+DRAFT_READY_STATES = ("DRAFT", "PENDING")
 
 #: Days of read mail that land in Later (not Done) when states are first introduced.
 MIGRATE_LATER_DAYS = 14
@@ -112,6 +123,7 @@ class TriageStoreMixin:
         self.conn.execute(
             "CREATE INDEX IF NOT EXISTS msg_triage_state ON messages(triage_state, received_at DESC)"
         )
+        self.conn.execute("CREATE INDEX IF NOT EXISTS msg_needs ON messages(needs)")
         self._init_fts()
         if self.triage_meta("states_migrated") is None:
             self.migrate_states()
@@ -394,6 +406,9 @@ class TriageStoreMixin:
                     "created_at=excluded.created_at",
                     (sender, tag, "add" if on else "remove", now),
                 )
+        from ..triage import needs as N
+
+        N.refresh_rule_needs(self, mid, commit=False)
         self.conn.commit()
 
     def tags_for(self, message_ids: Iterable[int]) -> dict[int, list[dict[str, Any]]]:
@@ -488,6 +503,9 @@ class TriageStoreMixin:
         self.conn.execute(
             "UPDATE messages SET tagged_version=? WHERE id=?", (T.RULES_VERSION, mid)
         )
+        from ..triage import needs as N
+
+        N.refresh_rule_needs(self, mid, commit=False)
         if result.uncertain():
             self.conn.execute(
                 "INSERT INTO tag_queue(message_id,status,attempts,updated_at) VALUES(?, 'pending', 0, ?) "
@@ -497,6 +515,152 @@ class TriageStoreMixin:
         if commit:
             self.conn.commit()
         return result
+
+    # ------------------------------------------------------------------ needs
+    def set_needs(
+        self, message_id: int, label: str, confidence: float, source: str, reason: str = "",
+        *, commit: bool = True,
+    ) -> bool:
+        """Store what a mail needs. A label from a lower source (rule < model <
+        agent < the person) never replaces one from a higher source. Returns
+        True when the label was written."""
+        from ..triage import needs as N
+
+        key = N.valid_label(label)
+        if key is None:
+            raise ValueError(f"unknown needs label {label!r}")
+        src = str(source or "rule")[:80]
+        mid = int(message_id)
+        row = self.conn.execute("SELECT needs, needs_source FROM messages WHERE id=?", (mid,)).fetchone()
+        if row is None:
+            return False
+        if row["needs"] and N.source_rank(row["needs_source"]) > N.source_rank(src):
+            return False
+        conf = max(0.0, min(float(confidence), 1.0))
+        if N.source_rank(src) == 1:
+            conf = min(conf, N.MODEL_MAX_CONFIDENCE)
+        self.conn.execute(
+            "UPDATE messages SET needs=?, needs_source=?, needs_conf=?, needs_reason=? WHERE id=?",
+            (key, src, conf, str(reason or "")[:200], mid),
+        )
+        if commit:
+            self.conn.commit()
+        return True
+
+    def needs_counts(self, state: str = "new", account_name: str | None = None) -> dict[str, int]:
+        """Mail per needs label (and ``ready``: a draft is waiting) in one state,
+        for the chips above the list. Mail with no stored label counts as FYI
+        until the backfill labels it."""
+        from .store import _INBOX_VISIBLE_SQL
+
+        sql = (
+            "SELECT COALESCE(m.needs,'fyi') AS n, COUNT(*) AS c FROM messages m "
+            "JOIN accounts a ON a.id=m.account_id WHERE m.purged_at IS NULL AND m.found_in_trash=0 "
+            f"AND m.archived=0 AND m.trashed=0 AND {_INBOX_VISIBLE_SQL} AND m.triage_state=? "
+        )
+        params: list[Any] = [state]
+        if account_name:
+            sql += "AND a.name=? "
+            params.append(account_name)
+        out = {k: 0 for k in ("reply", "pay", "file", "fyi", "junk")}
+        for r in self.conn.execute(sql + "GROUP BY COALESCE(m.needs,'fyi')", params):
+            if r["n"] in out:
+                out[str(r["n"])] = int(r["c"])
+        ph = ",".join("?" for _ in DRAFT_READY_STATES)
+        ready_sql = (
+            "SELECT COUNT(*) FROM messages m JOIN accounts a ON a.id=m.account_id WHERE "
+            "m.purged_at IS NULL AND m.found_in_trash=0 AND m.archived=0 AND m.trashed=0 "
+            f"AND {_INBOX_VISIBLE_SQL} AND m.triage_state=? "
+            + ("AND a.name=? " if account_name else "")
+            + f"AND (SELECT d.state FROM drafts d WHERE d.message_id=m.id ORDER BY d.id DESC LIMIT 1) IN ({ph})"
+        )
+        out["ready"] = int(self.conn.execute(
+            ready_sql, [state] + ([account_name] if account_name else []) + list(DRAFT_READY_STATES)
+        ).fetchone()[0])
+        return out
+
+    def ready_draft_for(self, message_id: int) -> Any | None:
+        """The newest draft of a mail when it is ready for the person to open."""
+        ph = ",".join("?" for _ in DRAFT_READY_STATES)
+        row = self.conn.execute(
+            "SELECT d.* FROM drafts d JOIN messages m ON m.id=d.message_id WHERE d.message_id=? "
+            "AND m.trashed=0 AND m.purged_at IS NULL ORDER BY d.id DESC LIMIT 1", (int(message_id),)
+        ).fetchone()
+        return row if row is not None and row["state"] in DRAFT_READY_STATES else None
+
+    # ---- model passes: the queue, the daily count, the one-line summary
+    def ai_calls_today(self, feature: str, today: str | None = None) -> int:
+        key = f"aicalls:{feature}:{today or datetime.now().date().isoformat()}"
+        value = self.triage_meta(key)
+        try:
+            return int(value or 0)
+        except ValueError:
+            return 0
+
+    def note_ai_calls(self, feature: str, count: int, today: str | None = None) -> int:
+        """Add ``count`` model requests to today's tally; older days are dropped."""
+        day = today or datetime.now().date().isoformat()
+        key = f"aicalls:{feature}:{day}"
+        self.conn.execute(
+            "INSERT INTO triage_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET "
+            "value=CAST(COALESCE(value,0) AS INTEGER)+?",
+            (key, str(int(count)), int(count)),
+        )
+        self.conn.execute(
+            "DELETE FROM triage_meta WHERE key LIKE ? AND key<?", (f"aicalls:{feature}:%", key)
+        )
+        self.conn.commit()
+        return self.ai_calls_today(feature, day)
+
+    def _model_candidates(self, where: str, limit: int) -> list[sqlite3.Row]:
+        from ..security.inbound_screening import ai_may_read
+        from .store import _INBOX_VISIBLE_SQL
+
+        rows = self.conn.execute(
+            "SELECT m.id, m.from_addr, m.subject, m.sanitized_text, m.screening_status, m.quarantined "
+            "FROM messages m WHERE m.purged_at IS NULL AND m.found_in_trash=0 AND m.archived=0 "
+            f"AND m.trashed=0 AND m.triage_state='new' AND m.quarantined=0 AND {_INBOX_VISIBLE_SQL} "
+            f"AND {where} ORDER BY datetime(m.received_at) DESC LIMIT ?",
+            (int(limit) * 3,),
+        ).fetchall()
+        out = [r for r in rows if not int(r["quarantined"] or 0) and ai_may_read(r["screening_status"])]
+        return out[: int(limit)]
+
+    def needs_candidates(self, limit: int = 8) -> list[sqlite3.Row]:
+        """New mail whose rule label is a guess and a model has not been asked
+        about it too often. Withheld, held and unscreened mail never qualifies."""
+        from ..triage import needs as N
+
+        return self._model_candidates(
+            f"m.needs_source='rule' AND m.needs_conf<{N.SURE} AND m.needs_asks<{N.MAX_ASKS}", limit
+        )
+
+    def summary_candidates(self, limit: int = 8) -> list[sqlite3.Row]:
+        """New mail worth a model summary: not junk, no extracted fact to show
+        instead, no summary yet."""
+        from ..triage import needs as N
+
+        return self._model_candidates(
+            "m.summary IS NULL AND m.summary_asks<" + str(N.MAX_ASKS)
+            + " AND COALESCE(m.needs,'fyi')!='junk' "
+            "AND NOT EXISTS (SELECT 1 FROM message_facts f WHERE f.message_id=m.id AND f.amount IS NOT NULL)",
+            limit,
+        )
+
+    def bump_asks(self, column: str, message_ids: Iterable[int]) -> None:
+        if column not in {"needs_asks", "summary_asks"}:
+            raise ValueError(column)
+        for mid in message_ids:
+            self.conn.execute(f"UPDATE messages SET {column}={column}+1 WHERE id=?", (int(mid),))
+        self.conn.commit()
+
+    def set_summary(self, message_id: int, summary: str) -> None:
+        from ..triage import needs as N
+
+        text = N.clean_line(summary, 140)
+        if text:
+            self.conn.execute("UPDATE messages SET summary=? WHERE id=?", (text, int(message_id)))
+            self.conn.commit()
 
     def on_ingested(self, message_id: int) -> None:
         """Everything triage needs once a message and its attachments are stored:

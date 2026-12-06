@@ -525,6 +525,8 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         tag: str = "",
         page: str = "",
         sort: str = "",
+        needs: str = "",
+        ready: str = "",
         token: str | None = None,
     ) -> None:
         if not _gate(token):
@@ -547,13 +549,20 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
                 tag=tag,
                 page=max(0, _int_or_none(page) or 0),
                 sort=sort,
+                needs=needs,
+                ready=ready,
             )
 
     @ui.page("/mail/{message_id}")
-    def _mail_detail(message_id: int, token: str | None = None) -> None:
+    def _mail_detail(message_id: int, draft: str = "", token: str | None = None) -> None:
         if not _gate(token):
             _denied()
             return
+        if draft == "open":  # the "Draft ready" chip: straight into the draft when there is one
+            target = mail_page.draft_open_target(store, message_id)
+            if target:
+                ui.navigate.to(target)
+                return
         with theme.shell("mail", "Message", bridge, store, max_width=1120):
             mail_page.render_detail(store, settings, message_id, bridge)
 

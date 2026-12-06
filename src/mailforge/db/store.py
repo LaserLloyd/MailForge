@@ -769,6 +769,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
         id_in: Iterable[int] | None = None,
         any_place: bool = False,
         everywhere: bool = False,
+        needs: str | None = None,
+        draft_ready_only: bool = False,
     ) -> list[sqlite3.Row]:
         """Received messages for the Mail page, newest first, joined with the
         account label. Optional account filter + substring search over
@@ -795,7 +797,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
             "m.thread_id, a.name AS account_name, a.username AS account_username, "
             "a.site_id AS site_id, c.category, c.priority, c.rationale, "
             "c.injection_risk, d.id AS draft_id, d.state AS draft_state, "
-            "m.triage_state, m.preview, m.found_in_trash, m.unsubscribe "
+            "m.triage_state, m.preview, m.found_in_trash, m.unsubscribe, "
+            "m.needs, m.needs_source, m.needs_conf, m.needs_reason, m.summary "
             "FROM messages m LEFT JOIN accounts a ON a.id = m.account_id "
             "LEFT JOIN classifications c ON c.message_id = m.id "
             "LEFT JOIN drafts d ON d.id = ("
@@ -821,6 +824,11 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
         if triage_state:
             sql += " AND m.triage_state=?"
             params.append(str(triage_state))
+        if needs:
+            sql += " AND COALESCE(m.needs,'fyi')=?"
+            params.append(str(needs))
+        if draft_ready_only:
+            sql += " AND d.state IN ('DRAFT','PENDING')"
         if triage_tag:
             sql += (" AND m.id IN (SELECT message_id FROM message_tags WHERE tag=? AND removed=0 "
                     "AND (confidence>=0.6 OR source IN ('user','sender_rule')))")

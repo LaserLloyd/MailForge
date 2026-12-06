@@ -17,6 +17,7 @@ from ...triage.tags import tag_key
 from .. import links as links_ui
 from .. import markdown as markdown_ui
 from .. import presend, theme
+from ...db.triage_store import DRAFT_READY_STATES
 from . import assistant
 
 log = logging.getLogger(__name__)
@@ -1002,6 +1003,8 @@ def render(
     tag: str = "",
     page: int = 0,
     sort: str = "",
+    needs: str = "",
+    ready: str = "",
 ) -> None:
     """The mail list: view tabs and tag chips, search, rows with one-tap
     actions, a selection bar, Undo, and the reading pane."""
@@ -1044,8 +1047,12 @@ def render(
     else:
         filter, tag, _select_value = resolve_view(filter, tag, tag_counts)
     order = "newest" if sort == "newest" else "relevance"
+    from ...triage import needs as N
+
+    needs = needs if needs in N.NEEDS else ""
+    ready = "1" if str(ready) in {"1", "true", "yes"} else ""
     filters = {"account": account, "q": q, "filter": filter, "tag": tag,
-               "sort": sort if q else ""}
+               "sort": sort if q else "", "needs": needs, "ready": ready}
     if page:
         filters["page"] = str(page)
     picks = A.picks(getattr(getattr(settings, "tagging", None), "quick_picks", None))
@@ -1121,7 +1128,22 @@ def render(
                 on_change=lambda e: _go(account=str(e.value or "")),
             ).props('dense outlined aria-label="Mailbox"').classes("w-48 bb-toolbar-grow")
 
+    needs_state = filter if filter in {"new", "later", "done"} else "new"
+    try:
+        needs_counts = store.needs_counts(needs_state, account or None)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        needs_counts = {}
+    try:
+        from ...triage import needs_ai
+
+        cap_notes = needs_ai.cap_notices(store, settings)
+    except Exception:  # noqa: BLE001 - a quiet note must never block the inbox
+        cap_notes = []
     TV.view_tabs(
+        needs_counts=needs_counts,
+        current_needs=needs,
+        current_ready=bool(ready),
+        cap_notes=cap_notes,
         current=filter if not q else "",
         current_tag=tag,
         state_counts=state_counts,
@@ -1139,6 +1161,7 @@ def render(
 
     def _fetch(id_in: list[int] | None = None) -> list[Any]:
         common: dict[str, Any] = {"account_name": account or None, "id_in": id_in}
+        narrow: dict[str, Any] = {"needs": needs or None, "draft_ready_only": bool(ready)}
         if q:
             ids = search_result.ids if id_in is None else [i for i in search_result.ids if i in id_in]
             got = {int(_value(r, "id")): r for r in store.list_received(  # type: ignore[attr-defined]
@@ -1156,10 +1179,11 @@ def render(
                 limit=page_size, offset=page * page_size, triage_tag=triage_tag,
                 include_spam=True, any_place=filter not in {"archived", "trash"},
                 archived_only=filter == "archived", trashed_only=filter == "trash",
-                triage_state=filter if filter in {"new", "later", "done"} else None, **common))
+                triage_state=filter if filter in {"new", "later", "done"} else None,
+                **narrow, **common))
         if filter in {"new", "later", "done"}:
             return list(store.list_received(  # type: ignore[attr-defined]
-                limit=page_size, offset=page * page_size, triage_state=filter, **common))
+                limit=page_size, offset=page * page_size, triage_state=filter, **narrow, **common))
         return list(
             store.list_received(  # type: ignore[attr-defined]
                 limit=page_size,
@@ -1178,6 +1202,7 @@ def render(
                 message_tag=tag or None,
                 archived_only=filter == "archived",
                 trashed_only=filter == "trash",
+                **narrow,
                 **common,
             )
         )
@@ -1270,6 +1295,10 @@ def render(
         mid: [t for t in ts if float(t["confidence"]) >= 0.6 or t["source"] in {"user", "sender_rule"}]
         for mid, ts in tag_map.items()
     }
+    try:
+        fact_map = store.facts_for(visible_ids)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        fact_map = {}
     selection = RangeSelection(visible_ids)
     neighbors: tuple[int | None, int | None] = (None, None)
     if message_id is not None and int(message_id) in visible_ids:
@@ -1697,9 +1726,13 @@ def render(
                         ui.label(day).classes("mf-day")
                         last_day = day
                 tags = tag_map.get(row_id, [])
+                row_needs = N.effective(row, tags)
                 el, box, dot = TV.mail_row(
                     row,
                     tags,
+                    needs=row_needs,
+                    line=N.row_line(row, row_needs[0], fact_map.get(row_id), [t["tag"] for t in tags]),
+                    draft_ready=str(_value(row, "draft_state", "") or "") in DRAFT_READY_STATES,
                     href=_message_url(row_id, **filters),
                     selected=message_id == row_id,
                     show_account=multi_account,
@@ -1910,6 +1943,29 @@ def _reader_triage(
                 "to send. Nothing is sent by itself.")
 
     @ui.refreshable
+    def _needs_row() -> None:
+        from ...triage import needs as N
+
+        row = store.conn.execute(
+            "SELECT needs, needs_source, needs_conf, needs_reason, subject, sanitized_text FROM messages WHERE id=?",
+            (int(message_id),)).fetchone()
+        label, source, conf, why = N.effective(row, store.tags_for([int(message_id)]).get(int(message_id), []))
+        with ui.row().classes("w-full items-center mf-needsbar").props('data-reader-needs="1"'):
+            ui.label("Needs").classes("mf-legend")
+            for key in N.NEEDS:
+                def _pick(k: str = key) -> None:
+                    store.set_needs(int(message_id), k, 1.0, "user", "set by you")
+                    _needs_row.refresh()
+
+                on = key == label
+                ui.button(N.LABELS[key], on_click=_pick).props(
+                    "flat no-caps dense" + (' aria-selected="true"' if on else "")).classes(
+                    "mf-tab" + (" mf-tab--on" if on else "")).tooltip(N.HINTS[key])
+            ui.label(f"{N.source_text(source, conf)}. {why}".strip()).classes("mf-legend")
+
+    _needs_row()
+
+    @ui.refreshable
     def _tags() -> None:
         try:
             current = store.tags_for([int(message_id)]).get(int(message_id), [])
@@ -2088,6 +2144,16 @@ def _empty_pane() -> None:
         ui.label("On a phone or narrow window, the message opens full screen.").style(
             "color: var(--text-secondary)"
         )
+
+
+def draft_open_target(store: Any, message_id: int) -> str | None:
+    """Where the "Draft ready" chip leads: the editor of the mail's ready draft,
+    or None (no ready draft): then the mail opens as usual."""
+    try:
+        draft = store.ready_draft_for(int(message_id))
+    except Exception:  # noqa: BLE001
+        return None
+    return f"/detail/{int(draft['id'])}" if draft is not None else None
 
 
 def render_detail(

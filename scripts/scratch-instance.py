@@ -242,6 +242,26 @@ def cmd_run(args) -> int:
             imap_host="127.0.0.1", imap_port=imap.port, imap_secret=MAILBOX_PASSWORD,
             auth_method="password", smtp_host="127.0.0.1", smtp_port=sink.port,
             smtp_starttls=False)
+    ai_fake = None
+    if args.ai:
+        from _fakeai import FakeAI, describe
+
+        def _respond(body):
+            d = describe(body)
+            if d["task"] == "summary":
+                return {"items": [{"id": i, "summary": f"Scratch summary of mail {i}."} for i in d["ids"]]}
+            if d["task"] == "needs":
+                return {"items": [{"id": i, "label": "reply", "confidence": 0.7, "reason": "scratch model"}
+                                  for i in d["ids"]]}
+            return json.loads(_MODEL_REPLY)
+
+        ai_fake = FakeAI().__enter__()
+        ai_fake.answer_with(_respond, home / "model-requests.jsonl")
+        from mailforge.config import AiSettings
+
+        settings.ai = AiSettings(backend="local")
+        settings.ai.local.base_url = ai_fake.url + "/v1"
+        settings.ai.local.model = "scratch-model"
     if args.keep:
         # A kept home still points at the previous run's fake servers (new ports now), and
         # the in-memory keyring is empty again: restore both for the fixture mailbox.
@@ -282,7 +302,8 @@ def cmd_run(args) -> int:
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
-        for fn in (imap.stop, sink.stop, lambda: model.__exit__(None, None, None)):
+        for fn in (imap.stop, sink.stop, lambda: model.__exit__(None, None, None),
+                   lambda: ai_fake and ai_fake.__exit__(None, None, None)):
             try:
                 fn()
             except Exception:  # noqa: BLE001
@@ -330,6 +351,8 @@ def cmd_start(args) -> int:
         argv.append("--no-mailbox")
     if keep:
         argv.append("--keep")
+    if args.ai:
+        argv.append("--ai")
     for name in args.allowed_host or []:
         argv += ["--allowed-host", name]
     # A clean environment for the service: nothing from a calling test run (NiceGUI
@@ -404,6 +427,9 @@ def main(argv=None) -> int:
                     help="leave the mailbox out (add it in Settings: host/port/user below)")
     ap.add_argument("--keep", action="store_true",
                     help="start/run: reuse the existing scratch home instead of wiping it")
+    ap.add_argument("--ai", action="store_true",
+                    help="start/run: set the AI level to Local and point it at a fake model that answers "
+                         "needs and summary requests; every request is logged to <home>/model-requests.jsonl")
     ap.add_argument("--allowed-host", action="append", default=[], metavar="HOST[:PORT]",
                     help="start/run: an extra Host name the UI answers, as behind a reverse "
                          "proxy (repeat); the agent API refuses it")

@@ -15,6 +15,7 @@ from typing import Any, Callable
 from nicegui import ui
 
 from ..triage import actions as A
+from ..triage import needs as N
 from ..triage.tags import MAIN_TAGS, MONEY_TAGS, TAGS
 
 #: Views shown as tabs, in order.
@@ -125,9 +126,14 @@ def view_tabs(
     url: Callable[..., str],
     legacy_tags: dict[str, str] | None = None,
     agents_changed: int = 0,
+    needs_counts: dict[str, int] | None = None,
+    current_needs: str = "",
+    current_ready: bool = False,
+    cap_notes: list[str] | None = None,
 ) -> None:
-    """Views as tabs (New · Later · Done · Saved · Spam · Trash), then the main
-    tag chips with counts, then "More" for every other tag and older view."""
+    """Views as tabs (New · Later · Done · Saved · Spam · Trash), then what the
+    mail needs (Reply · Pay · File · FYI · Junk · Draft ready) with counts, then
+    "More filters" for the tags and the older views."""
     with ui.row().classes("w-full items-center mf-tabs").props('role="tablist"'):
         for key, label, hint in STATE_TABS:
             on = current == key and not current_tag
@@ -156,30 +162,46 @@ def view_tabs(
                 ui.label("Changed by agents")
                 ui.html(f'<span class="mf-count">{int(agents_changed)}</span>')
             b.tooltip("Mail an agent moved out of New in the last 7 days, wherever it is now")
-    with ui.row().classes("w-full items-center mf-tabs"):
-        for key in MAIN_TAGS:
-            n = int(tag_totals.get(key, 0))
-            on = current_tag == TAG_PREFIX + key
+    counts = needs_counts or {}
+    with ui.row().classes("w-full items-center mf-tabs").props('data-needs-bar="1"'):
+        ui.label("Needs").classes("mf-legend").style("flex-shrink: 0")
+        for key in N.NEEDS:
+            on = current_needs == key
             with ui.button(
-                on_click=lambda k=key, o=on: ui.navigate.to(
-                    url(tag="" if o else TAG_PREFIX + k, filter="new" if o else "all"))
-            ).props("flat no-caps dense").classes("mf-tab" + (" mf-tab--on" if on else "")) as b:
-                ui.label(TAGS[key].label)
-                ui.html(f'<span class="mf-count">{n}</span>')
-            b.tooltip(TAGS[key].description)
-        with ui.button("More", icon="expand_more").props("flat no-caps dense").classes("mf-tab"):
+                on_click=lambda k=key, o=on: ui.navigate.to(url(needs="" if o else k, ready="", tag=""))
+            ).props("flat no-caps dense" + (' aria-selected="true"' if on else "")).classes(
+                "mf-tab" + (" mf-tab--on" if on else "")
+            ).props(f'data-needs="{key}"') as b:
+                ui.label(N.LABELS[key])
+                ui.html(f'<span class="mf-count">{int(counts.get(key, 0))}</span>')
+            b.tooltip(N.HINTS[key])
+        with ui.button(
+            on_click=lambda o=current_ready: ui.navigate.to(url(ready="" if o else "1", needs="", tag=""))
+        ).props("flat no-caps dense" + (' aria-selected="true"' if current_ready else "")).classes(
+            "mf-tab" + (" mf-tab--on" if current_ready else "")
+        ).props('data-needs="ready"') as b:
+            ui.label("Draft ready")
+            ui.html(f'<span class="mf-count">{int(counts.get("ready", 0))}</span>')
+        b.tooltip("Mail with a reply already drafted for you; open it to edit and send")
+        with ui.button("More filters", icon="expand_more").props("flat no-caps dense").classes("mf-tab"):
             with ui.menu():
+                for key in MAIN_TAGS:
+                    n = int(tag_totals.get(key, 0))
+                    ui.menu_item(f"{TAGS[key].label} ({n})", on_click=lambda k=key: ui.navigate.to(
+                        url(tag=TAG_PREFIX + k, filter="all", needs="", ready="")))
                 for key, tag in TAGS.items():
                     if key in MAIN_TAGS:
                         continue
                     n = int(tag_totals.get(key, 0))
                     ui.menu_item(f"{tag.label} ({n})", on_click=lambda k=key: ui.navigate.to(
-                        url(tag=TAG_PREFIX + k, filter="all")))
+                        url(tag=TAG_PREFIX + k, filter="all", needs="", ready="")))
                 ui.separator()
                 for key, label in (legacy_tags or {}).items():
                     ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(tag=k, filter="all")))
                 for key, label in MORE_VIEWS:
                     ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(filter=k, tag="")))
+    for note in cap_notes or ():
+        ui.label(note).classes("mf-capnote")
     ui.label(LEGEND).classes("mf-legend")
 
 
@@ -247,8 +269,15 @@ def mail_row(
     time_text: str = "",
     copy_address: Callable[..., Any] | None = None,
     agent_label: str = "",
+    needs: tuple[str, str, float, str] | None = None,
+    line: str = "",
+    draft_ready: bool = False,
 ) -> tuple[Any, Any, Any]:
-    """One message row. Returns ``(row element, checkbox, dot)``."""
+    """One message row. Returns ``(row element, checkbox, dot)``.
+
+    ``needs`` = (label key, source, confidence, reason); ``line`` is the one
+    "why" line under the subject; ``draft_ready`` adds the Draft ready chip that
+    opens the mail straight into its draft."""
     mid = int(_v(row, "id"))
     is_new = _v(row, "triage_state") == "new"
     with ui.element("div").classes("bb-row w-full" + (" bb-row--selected" if selected else "")).on(
@@ -282,16 +311,34 @@ def mail_row(
                 if not int(_v(row, "quarantined", 0) or 0):
                     if snippet_html:
                         ui.html(f'<div class="mf-preview mf-snip">{snippet_html}</div>')
+                    elif line:
+                        ui.label(line).classes("mf-line").props('data-row-line="1"')
                     else:
                         text = str(_v(row, "preview") or "")
                         if text:
                             ui.label(text).classes("mf-preview")
+                elif line:
+                    ui.label(line).classes("mf-line").props('data-row-line="1"')
                 with ui.row().classes("items-center").style("gap: 4px; flex-wrap: wrap"):
                     if show_account:
                         ui.html(
                             '<span class="mf-acct" title="Mailbox it arrived in">'
                             f'@ {escape(str(_v(row, "account_name") or ""))}</span>')
+                    if needs is not None:
+                        key, source, conf, why = needs
+                        tip = f"{N.LABELS[key]}: {N.HINTS[key]} ({N.source_text(source, conf)}). {why}".strip()
+                        ui.html(f'<span class="mf-chip mf-needs mf-needs--{key}" data-needs-chip="{key}" '
+                                f'title="{escape(tip)}">{escape(N.LABELS[key])}</span>')
+                    if draft_ready:
+                        # a real link; the row's own click must not also fire (the page
+                        # sanitiser drops inline handlers, so the stop is a client-side handler)
+                        link = ui.link("Draft ready", f"/mail/{mid}?draft=open").classes(
+                            "mf-chip mf-chip--draft").props('data-draft-ready="1"')
+                        link.on("click", js_handler="event => event.stopPropagation()")
+                        link.tooltip("A reply is drafted for you: open it to edit and send")
                     for label, cls, tip in row_chips(tags, row, rule_label):
+                        if needs is not None and needs[0] == "pay" and label == TAGS["invoice"].label:
+                            continue  # the Pay chip says it already
                         ui.html(f'<span class="{cls}" title="{escape(tip)}">{escape(label)}</span>')
                     if agent_label:
                         ui.html(f'<span class="mf-chip mf-chip--agent" data-agent-chip="1" '
