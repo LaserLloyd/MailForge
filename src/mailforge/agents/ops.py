@@ -449,7 +449,7 @@ def _notspam(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     """Take back this agent's OWN spam/issue mark (an Undo of that mark). An
     agent cannot clear a screening result it did not set: that would unlock
     a body screening withheld."""
-    from .undo import undo_action
+    from .undo import UndoFailed, undo_action
 
     results: list[dict[str, Any]] = []
     for mid in _need_ids(p):
@@ -471,8 +471,13 @@ def _notspam(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         try:
             undo_action(ctx.store, ctx.settings, int(mark["id"]), by=ctx.actor,
                         agent_id=ctx.agent_id)
-        except OpConflict as e:
+        except (OpConflict, OpInputError, UndoFailed, LookupError) as e:
+            # Per id: the ids taken back before this one stay reported as done.
             results.append({"id": mid, "reason": str(e)})
+            continue
+        except PermissionError:
+            results.append({"id": mid, "reason": "this agent no longer holds the mark_spam "
+                                                 "capability for that"})
             continue
         results.append({"id": mid, "ok": True})
     ctx.message_ids = [r["id"] for r in results if r.get("ok")]

@@ -317,3 +317,34 @@ def test_l6_revoked_grant_means_no_undo_but_owner_undo_works(tmp_path):
         assert store.get_message(mid)["archived"] == 1
         owner_undo(store, s, out["action_id"])
         assert store.get_message(mid)["archived"] == 0
+
+
+# ---------------------------------------------------------------- L7
+def test_l7_notspam_reports_each_id_truthfully(tmp_path, monkeypatch):
+    from mailforge.agents import undo as undo_mod
+
+    s = settings()
+    with open_store(tmp_path / "l7.db") as store:
+        m1 = inbound(store, uid=1)
+        m2 = inbound(store, uid=2)
+        key = agent(store, "bot", {"sales": ["mark_spam"]})
+        ok(store, s, key, "flag", "sales", {"id": m1, "label": "POTENTIAL_SPAM"})
+        ok(store, s, key, "flag", "sales", {"id": m2, "label": "POTENTIAL_SPAM"})
+        real = undo_mod.undo_action
+        calls = []
+
+        def flaky(st, se, action_id, **k):
+            calls.append(action_id)
+            if len(calls) == 2:
+                raise undo_mod.UndoFailed("simulated")
+            return real(st, se, action_id, **k)
+
+        monkeypatch.setattr(undo_mod, "undo_action", flaky)
+        out = ok(store, s, key, "notspam", "sales", {"ids": [m1, m2]})
+        assert out["data"]["changed"] == [m1]
+        assert [r["id"] for r in out["data"]["refused"]] == [m2]
+        assert store.get_message(m1)["screening_status"] == "UNSCREENED"
+        assert store.get_message(m2)["screening_status"] == "POTENTIAL_SPAM"
+        last = store.conn.execute("SELECT outcome, message_ids FROM agent_actions "
+                                  "WHERE op='notspam'").fetchone()
+        assert last["outcome"] == "ok" and json.loads(last["message_ids"]) == [m1]
