@@ -89,3 +89,56 @@ def test_m2_failed_move_back_is_recorded_as_error(tmp_path):
                                   "ORDER BY id DESC").fetchone()
         assert last["outcome"] == "error" and "move back" in last["reason"]
         assert json.loads(last["after_json"])["undo_of"] == aid
+
+
+# ---------------------------------------------------------------- M3 / L5
+def test_m3_agent_spam_flag_leaves_drafts_and_flags_alone(tmp_path):
+    s = settings()
+    with open_store(tmp_path / "m3.db") as store:
+        mid = inbound(store)
+        key = agent(store, "bot", {"sales": ["mark_spam", "draft_reply"]})
+        made = ok(store, s, key, "reply", "sales", {"message_id": mid, "body": "Thanks, noted."})
+        did = made["data"]["draft_id"]
+        before = store.get_draft(did)
+        assert before["state"] in ("PENDING", "BLOCKED", "DEFERRED_NO_LLM")
+        ok(store, s, key, "flag", "sales", {"id": mid, "label": "POTENTIAL_SPAM"})
+        after = store.get_draft(did)
+        assert after["state"] == before["state"]
+        assert after["guardrail_flags"] == before["guardrail_flags"]
+        # a human mark still rejects the open draft
+        m2 = inbound(store, uid=2)
+        d2 = ok(store, s, key, "reply", "sales", {"message_id": m2, "body": "Thanks."})
+        store.record_screening_feedback(m2, "POTENTIAL_SPAM", actor="user")
+        assert store.get_draft(d2["data"]["draft_id"])["state"] == "REJECTED"
+
+
+def test_l5_agent_flag_is_agent_sourced(tmp_path):
+    s = settings()
+    with open_store(tmp_path / "l5.db") as store:
+        mid = inbound(store)
+        key = agent(store, "bot", {"sales": ["mark_spam"]})
+        ok(store, s, key, "flag", "sales", {"id": mid, "label": "POTENTIAL_SPAM"})
+        row = store.get_message(mid)
+        assert row["screening_source"] == "AGENT"
+        assert "agent" in row["screening_reason"] and "human" not in row["screening_reason"]
+        # not a human decision: another agent may still flag it, a rescreen never rewrites it
+        from mailforge.rescreen import REWRITABLE_SOURCES
+        assert "AGENT" not in REWRITABLE_SOURCES
+        # and the owner's own mark afterwards is USER again
+        store.record_screening_feedback(mid, "POTENTIAL_SPAM", actor="user")
+        assert store.get_message(mid)["screening_source"] == "USER"
+
+
+# ---------------------------------------------------------------- M4
+def test_m4_rule_tag_replaces_agent_tag_at_higher_confidence(tmp_path):
+    from mailforge.triage.taxes import tax_year
+
+    s = settings()
+    with open_store(tmp_path / "m4.db") as store:
+        mid = inbound(store, received="2026-03-02T00:00:00+00:00")
+        key = agent(store, "bot", {"sales": ["tag"]})
+        ok(store, s, key, "tag", "sales", {"ids": [mid], "add": ["receipt"], "confidence": 0.79})
+        store.write_auto_tags(mid, [("receipt", 0.7, "rule")], source="rule")
+        t = {x["tag"]: x for x in store.tags_for([mid])[mid]}
+        assert t["receipt"]["source"] == "rule"
+        assert [r.id for r in tax_year(store, 2026).rows] == [mid]

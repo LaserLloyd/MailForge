@@ -199,7 +199,7 @@ def rescreen(
             mid = int(row["id"])
             conn.execute(
                 "UPDATE messages SET screening_status=?,screening_reason=?,screening_source=? "
-                "WHERE id=? AND COALESCE(screening_source,'AUTO_POLICY') NOT IN ('USER','LLM')",
+                "WHERE id=? AND COALESCE(screening_source,'AUTO_POLICY') NOT IN ('USER','LLM','AGENT')",
                 (result.status, result.reason[:500], result.source[:40], mid),
             )
             if result.category:

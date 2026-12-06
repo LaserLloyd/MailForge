@@ -234,7 +234,8 @@ def _render_row(
                     source = str(_value(row, "screening_source", "") or "")
                     if source:
                         theme.badge(
-                            "you taught this" if source in {"USER", "LEARNED"} else "auto rule"
+                            "you taught this" if source in {"USER", "LEARNED"}
+                            else "an agent's call" if source == "AGENT" else "auto rule"
                         )
                     account_name = str(_value(row, "account_name", "") or "")
                     if account_name:

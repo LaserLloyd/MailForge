@@ -339,9 +339,14 @@ class TriageStoreMixin:
             if tag in human or rules.get(tag) == "remove":
                 continue
             existing = self.conn.execute(
-                "SELECT confidence FROM message_tags WHERE message_id=? AND tag=?", (mid, tag)
+                "SELECT confidence, source FROM message_tags WHERE message_id=? AND tag=?",
+                (mid, tag),
             ).fetchone()
-            if existing is not None and float(existing["confidence"]) >= float(confidence):
+            # An agent's tag (capped at 0.79, never counted by Taxes) must not
+            # block a rule's tag; a rule or the owner's tag outranks it.
+            agent_row = existing is not None and str(existing["source"] or "").startswith("agent:")
+            if (existing is not None and float(existing["confidence"]) >= float(confidence)
+                    and not (agent_row and not source.startswith("agent:"))):
                 continue
             self.conn.execute(
                 "INSERT INTO message_tags(message_id,tag,confidence,source,reason,removed,created_at) "

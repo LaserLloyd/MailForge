@@ -80,6 +80,7 @@ _SQL = (
     "f.id AS fb_id, f.label AS fb_label "
     "FROM messages m JOIN accounts a ON a.id=m.account_id "
     "LEFT JOIN message_screening_feedback f ON f.message_id=m.id "
+    "AND COALESCE(f.actor,'') NOT LIKE 'agent:%' "
     "WHERE f.id IS NOT NULL OR COALESCE(m.screening_source,'')='USER' "
     "ORDER BY m.received_at DESC, m.id DESC"
 )

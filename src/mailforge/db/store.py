@@ -1257,11 +1257,13 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
         ).fetchone()
         if row is None:
             raise ValueError("message does not exist")
+        by_agent = str(actor or "").startswith("agent:")
+        who = "an agent" if by_agent else "a human"
         reason = {
-            "CONTENT": "confirmed content-related by a human",
-            "SPAM": "confirmed spam by a human",
-            "POTENTIAL_SPAM": "flagged for potential-spam review by a human",
-            "POTENTIAL_ISSUE": "flagged for potential-issue review by a human",
+            "CONTENT": f"confirmed content-related by {who}",
+            "SPAM": f"confirmed spam by {who}",
+            "POTENTIAL_SPAM": f"flagged for potential-spam review by {who}",
+            "POTENTIAL_ISSUE": f"flagged for potential-issue review by {who}",
         }[normalized]
         now = _now()
         try:
@@ -1286,8 +1288,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
             # mark never makes it eligible for the immediate purge.
             self.conn.execute(
                 "UPDATE messages SET screening_status=?,screening_reason=?,"
-                "screening_source='USER',spam_actor=? WHERE id=?",
-                (normalized, reason,
+                "screening_source=?,spam_actor=? WHERE id=?",
+                (normalized, reason, "AGENT" if by_agent else "USER",
                  None if normalized == "CONTENT" else str(actor or "user")[:80],
                  int(message_id)),
             )
@@ -1306,18 +1308,13 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
                     "WHERE message_id=? AND tag='spam'",
                     (int(message_id),),
                 )
-            if normalized != "CONTENT":
-                # An agent's flag must not kill a reply the owner has started
-                # (state DRAFT); only a human mark does.
-                open_states = (
-                    "'PENDING','BLOCKED','DEFERRED_NO_LLM'"
-                    if str(actor or "").startswith("agent:")
-                    else "'DRAFT','PENDING','BLOCKED','DEFERRED_NO_LLM'"
-                )
+            # An agent's flag never touches a draft (neither rejects it nor
+            # rewrites its guardrail_flags): only a human mark rejects open drafts.
+            if normalized != "CONTENT" and not by_agent:
                 self.conn.execute(
                     "UPDATE drafts SET state='REJECTED',updated_at=?,"
                     "guardrail_flags=? "
-                    f"WHERE message_id=? AND state IN ({open_states})",
+                    "WHERE message_id=? AND state IN ('DRAFT','PENDING','BLOCKED','DEFERRED_NO_LLM')",
                     (
                         now,
                         json.dumps({"reason": "human_screening", "status": normalized}),
