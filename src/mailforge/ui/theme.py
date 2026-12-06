@@ -507,7 +507,7 @@ a { color: var(--text-link); }
   background: var(--surface-1); border: 1px solid var(--accent); border-radius: var(--radius-md); }
 .mf-undo { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3000;
   background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: var(--radius-md);
-  padding: 8px 10px 8px 14px; gap: 10px; max-width: 94vw; }
+  padding: 8px 10px 8px 14px; gap: 10px; width: max-content; max-width: 94vw; flex-wrap: nowrap; }
 .mf-legend { font-size: 11.5px; color: var(--text-tertiary); }
 .mf-frame { width: 100%; height: min(72vh, 900px); border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--surface-2); }

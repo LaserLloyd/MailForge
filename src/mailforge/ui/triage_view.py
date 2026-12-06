@@ -171,8 +171,7 @@ def view_tabs(
                     ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(tag=k, filter="all")))
                 for key, label in MORE_VIEWS:
                     ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(filter=k, tag="")))
-        ui.space()
-        ui.label(LEGEND).classes("mf-legend")
+    ui.label(LEGEND).classes("mf-legend")
 
 
 # --------------------------------------------------------------------------- #
@@ -314,9 +313,9 @@ class UndoBar:
         self.on_undo = on_undo
         self.action_id = 0
         self._timer: Any = None
-        with ui.row().classes("mf-undo items-center no-wrap").props(
+        with ui.row().classes("mf-undo items-center").props(
             'role="status" aria-live="polite"') as self.el:
-            self.label = ui.label("").style("font-size: 13px")
+            self.label = ui.label("").style("font-size: 13px; flex: 1 1 auto; min-width: 0")
             ui.button("Undo", icon="undo", on_click=self._undo).props(
                 "unelevated no-caps dense color=primary").classes("mf-act")
             ui.button(icon="close", on_click=self.hide).props("flat round dense").tooltip("Dismiss")
