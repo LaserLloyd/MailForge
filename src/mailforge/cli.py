@@ -955,9 +955,9 @@ def health_command(
     import urllib.error
     import urllib.request
 
-    from .paths import runtime_file, ui_port_override
+    from .paths import private_file, ui_port_override
 
-    port_file = runtime_file("ui_port")
+    port_file = private_file("ui_port")
     port = ui_port_override()
     if port is None:
         try:

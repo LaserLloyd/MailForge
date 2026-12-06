@@ -79,7 +79,7 @@ def test_cli_health_unreachable_and_no_port(tmp_path, monkeypatch):
 
     from mailforge import cli
 
-    monkeypatch.setattr("mailforge.paths.runtime_file", lambda name: tmp_path / name)
+    monkeypatch.setattr("mailforge.paths.private_file", lambda name: tmp_path / name)
     r = CliRunner().invoke(cli.app, ["health"])
     assert r.exit_code == 2 and "ui_port" in r.output
     (tmp_path / "ui_port").write_text("1", encoding="utf-8")  # nothing listens on :1

@@ -46,7 +46,7 @@ def _mode(p) -> int:
 def _old_layout(data, *, pin: bool = True) -> dict[str, str]:
     """Write the three files the way 0.9.0.dev2 and older did (directly in the data folder)."""
     data.mkdir(parents=True, exist_ok=True)
-    vals = {"ui_launcher_key": "K" * 43, "ui_storage_secret": "S" * 64}
+    vals = {"ui_launcher_key": "K" * 43, "ui_storage_secret": "S" * 64, "ui_port": "54321"}
     salt = "ab" * 16
     if pin:
         vals["ui_pin"] = json.dumps({"v": 1, "alg": "pbkdf2-sha256", "iterations": 1000, "salt": salt,
@@ -68,7 +68,7 @@ def test_fresh_install_creates_private_folder_and_files(_home):
         assert not (_home / name).exists()
     if POSIX:
         assert _mode(priv) == 0o700
-        for name in paths.PRIVATE_FILES:
+        for name in ("ui_launcher_key", "ui_pin", "ui_storage_secret"):
             assert _mode(priv / name) == 0o600
 
 
@@ -161,11 +161,22 @@ def test_failed_migration_refuses_to_start(_home, tmp_path):
         pin_auth.pin_is_set()  # fail closed: never "no PIN" because the file was not found
 
 
+def test_planted_port_file_cannot_redirect_the_launcher(_home, monkeypatch):
+    """The port file says where `mailforge open` (and other launchers) send the launcher
+    key. A port written at the old path after the move is removed and never used."""
+    monkeypatch.delenv("MAILFORGE_UI_PORT", raising=False)
+    _old_layout(_home)
+    assert ui_app.persistent_port() == 54321
+    (_home / "ui_port").write_text("40404", encoding="utf-8")
+    assert ui_app.persistent_port() == 54321
+    assert not (_home / "ui_port").exists()
+
+
 def test_old_helper_refuses_private_names():
     for name in paths.PRIVATE_FILES:
         with pytest.raises(ValueError):
             paths.runtime_file(name)
-    assert paths.runtime_file("ui_port").name == "ui_port"
+    assert paths.runtime_file("RESET_LOGIN").name == "RESET_LOGIN"
 
 
 def test_session_store_goes_to_private(_home, monkeypatch):
@@ -212,7 +223,7 @@ def test_launcher_rotation_stays_in_private(_home, monkeypatch):
     # nothing written beside the data folder: no key file, no temp file
     assert sorted(p.name for p in _home.iterdir()) == ["private"]
     assert sorted(p.name for p in (_home / "private").iterdir()) == [
-        ".layout", "ui_launcher_key", "ui_pin", "ui_storage_secret"]
+        ".layout", "ui_launcher_key", "ui_pin", "ui_port", "ui_storage_secret"]
     monkeypatch.setattr(ui_app, "_PAGES_REGISTERED", False)
 
 
@@ -234,7 +245,8 @@ def test_pin_signin_works_after_the_move_and_no_copy_leaks(_home, tmp_path, capl
         ok = c.post("/signin", data={"secret": "482913"})
         assert ok.status_code == 303 and "mf_auth" in ok.headers["set-cookie"]
         ui_app.rotate_launcher_key()
-    secrets = [(_home / "private" / n).read_text(encoding="utf-8").strip() for n in paths.PRIVATE_FILES]
+    secrets = [(_home / "private" / n).read_text(encoding="utf-8").strip()
+               for n in ("ui_launcher_key", "ui_pin", "ui_storage_secret")]
     secrets += ["K" * 43, "S" * 64]
     for p in _home.rglob("*"):
         if not p.is_file() or (_home / "private") in p.parents:

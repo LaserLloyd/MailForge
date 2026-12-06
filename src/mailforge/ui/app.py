@@ -2,7 +2,7 @@
 
 Security properties (invariants §0.7 / §11 checklist):
   * Binds ``127.0.0.1`` only, on a RANDOM high port persisted on first run
-    (``paths.runtime_file('ui_port')``) and reused thereafter.
+    (``paths.private_file('ui_port')``) and reused thereafter.
   * Never prints or logs the sign-in token. ``mailforge open --no-browser`` (or
     ``mailforge token show``) prints a sign-in URL to the terminal only; the first
     valid hit swaps the key for a SIGNED session cookie (NiceGUI ``app.storage.user``
@@ -30,7 +30,6 @@ from nicegui import context, ui
 
 from ..paths import (
     private_file,
-    runtime_file,
     ui_extra_allowed_hosts,
     ui_host,
     ui_port_override,
@@ -125,7 +124,7 @@ def persistent_port() -> int:
     fixed = ui_port_override()
     if fixed is not None:
         return fixed
-    f = runtime_file("ui_port")
+    f = private_file("ui_port")
     if f.exists():
         try:
             return int(f.read_text(encoding="utf-8").strip())

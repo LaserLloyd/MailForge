@@ -56,9 +56,9 @@ def default_db_path() -> Path:
 
 
 def runtime_file(name: str) -> Path:
-    """Small runtime state files that are not secret (the UI port) live next to data.
+    """Small runtime state files that play no part in opening a UI session.
 
-    The web UI's secrets never come from here: use :func:`private_file`.
+    The web UI's secrets and its port file never come from here: use :func:`private_file`.
     """
     if name in PRIVATE_FILES:
         raise ValueError(f"{name} is a private file; use paths.private_file()")
@@ -66,15 +66,17 @@ def runtime_file(name: str) -> Path:
 
 
 # --- Owner-session secrets ----------------------------------------------------
-#: Files that let their reader open an owner session in the web UI: the launcher
-#: key, the PIN/password hash and the cookie-signing secret. They live in
+#: Files that let their reader open an owner session in the web UI (the launcher
+#: key, the PIN/password hash, the cookie-signing secret) and the port file that
+#: says where ``mailforge open`` and other launchers send the launcher key (whoever
+#: can rewrite it can point them at a listener of their own). They live in
 #: ``<data>/private/`` (0700, files 0600) so a deployment can hide that one
 #: directory from other local processes (a sandbox, a container mount) while
 #: those still read the mail store. A directory is used rather than single files
 #: because the launcher key is replaced by rename after every launch, and a
 #: replaced file escapes a per-file mount.
 PRIVATE_DIR_NAME = "private"
-PRIVATE_FILES = ("ui_launcher_key", "ui_pin", "ui_storage_secret")
+PRIVATE_FILES = ("ui_launcher_key", "ui_pin", "ui_storage_secret", "ui_port")
 #: Written once the one-time move from the old layout (the files directly in the
 #: data folder) has finished. After that, a file at an old path is never moved in
 #: again (it could have been planted by anyone who can write the data folder); it

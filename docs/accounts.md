@@ -10,7 +10,7 @@ only access to the machine (never the network):
 
 Where the folders are (every command prints the ones it is acting on, so you can check):
 
-| | config (`config.toml`) | data (database, UI keys, `RESET_LOGIN`) |
+| | config (`config.toml`) | data (database, `RESET_LOGIN`; UI keys and port file in `private/`) |
 |---|---|---|
 | Windows | `%LOCALAPPDATA%\mailforge` | `%LOCALAPPDATA%\mailforge` |
 | macOS | `~/Library/Application Support/mailforge` | `~/Library/Application Support/mailforge` |
