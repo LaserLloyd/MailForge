@@ -388,9 +388,12 @@ def test_data_dir_must_be_private(tmp_path):
 
 
 def test_gate_checks_the_opened_store_folder_only(tmp_path):
-    """The gate narrows the folder of the database it opened, never the
-    configured default (a test or a second instance must not touch live data)."""
+    """The gate looks at the folder of the database it opened, never the
+    configured default, and never chmods a folder that is not MailForge's data
+    folder: a wide one is refused (fail closed), a private one is accepted."""
     import os
+
+    from mailforge.agents import gate as _gate
 
     used = tmp_path / "used"
     other = tmp_path / "configured"
@@ -402,8 +405,11 @@ def test_gate_checks_the_opened_store_folder_only(tmp_path):
     with open_store(used / "agent.db") as store:
         inbound(store)
         key = agent(store, "bot", {"sales": ["read_list"]})
+        assert refused(store, s, key, "list", "sales").code == "unsafe_data_dir"
+        assert oct(used.stat().st_mode & 0o777) == "0o755"  # not chmodded
+        os.chmod(used, 0o700)
+        _gate._DATADIR_CHECKED.clear()
         ok(store, s, key, "list", "sales")
-    assert oct(used.stat().st_mode & 0o777) == "0o700"
     assert oct(other.stat().st_mode & 0o777) == "0o755"
 
 

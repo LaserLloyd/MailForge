@@ -63,7 +63,7 @@ def _check_data_dir(store: Any) -> None:
     """The folder holding the database this call opened must be private (0700,
     files 0600). Checked on the store's own path, never on a default location,
     once per folder per process."""
-    from ..security.datadir import DataDirError, ensure_private_data_dir
+    from ..security.datadir import DataDirError, ensure_db_folder_private
 
     db_path = getattr(store, "db_path", None)
     if db_path is None:
@@ -72,7 +72,7 @@ def _check_data_dir(store: Any) -> None:
     if folder in _DATADIR_CHECKED:
         return
     try:
-        ensure_private_data_dir(db_path.parent)
+        ensure_db_folder_private(db_path.parent)
     except DataDirError as e:
         raise GateError(500, "unsafe_data_dir", str(e)) from None
     _DATADIR_CHECKED.add(folder)

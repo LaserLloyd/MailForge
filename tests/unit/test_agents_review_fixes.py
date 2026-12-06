@@ -209,3 +209,45 @@ def test_l2_removing_a_mailbox_deletes_its_grants(tmp_path, monkeypatch):
         rows = store.conn.execute("SELECT mailbox FROM agent_grants").fetchall()
         assert [x["mailbox"] for x in rows] == ["support"]
         astore.grant(store, "bot", "sales", ["read_list"], known_mailboxes=["sales"])  # re-added: fresh
+
+
+# ---------------------------------------------------------------- L3
+def test_l3_db_folder_outside_data_dir_is_checked_never_chmodded(tmp_path):
+    import os
+    import stat
+
+    from mailforge.security.datadir import DataDirError, ensure_db_folder_private
+
+    wide = tmp_path / "wide"
+    wide.mkdir()
+    os.chmod(wide, 0o755)
+    inner = wide / "keep.txt"
+    inner.write_text("x")
+    os.chmod(inner, 0o644)
+    with pytest.raises(DataDirError):
+        ensure_db_folder_private(wide)
+    assert stat.S_IMODE(os.stat(wide).st_mode) == 0o755
+    assert stat.S_IMODE(os.stat(inner).st_mode) == 0o644
+    private = tmp_path / "private"
+    private.mkdir()
+    os.chmod(private, 0o700)
+    assert ensure_db_folder_private(private) == private
+
+
+def test_l3_gate_and_cli_do_not_chmod_a_foreign_folder(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    from mailforge.agents import gate
+    from mailforge.agents.gate import GateError
+
+    home = tmp_path / "homedir"
+    home.mkdir()
+    os.chmod(home, 0o755)
+    s = settings()
+    with open_store(home / "agent.db") as store:
+        gate._DATADIR_CHECKED.clear()
+        key = agent(store, "bot", {"sales": ["read_list"]})
+        e = refused(store, s, key, "list", "sales", {})
+        assert isinstance(e, GateError) and e.code == "unsafe_data_dir"
+    assert stat.S_IMODE(os.stat(home).st_mode) == 0o755

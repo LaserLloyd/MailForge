@@ -89,10 +89,12 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
     settings.assert_invariants()
     install_redaction()
 
-    from .security.datadir import DataDirError, ensure_private_data_dir
+    from .security.datadir import DataDirError, ensure_db_folder_private, ensure_private_data_dir
 
     try:
         ensure_private_data_dir()
+        # the folder the agent gate checks too (a db_path elsewhere is checked, not chmodded)
+        ensure_db_folder_private(settings.resolved_db_path().parent)
     except DataDirError as e:
         log.error("MailForge will not start: %s", e)
         raise SystemExit(f"MailForge will not start: {e}") from None

@@ -30,13 +30,13 @@ agents_app = typer.Typer(
 def _open() -> Iterator[tuple[Any, Any]]:
     from ..config import load_settings
     from ..db.store import open_store
-    from ..security.datadir import DataDirError, ensure_private_data_dir
+    from ..security.datadir import DataDirError, ensure_db_folder_private
     from ..security.logging_filter import install_redaction
 
     install_redaction()
     settings = load_settings()
     try:
-        ensure_private_data_dir(settings.resolved_db_path().parent)
+        ensure_db_folder_private(settings.resolved_db_path().parent)
     except DataDirError as e:
         typer.secho(f"Refusing: {e}", fg="red", err=True)
         raise typer.Exit(code=1) from None

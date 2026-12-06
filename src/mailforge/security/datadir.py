@@ -61,3 +61,34 @@ def ensure_private_data_dir(path: Path | None = None) -> Path:
             elif stat.S_ISREG(st.st_mode):
                 _narrow(Path(entry.path), st, 0o600, uid)
     return path
+
+
+def ensure_db_folder_private(folder: Path) -> Path:
+    """The folder holding the database must be private. MailForge's own data
+    folder is narrowed as before; ANY OTHER folder (a ``db_path`` pointing at a
+    home folder, say) is only checked, never chmodded: a mode wider than 0700,
+    a link or another owner refuses to run with a clear message."""
+    from ..paths import data_dir
+
+    folder = Path(folder)
+    if os.name != "posix":  # pragma: no cover
+        return folder
+    try:
+        if folder.resolve() == data_dir().resolve():
+            return ensure_private_data_dir(folder)
+    except OSError:
+        pass
+    try:
+        st = os.lstat(folder)
+    except OSError as e:
+        raise DataDirError(f"cannot inspect {folder}: {e.__class__.__name__}") from None
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise DataDirError(f"{folder} is not a plain directory; refusing to run")
+    if st.st_uid != os.getuid():
+        raise DataDirError(f"{folder} belongs to another user; refusing to run")
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        raise DataDirError(
+            f"the database folder {folder} is not MailForge's data folder and is readable by "
+            "others; MailForge will not change its permissions. Move the database into the "
+            "data folder or make that folder private (chmod 700) yourself")
+    return folder
