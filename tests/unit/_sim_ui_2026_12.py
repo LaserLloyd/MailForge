@@ -73,18 +73,18 @@ async def test_menu_default_saved_arranged_and_reset(tmp_path):
     async with user_simulation(root) as user:
         await user.open("/")
         default = _menu_labels(user)
-        assert default[:4] == ["Dashboard", "New", "Later", "Done"]
+        assert default[:3] == ["Inbox", "Saved", "Sent"]
         assert default == [n[1] for n in theme.NAV]
-        # Arrange: the Later item moves up with its button, the order is stored
+        # Arrange: the Saved item moves up with its button, the order is stored
         arrange = next(e for e in user.client.elements.values()
                        if isinstance(e, ui.button) and e.text == "Arrange menu")
         UserInteraction(user, {arrange}, None).click()
         await user.should_see('Reset order')
         up = next(e for e in user.client.elements.values()
-                  if isinstance(e, ui.button) and e._props.get("aria-label") == "Move Later up")
+                  if isinstance(e, ui.button) and e._props.get("aria-label") == "Move Saved up")
         UserInteraction(user, {up}, None).click()
-        assert nav_order.load_order(store, theme.NAV)[:4] == ["dashboard", "later", "new", "done"]
-        assert nav_order.landing_route(store, theme.NAV) == "/dashboard"
+        assert nav_order.load_order(store, theme.NAV)[:3] == ["saved", "inbox", "sent"]
+        assert nav_order.landing_route(store, theme.NAV) == "/mail?filter=archived"
         # Reset order
         reset = next(e for e in user.client.elements.values()
                      if isinstance(e, ui.button) and e.text == "Reset order")

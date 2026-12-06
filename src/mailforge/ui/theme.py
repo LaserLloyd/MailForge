@@ -34,20 +34,23 @@ from . import pwa
 log = logging.getLogger(__name__)
 
 # (key, label, material icon, route) — order = the DEFAULT sidebar order; the owner's
-# own order (ui/nav_order.py) wins. The mail pages use the keys new / later / done.
+# own order (ui/nav_order.py) wins. Six entries (S9b): the Inbox page holds the New /
+# Later / Done views; the old menu items (Dashboard, New, Later, Done, AI Review, Compose,
+# Outbox) are redirects or buttons on those pages (ui/old_routes.py, nav_order.LEGACY_KEYS).
 NAV: list[tuple[str, str, str, str]] = [
-    ("dashboard", "Dashboard", "dashboard", "/dashboard"),
-    ("new", "New", "mark_email_unread", "/mail?filter=new"),
-    ("later", "Later", "schedule", "/mail?filter=later"),
-    ("done", "Done", "task_alt", "/mail?filter=done"),
+    ("inbox", "Inbox", "inbox", "/mail?filter=new"),
     ("saved", "Saved", "bookmark", "/mail?filter=archived"),
+    ("sent", "Sent", "send", "/sent"),
+    ("spam", "Spam & held", "gpp_maybe", "/spam"),
     ("taxes", "Taxes", "receipt_long", "/taxes"),
-    ("drafts", "AI Review", "auto_awesome", "/drafts"),
-    ("spam", "Spam", "gpp_maybe", "/spam"),
-    ("compose", "Compose", "edit", "/compose"),
-    ("outbox", "Outbox", "outbox", "/outbox"),
     ("settings", "Settings", "settings", "/settings"),
 ]
+
+#: Page keys that highlight a menu entry other than their own.
+ACTIVE_ALIASES: dict[str, str] = {
+    "new": "inbox", "later": "inbox", "done": "inbox", "mail": "inbox", "dashboard": "inbox",
+    "drafts": "inbox", "compose": "inbox", "outbox": "sent",
+}
 
 # The themes come from the shared drop-in folder static/ui-theme/: the ForgeUI
 # (ThemeForge) bundle, written whole by `python -m forgeui vendor` and never
@@ -963,9 +966,9 @@ def _outbox_widget(store: object | None = None) -> None:
         ui.label("Outbox: " + ", ".join(parts)).classes("bb-sync-text")
         ui.tooltip(
             "Messages staged for your approval, and any send whose result was "
-            "never recorded. Click to open the Outbox."
+            "never recorded. Click to open Sent."
         ).style("white-space: pre-line; max-width: 380px")
-    chip.on("click", lambda: ui.navigate.to("/outbox"))
+    chip.on("click", lambda: ui.navigate.to("/sent"))
 
 
 def _sign_out() -> None:
@@ -979,7 +982,7 @@ def _nav_menu(active: str, store: object | None) -> None:
     from . import nav_order as NO
 
     by_key = {e[0]: e for e in NAV}
-    active = "new" if active in ("mail", "inbox") else active
+    active = ACTIVE_ALIASES.get(active, active)
     state = {"arranging": False, "drag": None}
 
     @ui.refreshable

@@ -307,6 +307,20 @@ def account_select_options(
     return options, account
 
 
+def with_new_counts(store: object, options: dict[str, str]) -> dict[str, str]:
+    """The mailbox switcher's labels with the number of New mail in each ("Work (3 new)"):
+    the glance the old Dashboard gave, in the Inbox header. A failing count leaves the
+    plain label."""
+    out: dict[str, str] = {}
+    for key, label in options.items():
+        try:
+            n = int((store.state_counts(key or None) or {}).get("new", 0) or 0)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - a count must never break the switcher
+            n = 0
+        out[key] = f"{label} ({n} new)" if n else label
+    return out
+
+
 def reply_compose_url(
     to_addr: str,
     subject: str,
@@ -1076,6 +1090,7 @@ def render(
     except Exception:  # noqa: BLE001
         db_accounts = []
     account_options, account = account_select_options(accounts, account, db_accounts)
+    account_options = with_new_counts(store, account_options)
     try:
         page = max(0, int(page))
     except (TypeError, ValueError):

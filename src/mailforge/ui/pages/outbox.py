@@ -125,12 +125,12 @@ def collect_rows(store: object, view: str = "all", scan: int = _MAX_SCAN) -> lis
 
 
 def _row_url(kind: str, row_id: int) -> str:
-    return f"/outbox/{kind}/{int(row_id)}"
+    return f"/sent/{kind}/{int(row_id)}"
 
 
 def _list_url(**params: str) -> str:
     query = {k: v for k, v in params.items() if v}
-    return "/outbox" + ("?" + urlencode(query) if query else "")
+    return "/sent" + ("?" + urlencode(query) if query else "")
 
 
 def _recipients(kind: str, row: Any) -> str:
@@ -332,14 +332,14 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
     if row is None:
         with ui.column().classes("w-full items-center q-pa-xl").style("gap: 8px"):
             ui.label("That outbox entry no longer exists.").style("font-weight: 700")
-            ui.button("Back to Outbox", on_click=lambda: ui.navigate.to("/outbox")).props(
+            ui.button("Back to Sent", on_click=lambda: ui.navigate.to("/sent")).props(
                 "flat no-caps"
             )
         return
 
     state, label, badge_kind = status_of(row, kind)
     with ui.row().classes("w-full items-center").style("gap: 10px"):
-        ui.button("Back", icon="arrow_back", on_click=lambda: ui.navigate.to("/outbox")).props(
+        ui.button("Back", icon="arrow_back", on_click=lambda: ui.navigate.to("/sent")).props(
             "flat no-caps"
         )
         ui.space()

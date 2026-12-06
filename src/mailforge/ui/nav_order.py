@@ -5,8 +5,8 @@ anywhere, as the bot list in the DisPatch chat app does). The order is a JSON
 list of item keys kept in the app database (``triage_meta``), so every device and
 every restart sees the same menu. The app opens on the FIRST item of that order.
 
-Rules, all in :func:`resolve_order`: an unknown key (an item a later version
-removed) is ignored, a repeated key counts once, an item the saved list does not
+Rules, all in :func:`resolve_order`: an item an older version had maps to its successor
+(:data:`LEGACY_KEYS`), any other unknown key is ignored, a repeated key counts once, an item the saved list does not
 know (a newer version added it) joins at the end in its default place, and an
 unreadable value falls back to the default. The menu can never end up empty.
 """
@@ -17,6 +17,15 @@ import json
 from typing import Any
 
 META_KEY = "nav_order"
+
+#: Menu items a version before 0.10.0.dev2 had, and what they became in a saved order:
+#: the new key that takes their place, or None when the item is gone (its page is a
+#: button on the Inbox, or a redirect). The first of several old items that map to the
+#: same new one sets its place.
+LEGACY_KEYS: dict[str, str | None] = {
+    "dashboard": "inbox", "new": "inbox", "later": "inbox", "done": "inbox",
+    "outbox": "sent", "drafts": None, "compose": None,
+}
 
 
 def default_keys(nav: list[tuple[str, str, str, str]]) -> list[str]:
@@ -36,6 +45,8 @@ def resolve_order(saved: str | list[str] | None, nav: list[tuple[str, str, str, 
     known = set(default)
     out: list[str] = []
     for key in saved:
+        if isinstance(key, str) and key not in known:
+            key = LEGACY_KEYS.get(key)  # an item an older version had: its successor, or nothing
         if isinstance(key, str) and key in known and key not in out:
             out.append(key)
     out.extend(k for k in default if k not in out)

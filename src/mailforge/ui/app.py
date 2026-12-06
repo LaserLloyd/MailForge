@@ -40,8 +40,8 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from . import pin_auth, pwa, theme
 from .pages import compose as compose_page
+from . import old_routes
 from .pages import dashboard as dashboard_page
-from .pages import detail as detail_page
 from .pages import inbox as inbox_page
 from .pages import mail as mail_page
 from .pages import outbox as outbox_page
@@ -475,20 +475,12 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
             if landing != "/mail?filter=new":
                 ui.navigate.to(landing)
                 return
-        with theme.shell("new", "Inbox", bridge, store, max_width=1500):
+        with theme.shell("inbox", "Inbox", bridge, store, max_width=1500):
             mail_page.render(
                 store, settings, bridge,
                 message_id=_int_or_none(message_id), account=account, q=q,
                 filter=filter or "new", tag=tag, page=max(0, _int_or_none(page) or 0), sort=sort,
             )
-
-    @ui.page("/dashboard")
-    def _dashboard(token: str | None = None) -> None:
-        if not _gate(token):
-            _denied()
-            return
-        with theme.shell("dashboard", "Dashboard", bridge, store):
-            dashboard_page.render(store, settings)
 
     @ui.page("/taxes")
     def _taxes(year: str = "", group: str = "month", token: str | None = None) -> None:
@@ -500,21 +492,13 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         with theme.shell("taxes", "Taxes", bridge, store):
             taxes_page.render(store, year=_int_or_none(year), group=group)
 
-    @ui.page("/drafts")
-    def _inbox(token: str | None = None) -> None:
-        if not _gate(token):
-            _denied()
-            return
-        with theme.shell("drafts", "AI Review", bridge, store):
-            inbox_page.render(store)
-
     @ui.page("/detail/{draft_id}")
     def _detail(draft_id: int, token: str | None = None) -> None:
+        # Old address of the draft page: the draft now opens in the mail's reader.
         if not _gate(token):
             _denied()
             return
-        with theme.shell("drafts", f"Draft #{draft_id}", bridge, store):
-            detail_page.render(store, settings, draft_id, bridge)
+        ui.navigate.to(old_routes.draft_target(store, draft_id))
 
     @ui.page("/mail")
     def _mail(
@@ -533,7 +517,7 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
             _denied()
             return
         saved = filter in {"archived", "saved"}
-        active = "saved" if saved else filter if filter in {"later", "done"} else "new"
+        active = "saved" if saved else "inbox"
         with theme.shell(
             active, "Saved" if saved else "Inbox",
             bridge, store, max_width=1500,
@@ -563,20 +547,20 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
                 store, settings, message_id, bridge, open_draft=(draft == "open")
             )
 
-    @ui.page("/outbox")
+    @ui.page("/sent")
     def _outbox(view: str = "all", page: str = "", token: str | None = None) -> None:
         if not _gate(token):
             _denied()
             return
-        with theme.shell("outbox", "Outbox & Sent", bridge, store, max_width=1180):
+        with theme.shell("sent", "Sent", bridge, store, max_width=1180):
             outbox_page.render(store, settings, view=view, page=max(0, _int_or_none(page) or 0))
 
-    @ui.page("/outbox/{kind}/{row_id}")
+    @ui.page("/sent/{kind}/{row_id}")
     def _outbox_detail(kind: str, row_id: int, token: str | None = None) -> None:
         if not _gate(token):
             _denied()
             return
-        with theme.shell("outbox", "Outbox entry", bridge, store, max_width=1020):
+        with theme.shell("sent", "Sent entry", bridge, store, max_width=1020):
             outbox_page.render_detail(store, settings, kind, row_id)
 
     @ui.page("/spam")
@@ -584,7 +568,7 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         if not _gate(token):
             _denied()
             return
-        with theme.shell("spam", "Spam & Deletion", bridge, store, max_width=1180):
+        with theme.shell("spam", "Spam & held", bridge, store, max_width=1180):
             spam_page.render(store, settings, account=account)
 
     @ui.page("/compose")
@@ -658,6 +642,18 @@ def _register_old_addresses() -> None:
 
     for _old in ("/models", "/templates", "/references", "/activity"):
         nicegui_app.get(_old)(_old_address(_old))
+
+    def _menu_address(request: Request) -> RedirectResponse:
+        target = old_routes.redirect_target(request.url.path, request.url.query)
+        return RedirectResponse(target or "/", status_code=307)
+
+    # the menu entries of 0.10.0.dev1 and before (S9b)
+    for _old in ("/dashboard", "/drafts", "/outbox"):
+        nicegui_app.get(_old)(_menu_address)
+
+    @nicegui_app.get("/outbox/{kind}/{row_id}")
+    def _old_outbox_entry(kind: str, row_id: str, request: Request) -> RedirectResponse:
+        return _menu_address(request)
 
     @nicegui_app.get("/knowledge/{site_id}")
     def _old_knowledge(site_id: str, request: Request) -> RedirectResponse:

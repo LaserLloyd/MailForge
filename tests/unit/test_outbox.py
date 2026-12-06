@@ -390,13 +390,13 @@ def test_demo_seeds_a_sent_example_and_no_agent_send_token(tmp_path):
         assert len(store.list_sent_messages()) == 1
 
 
-def test_outbox_is_reachable_from_the_main_nav():
+def test_sent_is_reachable_from_the_main_nav():
     from mailforge.ui import theme
 
     keys = [entry[0] for entry in theme.NAV]
-    assert "outbox" in keys
-    route = next(entry[3] for entry in theme.NAV if entry[0] == "outbox")
-    assert route == "/outbox"
+    assert "sent" in keys
+    route = next(entry[3] for entry in theme.NAV if entry[0] == "sent")
+    assert route == "/sent"
 
 
 def test_header_chip_counts_only_what_needs_a_human(tmp_path):
