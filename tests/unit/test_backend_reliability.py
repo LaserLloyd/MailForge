@@ -455,14 +455,16 @@ def test_revision_refuses_immutable_sent_draft(tmp_path):
         )
 
 
-def test_bridge_rejects_unknown_site_before_opening_database(monkeypatch, capsys):
+def test_bridge_refuses_without_a_key_before_reading_anything(monkeypatch, capsys):
     from mailforge.bridge_cli import run_bridge
 
+    monkeypatch.delenv("MAILFORGE_AGENT_KEY", raising=False)
     monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
-    assert run_bridge("status", "not-a-site") == 2
+    assert run_bridge("status", "main") == 2
     payload = __import__("json").loads(capsys.readouterr().out)
     assert payload["ok"] is False
-    assert payload["error"]["code"] == "invalid_request"
+    assert payload["error"]["code"] == "no_key"
+    assert "mailforge agents add" in payload["error"]["message"]
 
 
 def test_lmstudio_health_falls_back_to_openai_api_when_sdk_rejects_remote_host(

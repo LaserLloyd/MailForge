@@ -908,15 +908,21 @@ def audit_verify() -> None:
 
 @app.command("bridge")
 def bridge_command(
-    action: str = typer.Argument(..., help="Machine action (status/list/get/propose/revise/weekly-summary/reference-search)."),
+    action: str = typer.Argument(..., help="Machine action (status/list/get/propose/revise/weekly-summary/reference-search/...)."),
     site: str = typer.Option(
         ..., "--site", help="Required site boundary: site id from config [sites]."
     ),
+    key_file: str = typer.Option(
+        "", "--key-file", help="File holding the agent key (else MAILFORGE_AGENT_KEY)."
+    ),
+    url: str = typer.Option(
+        "", "--url", help="MailForge address (else MAILFORGE_URL, else 127.0.0.1 on the UI port)."
+    ),
 ) -> None:
-    """Site-bound JSON stdin/stdout bridge for the local OpenClaw plugin."""
+    """JSON stdin/stdout client of the agent API (/api/v1), as the agent whose key it is given."""
     from .bridge_cli import run_bridge
 
-    raise typer.Exit(code=run_bridge(action, site))
+    raise typer.Exit(code=run_bridge(action, site, key_file or None, url or None))
 
 
 @app.command()
@@ -976,7 +982,9 @@ def health_command(
     from .paths import private_file, ui_port_override
 
     port_file = private_file("ui_port")
-    port = ui_port_override()
+    from .config import configured_ui_port
+
+    port = ui_port_override() or configured_ui_port()
     if port is None:
         try:
             port = int(port_file.read_text(encoding="utf-8").strip())

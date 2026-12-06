@@ -441,6 +441,18 @@ class ApiSettings(BaseModel):
     allow_remote: bool = False
 
 
+class UiSettings(BaseModel):
+    """Table ``[ui]``: where the web UI (and the agent API on it) listens.
+
+    ``port``: 0 (the default) keeps the random port MailForge picks once and
+    remembers. A fixed number pins it, so clients that cannot read MailForge's
+    data folder (an agent plugin in a sandbox) can be given a stable address.
+    ``MAILFORGE_UI_PORT`` in the environment still wins over this value.
+    """
+
+    port: int = Field(default=0, ge=0, le=65535)
+
+
 class TranslationSettings(BaseModel):
     """Automatic translation of incoming mail that is not in English.
 
@@ -511,6 +523,7 @@ class Settings(BaseSettings):
     compose: ComposeSettings = Field(default_factory=ComposeSettings)
     agents: AgentsSettings = Field(default_factory=AgentsSettings)
     api: ApiSettings = Field(default_factory=ApiSettings)
+    ui: UiSettings = Field(default_factory=UiSettings)
     translation: TranslationSettings = Field(default_factory=TranslationSettings)
     tagging: TaggingSettings = Field(default_factory=TaggingSettings)
     category_rules: list[CategoryRule] = Field(default_factory=default_category_rules)
@@ -702,6 +715,15 @@ class Settings(BaseSettings):
         finally:
             temporary.unlink(missing_ok=True)
         return target
+
+
+def configured_ui_port() -> int | None:
+    """The port pinned by ``[ui] port`` in config.toml (None: not pinned or unreadable)."""
+    try:
+        port = int(Settings().ui.port)
+    except Exception:  # noqa: BLE001 - a broken config must not stop a client or the service
+        return None
+    return port if 0 < port < 65536 else None
 
 
 def load_settings() -> Settings:

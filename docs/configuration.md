@@ -89,6 +89,14 @@ heavy_lift_model = ""
 heavy_lift_key_env = "MAILFORGE_HEAVY_KEY"
 agent_send_enabled = false       # no longer used: the bridge has no send action
 
+[ui]
+port = 0                         # 0 = a random port, chosen once and remembered; a number pins it
+                                 # (clients that cannot read the data folder need a fixed address;
+                                 # MAILFORGE_UI_PORT in the environment still wins)
+
+[api]
+allow_remote = false             # the agent API answers only plain loopback requests (docs/api.md)
+
 [translation]                    # non-English mail, translated for display only
 enabled = true
 include_held = true              # also mail held for review (never quarantined mail)
@@ -140,21 +148,33 @@ fully functional on your local LLM server. When one is present:
   OpenAI-compatible endpoint; when set *and reachable* the draft step uses it,
   and on any error it falls back to the local model.
 - **The bridge** — `mailforge bridge <action> --site <id>` speaks JSON on
-  stdin/stdout: `status`, `list`, `get`, `propose`, `revise`, `daily-brief`,
-  `weekly-summary`, `reference-search`, `notes`, `note-add`, the draft
-  actions (`drafts`, `draft`, `reply`, `edit-draft`, `withdraw-draft`), triage
-  actions (`mark-read`, `archive` = Saved, `trash` = the local, restorable Trash,
-  `flag`, plus read-only `attachments`, `outbox`, `sent`, `trash-queue`,
-  `config-summary`, `activity`) and the site guidance (policy, references,
-  templates; versioned writes). Quarantined and screened-out messages are
-  **metadata only**; eligible bodies come wrapped in explicit untrusted-content
-  markers with a content-policy field. Triage writes are audited and capped
-  (200 a day). The bridge cannot send, delete permanently (spam and scam that
-  would be deleted at the provider at once are refused), release quarantine,
-  mark spam, forward, or reach credentials, the filesystem or a shell.
+  stdin/stdout, but it no longer opens the mail store: it calls the agent API
+  (`/api/v1`, see [api.md](api.md)) **as one agent, with that agent's key**
+  (`MAILFORGE_AGENT_KEY=mfk_...` or `--key-file <file>`; `--url` or `MAILFORGE_URL`
+  when the address is not `127.0.0.1` on the UI's port). Without a key it refuses
+  and says how to make one: `mailforge agents add <name> --preset reader
+  --mailbox <mailbox> --key-file <file>`. What an action may do is decided by
+  the agent's grants (per mailbox, per capability), not by the command: the
+  actions are the same as before (`status`, `list`, `get`, `propose`, `revise`,
+  `daily-brief`, `weekly-summary`, `reference-search`, `notes`, `note-add`, the
+  draft actions, `mark-read`, `archive`, `trash`, `flag`, `attachments`, `outbox`,
+  `sent`, `trash-queue`, `config-summary`, `activity` and the site guidance), and
+  `author` is ignored: the key says who is acting. `--site` limits a call to that
+  site's mailboxes; on a site with several granted mailboxes the mailbox-wide
+  actions (`list`, `drafts`, `trash-queue`, `compose`) take a `mailbox` field.
+  Quarantined and screened-out messages are **metadata only**; eligible bodies
+  come wrapped in explicit untrusted-content markers with a content-policy field.
+  The API cannot send, purge, release quarantine, forward, or reach credentials,
+  the filesystem or a shell.
+- **The port** — the UI and the API share one port. `[ui] port` (or
+  `MAILFORGE_UI_PORT`) pins it, so a client that cannot read MailForge's data
+  folder (an OpenClaw plugin in a sandbox) can be given `baseUrl =
+  http://127.0.0.1:<port>`. Left at 0, the port is random and stored in the data
+  folder.
 - **Agent compose** — `compose` (`to`, `subject`, `body`, optional `from` =
   one of the site's mailboxes) saves a *new* email as a draft in Compose →
-  Drafts and never sends it. Content guardrails apply (an explicitly blocked
+  Drafts and never sends it (`from` names the mailbox, which the agent must hold the
+  `draft_new` grant on). Content guardrails apply (an explicitly blocked
   recipient domain still refuses); `openclaw.agent_compose_per_day` (default
   20, `0` = off) caps drafts per rolling 24 h. A human reviews and presses Send.
 - **No agent send.** The bridge has no `prepare-send` / `send` action; every email is

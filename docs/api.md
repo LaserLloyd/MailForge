@@ -28,12 +28,15 @@ its SHA-256. `mailforge agents rotate|revoke|disable` change it.
 
 ```sh
 KEY=$(cat ~/.config/mailreader.key)
-PORT=8123    # the UI's port: MAILFORGE_UI_PORT, or the one `mailforge open --no-browser` shows
+PORT=8123    # the UI's port: `[ui] port` in config.toml, MAILFORGE_UI_PORT, or the one `mailforge open --no-browser` shows
 curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:$PORT/api/v1/mailboxes"
 curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:$PORT/api/v1/messages?mailbox=work&view=new"
 curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
      -d '{"state": "done", "ids": [12, 13]}' "http://127.0.0.1:$PORT/api/v1/messages/11/state"
 ```
+
+`mailforge bridge <op> --site <site>` is the same API on the command line (JSON on
+stdin, `MAILFORGE_AGENT_KEY` or `--key-file`), for scripts that prefer a command to HTTP.
 
 The full list of routes is the OpenAPI document at `/api/v1/openapi.json`
 (served only to a valid key).
@@ -52,7 +55,8 @@ With `allow_remote` the key travels in clear text unless TLS is in front of the 
 ### Which mailbox
 
 - Routes on one message (`/messages/{id}/...`) or one draft (`/drafts/{id}`) act on
-  that item's mailbox.
+  that item's mailbox. `?site=ID` there means: only if that mailbox is on this site
+  (anything else answers 404).
 - Other routes take `?mailbox=NAME`. Without it: `?site=ID` picks the agent's
   mailbox on that site, and an agent with exactly one mailbox needs neither.
 - A message, draft or mailbox outside the agent's grants answers 404, exactly as
@@ -97,7 +101,7 @@ Every answer carries `X-Request-Id` (send your own to tie it to your log).
 | `GET search` | `search` |
 | `GET messages/{id}/attachments/{n}` | `read_attachments` |
 | `POST messages/{id}/tags` | `tag` |
-| `POST messages/{id}/note` | `annotate` |
+| `POST messages/{id}/note`, `POST notes` (a note about no message) | `annotate` |
 | `POST messages/{id}/state`, `POST messages/{id}/seen` | `change_state` |
 | `POST messages/{id}/archive` | `archive` |
 | `POST messages/{id}/file` | `file` |

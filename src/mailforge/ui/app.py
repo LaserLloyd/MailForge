@@ -114,12 +114,24 @@ def _random_high_port() -> int:
 
 
 def persistent_port() -> int:
-    """Return the UI port: ``MAILFORGE_UI_PORT`` if set, else the persisted
-    random one (generated + stored on first run)."""
+    """Return the UI port: ``MAILFORGE_UI_PORT`` if set, else ``[ui] port`` from
+    config.toml if set, else the persisted random one (generated + stored on first run)."""
     fixed = ui_port_override()
     if fixed is not None:
         return fixed
+    from ..config import configured_ui_port
+
     f = private_file("ui_port")
+    pinned = configured_ui_port()
+    if pinned is not None:
+        # Keep the port file in step: DisPatch's Emails tab (and anything else that
+        # reads private/) finds the service there, not in config.toml.
+        try:
+            if not f.exists() or f.read_text(encoding="utf-8").strip() != str(pinned):
+                f.write_text(str(pinned), encoding="utf-8")
+        except OSError as e:
+            log.warning("could not record the pinned ui_port (%s)", e)
+        return pinned
     if f.exists():
         try:
             return int(f.read_text(encoding="utf-8").strip())

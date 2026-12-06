@@ -123,8 +123,9 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
 `llm/` (bridge + structured output), `rag/` (chunk/embed/retrieve), `agent/`
 (deterministic graph, planner, quarantined worker, restricted tools),
 `security/` (the guardrail stack), `ui/` (NiceGUI app), `audit/` (hash-chain log
-+ anomaly monitor), `knowledge/` (per-site handbooks), `bridge_cli.py` (the
-agent bridge), `service/` (systemd + WinSW), `demo.py` (demo dataset).
++ anomaly monitor), `knowledge/` (per-site handbooks), `api/` + `agents/` (the keyed agent
+API), `bridge_cli.py` + `bridge_client.py` (the bridge ops and the
+command-line client of the API), `service/` (systemd + WinSW), `demo.py` (demo dataset).
 
 Paths resolve per-OS through `platformdirs`, so the same build behaves correctly
 on Linux and Windows. `packaging/pyinstaller.spec` (folder mode, never one-file)

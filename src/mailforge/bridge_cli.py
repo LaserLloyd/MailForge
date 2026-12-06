@@ -1,10 +1,15 @@
-"""Machine-readable, site-bound OpenClaw bridge.
+"""The bridge's operations: the handlers behind the agent API, and ``mailforge bridge``.
 
 Agents can read mail, write drafts (``compose``, ``reply``, ``edit-draft``),
-triage (archive, trash, flag, mark read) and keep notes. The bridge has NO
-send action and imports no SMTP code: a human approves and sends every email
-in the MailForge UI. ``tests/unit/test_bridge_ops_manifest.py`` enforces this.
+triage (archive, trash, flag, mark read) and keep notes. There is NO send
+action and no SMTP code here: a human approves and sends every email in the
+MailForge UI. ``tests/unit/test_bridge_ops_manifest.py`` enforces this.
 Actions are registered in ``_registry()``; each one has a class in ``OP_CLASS``.
+
+Since 0.10 the handlers run only inside the agent API (``mailforge.agents.ops``
+wraps them with the key, grant, limit and action-log checks). The command line
+``mailforge bridge <op> --site <site>`` is a client of that API
+(:mod:`mailforge.bridge_client`) and needs an agent key.
 """
 
 from __future__ import annotations
@@ -971,23 +976,13 @@ def _dispatch(action: str, site: str, data: dict[str, Any], store: Any, settings
     return handler(data, site, store, settings)
 
 
-def run_bridge(action: str, site_id: str) -> int:
-    try:
-        action = action.strip().lower()
-        if action not in OPS:
-            raise BridgeInputError(f"unsupported action; choose one of {sorted(OPS)}")
-        # Settings first: load_settings() installs the configured site registry
-        # which validate_site_id checks against.
-        settings = load_settings()
-        site = validate_site_id(site_id)
-        data = _read_input()
-        with open_store(settings.resolved_db_path()) as store:
-            result = _dispatch(action, site, data, store, settings)
-        print(json.dumps({"ok": True, "data": result}, ensure_ascii=False, default=str))
-        return 0
-    except (BridgeInputError, ValueError) as e:
-        print(json.dumps({"ok": False, "error": {"code": "invalid_request", "message": str(e)}}))
-        return 2
-    except Exception as e:
-        print(json.dumps({"ok": False, "error": {"code": "internal_error", "message": str(e)[:300]}}))
-        return 1
+def run_bridge(action: str, site_id: str, key_file: str | None = None,
+               url: str | None = None) -> int:
+    """``mailforge bridge``: one op as one call to the agent API (see :mod:`.bridge_client`).
+
+    The handlers above are no longer run from here: they serve the API, behind
+    the agent gate (key, grants, limits, action log).
+    """
+    from .bridge_client import main
+
+    return main(action, site_id, key_file=key_file, url=url)

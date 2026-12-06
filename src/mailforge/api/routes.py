@@ -226,10 +226,13 @@ def _resolve_mailbox(store: Any, settings: Any, spec: registry.RouteSpec, key: s
                      payload: dict[str, Any], hint: str, site: str) -> str:
     if spec.target == "agent":
         return ""
+    item = spec.target in ("message", "draft")
     if hint:
+        if item and site and _site_of(settings, hint) != site:
+            return ""  # the item must be on the named site: answered as not found
         return hint
     ident = authenticate(store, key, peer=peer)
-    if spec.target in ("message", "draft"):
+    if item:
         # Name the item's mailbox only to an agent that holds a grant on it: a
         # foreign and a missing id must be indistinguishable (the gate logs it).
         if spec.target == "message":
@@ -241,6 +244,8 @@ def _resolve_mailbox(store: Any, settings: Any, spec: registry.RouteSpec, key: s
                 actual = ""
         else:
             actual = _draft_mailbox(store, settings, int(payload["draft_id"]))
+        if actual and site and _site_of(settings, actual) != site:
+            return ""  # on another site than the one named: the same answer as a missing item
         return actual if actual and actual in astore.grants_for(store, ident.agent_id) else ""
     held = sorted(astore.grants_for(store, ident.agent_id))
     if site:

@@ -534,6 +534,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -584,6 +593,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -646,6 +664,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -720,6 +747,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -2051,6 +2087,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -2103,6 +2148,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -2186,6 +2240,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -2251,6 +2314,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -2307,6 +2379,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "responses": {
@@ -2359,6 +2440,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -2442,6 +2532,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "requestBody": {
@@ -2501,7 +2600,7 @@
   },
   "/api/v1/messages/{id}/note": {
    "post": {
-    "operationId": "note_add",
+    "operationId": "note_add_message",
     "parameters": [
      {
       "in": "path",
@@ -2516,6 +2615,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -2604,6 +2712,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "requestBody": {
@@ -2679,6 +2796,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "requestBody": {
@@ -2749,6 +2875,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -2832,6 +2967,15 @@
       "schema": {
        "type": "string"
       }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
      }
     ],
     "requestBody": {
@@ -2903,6 +3047,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -2982,6 +3135,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -3075,6 +3237,15 @@
       "description": "Optional; when given, it must be the item's mailbox.",
       "in": "query",
       "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
       "required": false,
       "schema": {
        "type": "string"
@@ -3208,6 +3379,81 @@
     "summary": "Agent notes of the site.",
     "x-mailforge-capability": "read_list",
     "x-mailforge-op": "notes"
+   },
+   "post": {
+    "operationId": "note_add_mailbox",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "body": {
+          "type": "string"
+         },
+         "kind": {
+          "type": "string"
+         },
+         "title": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Write a note that is about no message in particular.",
+    "x-mailforge-capability": "annotate",
+    "x-mailforge-op": "note-add"
    }
   },
   "/api/v1/openapi.json": {

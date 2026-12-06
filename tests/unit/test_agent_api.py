@@ -141,7 +141,9 @@ def test_api_refuses_extra_host(env, monkeypatch):
 def test_every_op_has_one_route():
     per_op = Counter(r.op for r in registry.ROUTES if r.op is not None)
     assert set(per_op) == set(OP_CAPABILITY), set(OP_CAPABILITY) ^ set(per_op)
-    assert all(n == 1 for n in per_op.values()), per_op
+    # One route per op, except the note: about messages (path) or about none (/notes).
+    assert {op for op, n in per_op.items() if n != 1} == {"note-add"}, per_op
+    assert per_op["note-add"] == 2
     from mailforge import bridge_cli
 
     assert set(bridge_cli.OPS) <= set(per_op)  # every plugin tool has a target

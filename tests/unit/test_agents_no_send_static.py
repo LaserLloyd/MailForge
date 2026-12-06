@@ -35,7 +35,8 @@ NEW_OPS = {"tag", "state", "file", "move", "notspam", "search", "attachment", "e
 
 def _agent_files() -> list[Path]:
     files = sorted((SRC / "agents").rglob("*.py"))
-    files += [SRC / "bridge_cli.py", *sorted((SRC / "bridge_ops").glob("*.py"))]
+    files += [SRC / "bridge_cli.py", SRC / "bridge_client.py",
+              *sorted((SRC / "bridge_ops").glob("*.py"))]
     api = SRC / "api"
     if api.is_dir():
         files += sorted(api.rglob("*.py"))

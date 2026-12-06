@@ -15,7 +15,7 @@
 | `mailforge open` | Start the background service if needed, then open an authenticated browser session |
 | `mailforge ingest` | Embed your style guides / context docs for retrieval |
 | `mailforge references-refresh` | Rebuild the managed per-site knowledge handbooks |
-| `mailforge bridge <action> --site <id>` | Site-bound JSON stdin/stdout bridge for a local agent |
+| `mailforge bridge <action> --site <id> [--key-file F] [--url U]` | JSON stdin/stdout client of the agent API, as the agent whose key it is given (`MAILFORGE_AGENT_KEY`); refuses without a key |
 | `mailforge purge-trash` | Report the deletion queue; `--yes` runs the sweep now (`--now` ignores the holding period) |
 | `mailforge rescreen [--site <id>] [--apply]` | Re-apply spam screening and category rules (e.g. GitHub) to stored mail; dry run by default |
 | `mailforge triage-backfill` | Build the search index, previews and rule tags for stored mail (local, no model) |

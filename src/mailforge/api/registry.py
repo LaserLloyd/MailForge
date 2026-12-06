@@ -65,7 +65,9 @@ def _r(method: str, path: str, op: str | None, target: str, summary: str,
     if target == "mailbox":
         query = _MBX + query
     elif target in ("message", "draft"):
-        query = (("mailbox", "str", "Optional; when given, it must be the item's mailbox."),) + query
+        query = (("mailbox", "str", "Optional; when given, it must be the item's mailbox."),
+                 ("site", "str", "Optional; when given, the item's mailbox must be on this site.")
+                 ) + query
     if bulk:
         body = body + (_IDS,)
     return RouteSpec(method, PREFIX + path, op, cap, target, summary, path_params, query,
@@ -143,6 +145,8 @@ ROUTES: tuple[RouteSpec, ...] = (
        path_params=(("id", "message_ids"),),
        body=(("title", "str", ""), ("body", "str", ""), ("kind", "str", "")),
        bulk="message_ids"),
+    _r("POST", "/notes", "note-add", "mailbox", "Write a note that is about no message in particular.",
+       body=(("title", "str", ""), ("body", "str", ""), ("kind", "str", ""))),
     # ---------------------------------------------------------------- drafts (never sent here)
     _r("GET", "/drafts", "drafts", "mailbox", "Drafts of a mailbox.",
        query=(("state", "str", ""), _LIMIT, ("include_inactive", "bool", ""))),
@@ -229,6 +233,7 @@ _ERRORS = {
 def openapi() -> dict[str, Any]:
     """The OpenAPI 3.1 document, built from :data:`ROUTES` (deterministic)."""
     paths: dict[str, Any] = {}
+    twice = {r.op for r in ROUTES if r.op and sum(1 for q in ROUTES if q.op == r.op) > 1}
     for r in ROUTES:
         params: list[dict[str, Any]] = []
         for name, _key in r.path_params:
@@ -241,7 +246,8 @@ def openapi() -> dict[str, Any]:
                 p["description"] = desc
             params.append(p)
         op: dict[str, Any] = {
-            "operationId": (r.op or "openapi").replace("-", "_"),
+            "operationId": (r.op or "openapi").replace("-", "_")
+            + (f"_{r.target}" if r.op in twice else ""),
             "summary": r.summary,
             "x-mailforge-op": r.op or "",
             "x-mailforge-capability": r.capability,
