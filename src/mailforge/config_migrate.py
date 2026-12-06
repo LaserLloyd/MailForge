@@ -19,6 +19,8 @@ from __future__ import annotations
 import copy
 import logging
 import re
+import socket
+import subprocess
 import tomllib
 from dataclasses import dataclass, field
 from datetime import date
@@ -221,7 +223,58 @@ def backup_path(config: Path, today: date | None = None) -> Path:
     return candidate
 
 
-def run_migrate(config: Path, *, dry_run: bool, echo: Callable[[str], None] = print, today: date | None = None) -> int:
+def _ui_port(config: Path) -> int | None:
+    """The UI port MailForge listens on: ``private/ui_port``, else ``[ui] port``."""
+    from .paths import private_file
+
+    try:
+        value = int(private_file("ui_port").read_text(encoding="utf-8").strip())
+        if 0 < value < 65536:
+            return value
+    except (OSError, ValueError):
+        pass
+    try:
+        value = int((tomllib.loads(config.read_text(encoding="utf-8")).get("ui") or {}).get("port") or 0)
+    except (OSError, ValueError, tomllib.TOMLDecodeError, AttributeError):
+        return None
+    return value if 0 < value < 65536 else None
+
+
+def _listening(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def mailforge_running(config: Path | None = None) -> str | None:
+    """A sentence saying why MailForge looks to be running, or None. The service
+    rewrites ``config.toml`` itself (Settings pages), so migrating under it could
+    lose one of the two edits."""
+    try:
+        res = subprocess.run(  # fixed argv, no shell
+            ["systemctl", "--user", "is-active", "mailforge"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        if res.stdout.strip() == "active":
+            return "the mailforge service is active"
+    except (OSError, subprocess.SubprocessError):
+        pass  # no systemd here: the port check below still applies
+    port = _ui_port(config) if config is not None else None
+    if port and _listening(port):
+        return f"something is listening on the UI port {port}"
+    return None
+
+
+def run_migrate(
+    config: Path,
+    *,
+    dry_run: bool,
+    force: bool = False,
+    echo: Callable[[str], None] = print,
+    today: date | None = None,
+) -> int:
     """The ``mailforge migrate`` command. Returns the exit code."""
     if not config.is_file():
         echo(f"No config file at {config}; nothing to migrate.")
@@ -249,6 +302,11 @@ def run_migrate(config: Path, *, dry_run: bool, echo: Callable[[str], None] = pr
     if dry_run:
         echo("\nDry run: nothing was written.")
         return 0
+    why = None if force else mailforge_running(config)
+    if why:
+        echo(f"Not migrating: {why}. Stop MailForge first (systemctl --user stop mailforge), "
+             "or run with --force if you are sure. The config was NOT changed.")
+        return 1
     bak = backup_path(config, today)
     try:
         Settings._write_text(bak, text)  # 0600, atomic
@@ -256,6 +314,10 @@ def run_migrate(config: Path, *, dry_run: bool, echo: Callable[[str], None] = pr
             raise OSError("the backup does not match the original")
     except OSError as exc:
         echo(f"Could not write the backup ({exc}); the config was NOT changed.")
+        return 1
+    if config.read_bytes() != raw:
+        echo("The config changed while migrate was working (another editor or MailForge itself); "
+             f"the config was NOT changed. The backup is {bak}. Run migrate again.")
         return 1
     Settings._write_text(config, plan.new_text)
     echo(f"\nBackup: {bak}\nWritten: {config}")

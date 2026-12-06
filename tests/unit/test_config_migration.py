@@ -22,6 +22,12 @@ SECRET1 = "s" + "k-NOT-A-REAL-" + "SECRET-VALUE"
 SECRET2 = "t" + "ok-ANOTHER-" + "SECRET-ONE"
 
 
+@pytest.fixture(autouse=True)
+def _mailforge_not_running(monkeypatch):
+    """The real activity probe would ask this machine's systemd; tests say no."""
+    monkeypatch.setattr(cm, "mailforge_running", lambda config=None: None)
+
+
 def setup(tmp_path: Path, name: str) -> Path:
     cfg = tmp_path / "config.toml"
     cfg.write_bytes((FIX / name).read_bytes())
@@ -205,3 +211,54 @@ def test_migrate_command_dry_run(tmp_path, monkeypatch):
     assert res.exit_code == 0 and "[ai]" in cfg.read_text(encoding="utf-8")
     res = CliRunner().invoke(app, ["migrate"])
     assert res.exit_code == 0 and "Nothing to change" in res.output
+
+
+def test_migrate_refuses_while_mailforge_runs(tmp_path, monkeypatch):
+    cfg = setup(tmp_path, "config_live_hosted.toml")
+    original = cfg.read_bytes()
+    monkeypatch.setattr(cm, "mailforge_running", lambda config=None: "the mailforge service is active")
+    out: list[str] = []
+    assert cm.run_migrate(cfg, dry_run=False, echo=out.append, today=TODAY) == 1
+    text = "\n".join(out)
+    assert "is active" in text and "--force" in text and cfg.read_bytes() == original
+    assert list(tmp_path.glob("*.bak-ai-*")) == []
+    # a dry run only reads: allowed while it runs
+    assert cm.run_migrate(cfg, dry_run=True, echo=out.append, today=TODAY) == 0
+    # --force goes ahead
+    assert cm.run_migrate(cfg, dry_run=False, force=True, echo=out.append, today=TODAY) == 0
+    assert "[ai]" in cfg.read_text(encoding="utf-8")
+
+
+def test_running_probe_uses_fixed_argv_and_the_port(tmp_path, monkeypatch):
+    calls = []
+
+    class R:
+        def __init__(self, out):
+            self.stdout, self.returncode = out, 0
+
+    monkeypatch.undo()  # the autouse stub is not wanted here
+    monkeypatch.setattr(cm.subprocess, "run", lambda argv, **k: calls.append((argv, k)) or R("active\n"))
+    assert "service" in (cm.mailforge_running(tmp_path / "config.toml") or "")
+    assert calls[0][0] == ["systemctl", "--user", "is-active", "mailforge"] and not calls[0][1].get("shell")
+    monkeypatch.setattr(cm.subprocess, "run", lambda argv, **k: R("inactive\n"))
+    monkeypatch.setattr(cm, "_ui_port", lambda config: 43210)
+    monkeypatch.setattr(cm, "_listening", lambda port: port == 43210)
+    assert "43210" in (cm.mailforge_running(tmp_path / "config.toml") or "")
+    monkeypatch.setattr(cm, "_listening", lambda port: False)
+    assert cm.mailforge_running(tmp_path / "config.toml") is None
+
+
+def test_file_changed_since_the_plan_aborts(tmp_path, monkeypatch):
+    cfg = setup(tmp_path, "config_live_hosted.toml")
+    real = Settings._write_text
+
+    def edit_during_backup(target, text):
+        r = real(target, text)
+        if ".bak-ai-" in Path(target).name:
+            cfg.write_text(cfg.read_text(encoding="utf-8") + "\n# edited meanwhile\n", encoding="utf-8")
+        return r
+
+    monkeypatch.setattr(Settings, "_write_text", staticmethod(edit_during_backup))
+    rc, out = migrate(cfg)
+    assert rc == 1 and "changed while" in out and "NOT changed" in out
+    assert cfg.read_text(encoding="utf-8").endswith("# edited meanwhile\n") and "[ai]" not in cfg.read_text(encoding="utf-8")

@@ -123,6 +123,7 @@ def _infer_site(username: str, site_ids: list[str]) -> str:
 @app.command("migrate")
 def migrate_command(
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change; write nothing."),
+    force: bool = typer.Option(False, "--force", help="Migrate even though MailForge looks to be running."),
 ) -> None:
     """Bring config.toml up to the current layout (adds [ai], renames [openclaw]).
 
@@ -132,7 +133,7 @@ def migrate_command(
     from .paths import config_file
 
     _announce()
-    raise typer.Exit(code=run_migrate(config_file(), dry_run=dry_run, echo=typer.echo))
+    raise typer.Exit(code=run_migrate(config_file(), dry_run=dry_run, force=force, echo=typer.echo))
 
 
 @app.command()
