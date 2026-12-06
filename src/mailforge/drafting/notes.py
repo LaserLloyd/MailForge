@@ -110,7 +110,8 @@ _SINGLETON = {"greeting", "signoff", "length", "plain", "language"}
 
 
 def applicable_notes(store: Any, recipient: str, kind: str = "") -> list[Any]:
-    """Enabled notes that apply to this recipient, narrowest scope first, pinned first inside a scope."""
+    """Enabled notes that apply to this recipient, narrowest scope first, pinned first inside a scope,
+    a model's guesses after everything else (so the prompt budget drops them first)."""
     recipient = str(recipient or "").strip().lower()
     domain = recipient.rsplit("@", 1)[1] if "@" in recipient else ""
     wanted = [("recipient", recipient), ("domain", domain), ("kind", kind or ""), ("global", "")]
@@ -132,6 +133,7 @@ def applicable_notes(store: Any, recipient: str, kind: str = "") -> list[Any]:
             if rule in _SINGLETON:
                 taken_rules.add(rule)
             out.append(r)
+    out.sort(key=lambda r: r["source"] == "model")  # stable: every model guess after every other note
     return out
 
 

@@ -202,6 +202,15 @@ def test_merge_dedupes_and_never_touches_owner_or_pinned_notes(store):
     assert order.index("Keeps replies short.") < order.index("Rarely uses exclamation marks.")
 
 
+def test_a_narrow_model_note_never_outranks_the_owners_broader_note(store):
+    store.style_note_insert(scope="recipient", scope_key="sam@friend.example", rule="model", sig="a",
+                            text="Uses very short paragraphs.", source="model", evidence=3, pair_ids=[1, 2, 3])
+    store.style_note_insert(scope="global", scope_key="", rule="", sig="", text="Keeps replies short.",
+                            source="user", evidence=0, pair_ids=[], pinned=True)
+    order = [t for _r, t in notes.usable_notes(store, "sam@friend.example")]
+    assert order == ["Keeps replies short.", "Uses very short paragraphs."]
+
+
 def test_a_model_note_the_owner_deleted_does_not_come_back(store):
     s = _settings()
     _fill(store, s)
