@@ -200,3 +200,25 @@ async def test_add_form_names_the_preset_and_mailbox_choices(tmp_path):
                     assert "ui-settings" not in p.classes, "choice list nested inside a card"
                     p = getattr(getattr(p, "parent_slot", None), "parent", None)
     store.close()
+
+
+async def test_undo_since_window_is_one_of_the_offered_choices():
+    assert agents_pane.since_seconds("3600") == 3600 and agents_pane.since_seconds(86400) == 86400
+    for bad in ("1", "-5", "abc", "", None, "36000", "0"):
+        assert agents_pane.since_seconds(bad) is None, bad
+
+
+async def test_undo_since_run_reports_and_audits_even_when_it_crashes(tmp_path, monkeypatch):
+    store = open_store(tmp_path / "u.db")
+    ctx = Ctx(store=store, settings=_settings())
+    astore.add_agent(store, "bot", "Bot")
+
+    def boom(*a, **k):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(agents_pane.agate, "owner_undo_since", boom)
+    line, good = agents_pane.undo_since_run(ctx, "bot", "2020-01-01T00:00:00+00:00", 5)
+    assert good is False and "database is locked" in line and line.startswith("Undid 0.")
+    rows = [r for r in store.conn.execute("SELECT detail_json FROM audit_log WHERE event='agent_admin'")]
+    assert rows and "undo since" in str(rows[-1][0])
+    store.close()

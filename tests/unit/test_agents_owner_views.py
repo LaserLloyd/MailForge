@@ -191,3 +191,52 @@ def test_activity_filters(tmp_path):
         assert len(astore.activity(store, "sorter", "all")) >= 5
         u = astore.usage(store, "sorter")
         assert u["changes"] == 3 and u["refused"] == 1 and u["keys"]
+
+
+def test_undo_since_only_touches_rows_up_to_the_captured_id(tmp_path):
+    """The confirm shows N changes; an action the agent makes while the dialog is open is not
+    undone by the click."""
+    s = settings()
+    with open_store(tmp_path / "m.db") as store:
+        ids, key, outs = _three_done(store, s)
+        from mailforge.agents.owner import owner_undo_since, undoable_since
+
+        cut = max(int(r["id"]) for r in undoable_since(store, "sorter", _iso(-3600)))
+        late = ok(store, s, key, "state", "sales", {"ids": [inbound(store, uid=8)], "state": "later"})
+        assert int(late["action_id"]) > cut
+        res = owner_undo_since(store, s, "sorter", _iso(-3600), max_id=cut)
+        assert res["undone"] == 3
+        assert astore.get_action(store, late["action_id"])["undone_at"] is None
+
+
+def test_undo_since_caps_a_run_and_says_how_many_remain(tmp_path):
+    s = settings()
+    with open_store(tmp_path / "c.db") as store:
+        _three_done(store, s)
+        from mailforge.agents.owner import owner_undo_since
+
+        res = owner_undo_since(store, s, "sorter", _iso(-3600), limit=2)
+        assert (res["undone"], res["remaining"]) == (2, 1)
+        res = owner_undo_since(store, s, "sorter", _iso(-3600), limit=2)
+        assert (res["undone"], res["remaining"]) == (1, 0)
+
+
+def test_undo_since_counts_an_unexpected_error_and_goes_on(tmp_path, monkeypatch):
+    s = settings()
+    with open_store(tmp_path / "e.db") as store:
+        ids, key, outs = _three_done(store, s)
+        from mailforge.agents import owner
+
+        real = owner.owner_undo
+        calls = []
+
+        def flaky(st, se, action_id):
+            calls.append(action_id)
+            if len(calls) == 1:
+                raise RuntimeError("disk exploded")
+            return real(st, se, action_id)
+
+        monkeypatch.setattr(owner, "owner_undo", flaky)
+        res = owner.owner_undo_since(store, s, "sorter", _iso(-3600))
+        assert (res["undone"], res["failed"]) == (2, 1)
+        assert "disk exploded" in res["reasons"][0]

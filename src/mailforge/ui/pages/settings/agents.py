@@ -10,6 +10,7 @@ An agent can never send mail: there is no capability, tick or button for it anyw
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -17,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
-from nicegui import ui
+from nicegui import run, ui
 
 from ....agents import owner as agate
 from ....agents import store as astore
@@ -142,9 +143,11 @@ def _confirm(title: str, text: str, confirm_label: str, on_confirm: Any, *, dang
         with ui.row().classes("justify-end w-full q-gutter-sm"):
             ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
 
-            def go() -> None:
+            async def go() -> None:
                 dialog.close()
-                on_confirm()
+                result = on_confirm()
+                if inspect.isawaitable(result):
+                    await result
 
             ui.button(confirm_label, on_click=go).props("no-caps color=negative" if danger else "no-caps color=primary")
     dialog.open()
@@ -506,6 +509,37 @@ def _activity_row(ctx: Ctx, r: dict[str, Any], refresh: Any) -> None:
             kit.button("Undo", "secondary", on_click=undo)
 
 
+def since_seconds(value: Any) -> int | None:
+    """The chosen window in seconds, only when it is one of the offered choices."""
+    v = str(value if value is not None else "").strip()
+    return int(v) if v in SINCE_CHOICES else None
+
+
+def undo_since_run(ctx: Ctx, aid: str, since: str, max_id: int) -> tuple[str, bool]:
+    """Undo what the agent did since ``since`` up to action ``max_id`` (what the confirm showed).
+    Always returns the result line and always writes the audit entry, whatever goes wrong."""
+    out: dict[str, Any] = {"undone": 0, "left_alone": 0, "failed": 0, "remaining": 0}
+    crashed = ""
+    try:
+        out = agate.owner_undo_since(ctx.store, ctx.settings, aid, since, max_id=max_id)
+    except Exception as e:  # noqa: BLE001 - the page must say what happened
+        log.exception("undo since failed")
+        crashed = kit.reason_of(e)
+    finally:
+        _audit(ctx, "undo since", agent=aid, since=since, max_id=max_id, crashed=crashed,
+               **{k: out[k] for k in ("undone", "left_alone", "failed", "remaining")})
+    line = f"Undid {out['undone']}."
+    if out["left_alone"]:
+        line += f" Left {out['left_alone']} alone because the mail changed since."
+    if out["failed"]:
+        line += f" {out['failed']} could not be undone: see the list."
+    if out["remaining"]:
+        line += f" {out['remaining']} more remain: press the button again."
+    if crashed:
+        line += f" Stopped by an error: {crashed}"
+    return line, not out["failed"] and not crashed
+
+
 def _undo_since(ctx: Ctx, aid: str, name: str, refresh: Any) -> None:
     form = kit.Form("undosince")
     with kit.card():
@@ -517,29 +551,30 @@ def _undo_since(ctx: Ctx, aid: str, name: str, refresh: Any) -> None:
 
     async def _go() -> None:
         v = await form.values()
-        secs = int(str(v.get("since") or "3600"))
+        secs = since_seconds(v.get("since") or "3600")
+        if secs is None:
+            kit.say(res, "Pick one of the times in the list.", False)
+            return
         since = (datetime.now(timezone.utc) - timedelta(seconds=secs)).isoformat()
         rows = agate.undoable_since(ctx.store, aid, since)
         if not rows:
-            kit.say(res, f"Nothing to undo from {SINCE_CHOICES.get(str(secs), 'that time')}.", None)
+            kit.say(res, f"Nothing to undo from {SINCE_CHOICES[str(secs)]}.", None)
             return
+        max_id = max(int(r["id"]) for r in rows)  # what this dialog counted; later actions are not touched
         words: dict[str, int] = {}
         for r in rows:
             w = astore.op_words(str(r["op"])).lower()
             words[w] = words.get(w, 0) + 1
         summary = ", ".join(f"{n} x {w}" for w, n in sorted(words.items()))
 
-        def run() -> None:
-            out = agate.owner_undo_since(ctx.store, ctx.settings, aid, since)
-            _audit(ctx, "undo since", agent=aid, since=since, **{k: out[k] for k in ("undone", "left_alone", "failed")})
-            line = f"Undid {out['undone']}."
-            if out["left_alone"]:
-                line += f" Left {out['left_alone']} alone because the mail changed since."
-            if out["failed"]:
-                line += f" {out['failed']} could not be undone: see the list."
-            kit.say(res, line, out["failed"] == 0)
+        async def run_it() -> None:
+            kit.say(res, "Undoing...", None)
+            line, good = await run.io_bound(undo_since_run, ctx, aid, since, max_id)
+            kit.say(res, line, good)
             refresh()
 
-        _confirm(f"Undo {len(rows)} change{'s' if len(rows) != 1 else ''} by {name}?",
-                 f"From {SINCE_CHOICES.get(str(secs), 'that time')}: {summary}. Newest first. Mail you changed "
-                 "yourself since is left alone.", "Undo them", run)
+        n = len(rows)
+        _confirm(f"Undo up to {n} change{'s' if n != 1 else ''} by {name}?",
+                 f"From {SINCE_CHOICES[str(secs)]}: {summary}. Newest first. A change to mail you have "
+                 "changed yourself since is left alone, so fewer than this may be undone.",
+                 "Undo them", run_it)

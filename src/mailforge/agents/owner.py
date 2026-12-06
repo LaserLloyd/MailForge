@@ -42,25 +42,38 @@ def owner_undo(store: Any, settings: Any, action_id: int) -> dict[str, Any]:
     return result
 
 
-def undoable_since(store: Any, agent_id: str, since_iso: str) -> list[Any]:
-    """The agent's not-yet-undone writes since ``since_iso``, newest first."""
-    return store.conn.execute(
-        "SELECT * FROM agent_actions WHERE agent_id=? AND outcome='ok' AND undo_ref IS NOT NULL "
-        "AND undone_at IS NULL AND op!='undo' AND ts>=? ORDER BY id DESC",
-        (str(agent_id), since_iso),
-    ).fetchall()
+def undoable_since(store: Any, agent_id: str, since_iso: str, max_id: int | None = None) -> list[Any]:
+    """The agent's not-yet-undone writes since ``since_iso`` (and with an id up to ``max_id``),
+    newest first."""
+    sql = ("SELECT * FROM agent_actions WHERE agent_id=? AND outcome='ok' AND undo_ref IS NOT NULL "
+           "AND undone_at IS NULL AND op!='undo' AND ts>=?")
+    params: list[Any] = [str(agent_id), since_iso]
+    if max_id is not None:
+        sql += " AND id<=?"
+        params.append(int(max_id))
+    return store.conn.execute(sql + " ORDER BY id DESC", params).fetchall()
 
 
-def owner_undo_since(store: Any, settings: Any, agent_id: str, since_iso: str) -> dict[str, Any]:
-    """The owner undoes everything one agent did since ``since_iso``, newest first.
+#: Most actions one "Undo everything since" click works through; the rest are counted and
+#: left for the next click.
+UNDO_SINCE_CAP = 500
 
-    Each action goes through :func:`owner_undo`, so one the owner (or anyone) changed
-    afterwards is refused ("changed since") and left alone; a failure is recorded and
-    counted, never reported as done. Returns the counts and the reason of every miss."""
+
+def owner_undo_since(store: Any, settings: Any, agent_id: str, since_iso: str, *,
+                     max_id: int | None = None, limit: int = UNDO_SINCE_CAP) -> dict[str, Any]:
+    """The owner undoes what one agent did since ``since_iso``, newest first.
+
+    ``max_id``: only actions up to this id (what the confirm dialog counted; anything the agent
+    does afterwards is not undone). At most ``limit`` actions per run; ``remaining`` says how many
+    are left. Each action goes through :func:`owner_undo`, so one the owner (or anyone) changed
+    afterwards is refused ("changed since") and left alone; any failure is recorded and counted,
+    never reported as done, and never stops the run."""
     from .undo import UndoFailed
 
-    out: dict[str, Any] = {"undone": 0, "left_alone": 0, "failed": 0, "reasons": []}
-    for r in undoable_since(store, agent_id, since_iso):
+    rows = undoable_since(store, agent_id, since_iso, max_id)
+    out: dict[str, Any] = {"undone": 0, "left_alone": 0, "failed": 0, "reasons": [],
+                           "remaining": max(0, len(rows) - int(limit))}
+    for r in rows[: int(limit)]:
         try:
             owner_undo(store, settings, int(r["id"]))
         except UndoFailed as e:
@@ -69,6 +82,9 @@ def owner_undo_since(store: Any, settings: Any, agent_id: str, since_iso: str) -
         except (OpConflict, OpInputError, LookupError) as e:
             out["left_alone"] += 1
             out["reasons"].append(f"#{r['id']}: {e}")
+        except Exception as e:  # noqa: BLE001 - one bad row must not stop the rest
+            out["failed"] += 1
+            out["reasons"].append(f"#{r['id']}: {type(e).__name__}: {e}")
         else:
             out["undone"] += 1
     return out
