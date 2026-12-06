@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from _sendauth import consume_authorization, stage_authorization, used_authorizations_last_hour  # noqa: F401
 import asyncio
 import json
 
@@ -59,7 +60,7 @@ def _draft(store, mid, state="PENDING") -> int:
 
 
 def _auth(store, draft_id, token="tok") -> int:
-    return store.create_send_authorization(draft_id, token, "sha", "customer@example.test",
+    return stage_authorization(store, draft_id, token, "sha", "customer@example.test",
                                            "sales@example.test", "agent")
 
 
@@ -129,11 +130,11 @@ def test_purge_retires_open_drafts_and_revokes_tokens_but_not_sent_ones(tmp_path
         assert json.loads(d["guardrail_flags"])["reason"] == "source_purged"
         assert store.get_draft(sent_id)["state"] == "SENT"
         assert store.get_draft(manual)["state"] == "DRAFT"
-        assert store.consume_send_authorization(open_id, "tok", "sha") is None
+        assert consume_authorization(store, open_id, "tok", "sha") is None
         row = store.conn.execute("SELECT * FROM send_authorizations WHERE id=?",
                                  (auth_id,)).fetchone()
         assert row["used_at"] is None  # revoked, not "used": the hourly cap stays honest
-        assert store.agent_sends_last_hour() == 0
+        assert used_authorizations_last_hour(store) == 0
 
 
 def test_migration_retires_open_drafts_of_already_purged_sources_idempotently(tmp_path):
@@ -147,7 +148,7 @@ def test_migration_retires_open_drafts_of_already_purged_sources_idempotently(tm
     with open_store(path) as store:
         assert store.get_draft(did)["state"] == "REJECTED"
         assert json.loads(store.get_draft(did)["guardrail_flags"])["reason"] == "source_purged"
-        assert store.consume_send_authorization(did, "tok", "sha") is None
+        assert consume_authorization(store, did, "tok", "sha") is None
         updated = store.get_draft(did)["updated_at"]
     with open_store(path) as store:  # a second open changes nothing
         assert store.get_draft(did)["updated_at"] == updated
@@ -205,4 +206,4 @@ def test_edit_draft_revokes_staged_authorizations(tmp_path):
         did = _draft(store, mid)
         _auth(store, did)
         _edit_draft({"draft_id": did, "body": REPLY + " Thanks."}, "main", store, _settings())
-        assert store.consume_send_authorization(did, "tok", "sha") is None
+        assert consume_authorization(store, did, "tok", "sha") is None

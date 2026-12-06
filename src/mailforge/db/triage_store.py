@@ -505,7 +505,8 @@ class TriageStoreMixin:
             ph = ",".join("?" for _ in chunk)
             for r in self.conn.execute(
                 "SELECT id, seen, archived, trashed, trashed_at, triage_state, screening_status, "
-                "screening_reason, screening_source, found_in_trash, server_deleted_at "
+                "screening_reason, screening_source, found_in_trash, server_deleted_at, "
+                "spam_actor, trashed_by "
                 f"FROM messages WHERE id IN ({ph})",
                 chunk,
             ):
@@ -523,10 +524,15 @@ class TriageStoreMixin:
                 out.append(d)
         return out
 
-    def record_action(self, action: str, message_ids: list[int], before: list[dict[str, Any]]) -> int:
+    def record_action(
+        self, action: str, message_ids: list[int], before: list[dict[str, Any]],
+        *, actor: str = "user",
+    ) -> int:
         cur = self.conn.execute(
-            "INSERT INTO ui_actions(action,message_ids,before_json,created_at) VALUES(?,?,?,?)",
-            (action, json.dumps([int(i) for i in message_ids]), json.dumps(before), _now()),
+            "INSERT INTO ui_actions(action,message_ids,before_json,created_at,actor) "
+            "VALUES(?,?,?,?,?)",
+            (action, json.dumps([int(i) for i in message_ids]), json.dumps(before), _now(),
+             str(actor or "user")[:80]),
         )
         self.conn.commit()
         return int(cur.lastrowid or 0)
@@ -548,12 +554,13 @@ class TriageStoreMixin:
                     "UPDATE messages SET seen=?, seen_sync_pending=CASE WHEN seen!=? THEN 1 "
                     "ELSE seen_sync_pending END, archived=?, trashed=?, trashed_at=?, "
                     "triage_state=?, state_at=?, screening_status=?, screening_reason=?, "
-                    "screening_source=?, found_in_trash=?, server_deleted_at=? "
-                    "WHERE id=? AND purged_at IS NULL",
+                    "screening_source=?, found_in_trash=?, server_deleted_at=?, spam_actor=?, "
+                    "trashed_by=? WHERE id=? AND purged_at IS NULL",
                     (snap["seen"], snap["seen"], snap["archived"], snap["trashed"],
                      snap["trashed_at"], snap["triage_state"], _now(), snap["screening_status"],
                      snap["screening_reason"], snap["screening_source"],
-                     snap.get("found_in_trash", 0), snap.get("server_deleted_at"), mid),
+                     snap.get("found_in_trash", 0), snap.get("server_deleted_at"),
+                     snap.get("spam_actor"), snap.get("trashed_by"), mid),
                 )
                 self.conn.execute("DELETE FROM message_tags WHERE message_id=?", (mid,))
                 for t in snap.get("tags", []):

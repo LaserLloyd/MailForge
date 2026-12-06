@@ -82,11 +82,14 @@ def _local_date(iso: str) -> str:
 
 
 def tax_year(store: Any, year: int, *, tags: tuple[str, ...] = TAX_VIEW_TAGS,
-             min_confidence: float = 0.6) -> TaxYear:
+             min_confidence: float = 0.6, mailbox: str | None = None) -> TaxYear:
     """Every live (not deleted) message of ``year`` with one of ``tags`` at
     ``min_confidence`` or more (a tag set by hand always counts). Mail the
-    rules call uncertain (a promotion that mentions receipts) stays out."""
+    rules call uncertain (a promotion that mentions receipts) stays out.
+    Tags an agent added never count, whatever their confidence. ``mailbox``
+    limits the list to one mailbox (an agent's export)."""
     placeholders = ",".join("?" * len(tags))
+    extra = " AND a.name=?" if mailbox else ""
     rows = store.conn.execute(
         "SELECT m.id, m.received_at, m.subject, m.message_id, m.from_addr, m.from_name, "
         "m.has_attachments, a.name AS mailbox, t.tag, t.confidence, f.amount, f.amount_value, "
@@ -94,10 +97,12 @@ def tax_year(store: Any, year: int, *, tags: tuple[str, ...] = TAX_VIEW_TAGS,
         "JOIN message_tags t ON t.message_id=m.id LEFT JOIN message_facts f ON f.message_id=m.id "
         f"WHERE t.removed=0 AND t.tag IN ({placeholders}) "
         "AND (t.confidence>=? OR t.source IN ('user','sender_rule')) "
+        "AND t.source NOT LIKE 'agent:%' "
         "AND m.purged_at IS NULL AND m.trashed=0 AND m.found_in_trash=0 "
-        "AND datetime(m.received_at)>=datetime(?) AND datetime(m.received_at)<datetime(?) "
-        "ORDER BY datetime(m.received_at), m.id",
-        (*tags, float(min_confidence), f"{int(year):04d}-01-01", f"{int(year) + 1:04d}-01-01"),
+        "AND datetime(m.received_at)>=datetime(?) AND datetime(m.received_at)<datetime(?)"
+        + extra + " ORDER BY datetime(m.received_at), m.id",
+        (*tags, float(min_confidence), f"{int(year):04d}-01-01", f"{int(year) + 1:04d}-01-01",
+         *((mailbox,) if mailbox else ())),
     ).fetchall()
     order = {t: i for i, t in enumerate(TAX_VIEW_TAGS)}
     best: dict[int, Any] = {}

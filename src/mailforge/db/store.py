@@ -19,6 +19,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .agents_store import AgentsStoreMixin
 from .triage_store import TriageStoreMixin
 from ..security.inbound_screening import (
     AI_READABLE_STATUSES,
@@ -114,7 +115,14 @@ def default_site_id() -> str:
 _AUDIT_APPEND_LOCK = threading.Lock()
 
 
-class Store(TriageStoreMixin):
+#: True when no agent marked the row spam or trashed it (``{p}`` = table prefix).
+_HUMAN_SPAM_SQL = (
+    "COALESCE({p}spam_actor,'') NOT LIKE 'agent:%' "
+    "AND COALESCE({p}trashed_by,'') NOT LIKE 'agent:%'"
+)
+
+
+class Store(TriageStoreMixin, AgentsStoreMixin):
     def __init__(self, db_path: str | Path):
         self.db_path = Path(os.path.expanduser(os.path.expandvars(str(db_path)))).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,6 +177,7 @@ class Store(TriageStoreMixin):
         self._ensure_site_capacity()
         self._seed_response_templates()
         self._init_triage_schema()
+        self._init_agents_schema()
         if self.vec_enabled:
             self.conn.execute(
                 f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_embeddings "
@@ -1273,10 +1282,14 @@ class Store(TriageStoreMixin):
                     now,
                 ),
             )
+            # spam_actor: who put this mail on a spam/issue status. An agent's
+            # mark never makes it eligible for the immediate purge.
             self.conn.execute(
                 "UPDATE messages SET screening_status=?,screening_reason=?,"
-                "screening_source='USER' WHERE id=?",
-                (normalized, reason, int(message_id)),
+                "screening_source='USER',spam_actor=? WHERE id=?",
+                (normalized, reason,
+                 None if normalized == "CONTENT" else str(actor or "user")[:80],
+                 int(message_id)),
             )
             if normalized == "SPAM" and not str(actor or "").startswith("agent:"):
                 self.set_triage_state([int(message_id)], "done", commit=False)
@@ -1355,66 +1368,6 @@ class Store(TriageStoreMixin):
         return self.conn.execute(
             "SELECT * FROM attachments WHERE id=?", (int(attachment_id),)
         ).fetchone()
-
-    # ----- agent-relayed send authorizations (bridge prepare-send/send) -----
-    def create_send_authorization(
-        self,
-        draft_id: int,
-        token_hash: str,
-        body_sha256: str,
-        recipient: str,
-        from_addr: str,
-        author: str,
-        ttl_seconds: int = 900,
-    ) -> int:
-        now = datetime.now(timezone.utc)
-        expires = now.timestamp() + max(60, int(ttl_seconds))
-        expires_iso = datetime.fromtimestamp(expires, tz=timezone.utc).isoformat()
-        cur = self.conn.execute(
-            "INSERT INTO send_authorizations(draft_id,token_hash,body_sha256,"
-            "recipient,from_addr,author,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)",
-            (
-                int(draft_id),
-                token_hash,
-                body_sha256,
-                recipient,
-                from_addr,
-                str(author or "bridge")[:80],
-                now.isoformat(),
-                expires_iso,
-            ),
-        )
-        self.conn.commit()
-        return int(cur.lastrowid or 0)
-
-    def consume_send_authorization(
-        self, draft_id: int, token_hash: str, body_sha256: str
-    ) -> sqlite3.Row | None:
-        """Atomically consume a matching, unexpired, unused authorization.
-
-        Returns the row on success, None otherwise. Single-use: the UPDATE
-        marks it used in the same statement that validates it."""
-        now = datetime.now(timezone.utc).isoformat()
-        cur = self.conn.execute(
-            "UPDATE send_authorizations SET used_at=? "
-            "WHERE draft_id=? AND token_hash=? AND body_sha256=? "
-            "AND used_at IS NULL AND expires_at > ?",
-            (now, int(draft_id), token_hash, body_sha256, now),
-        )
-        self.conn.commit()
-        if cur.rowcount != 1:
-            return None
-        return self.conn.execute(
-            "SELECT * FROM send_authorizations WHERE draft_id=? AND token_hash=?",
-            (int(draft_id), token_hash),
-        ).fetchone()
-
-    def agent_sends_last_hour(self) -> int:
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS n FROM send_authorizations "
-            "WHERE used_at IS NOT NULL AND datetime(used_at)>=datetime('now','-1 hour')"
-        ).fetchone()
-        return int(row["n"] or 0)
 
     # ----- outbox: staged authorizations + the durable sent log -------------
     def list_staged_sends(
@@ -1764,7 +1717,12 @@ class Store(TriageStoreMixin):
     def set_message_archived(self, message_id: int, archived: bool = True) -> bool:
         return self.set_messages_archived([message_id], archived) == 1
 
-    def set_messages_trashed(self, message_ids: Iterable[int], trashed: bool = True) -> int:
+    def set_messages_trashed(
+        self, message_ids: Iterable[int], trashed: bool = True, *, actor: str = "user"
+    ) -> int:
+        """Move to (or out of) MailForge's Trash. ``actor`` (``user``,
+        ``screener`` or ``agent:<id>``) is kept in ``trashed_by``: mail an agent
+        trashed always waits the full holding period (see :meth:`trash_due_ids`)."""
         ids = self._message_ids(message_ids)
         if not ids:
             return 0
@@ -1774,12 +1732,14 @@ class Store(TriageStoreMixin):
             # COALESCE so re-deleting an already-deleted message does not restart it.
             sql = (
                 "UPDATE messages SET trashed=1,archived=0,trashed_at=COALESCE(trashed_at,?),"
+                "trashed_by=CASE WHEN trashed=1 THEN COALESCE(trashed_by,?) ELSE ? END,"
                 f"triage_state='done' WHERE id IN ({placeholders})"
             )
-            params: tuple[Any, ...] = (_now(), *ids)
+            who = str(actor or "user")[:80]
+            params: tuple[Any, ...] = (_now(), who, who, *ids)
         else:
             sql = (
-                "UPDATE messages SET trashed=0,trashed_at=NULL,"
+                "UPDATE messages SET trashed=0,trashed_at=NULL,trashed_by=NULL,"
                 "triage_state=CASE WHEN triage_state='done' THEN 'later' ELSE triage_state END "
                 f"WHERE id IN ({placeholders})"
             )
@@ -1813,8 +1773,8 @@ class Store(TriageStoreMixin):
             "SELECT m.id, m.from_addr, m.subject, m.received_at, m.trashed_at, "
             "m.screening_status, m.server_deleted_at, m.server_delete_error, "
             "a.name AS account_name, a.site_id AS site_id, "
-            f"CASE WHEN m.screening_status IN ({placeholders}) THEN NULL "
-            "ELSE datetime(COALESCE(m.trashed_at, m.received_at), ?) END AS due_at "
+            f"CASE WHEN m.screening_status IN ({placeholders}) AND {_HUMAN_SPAM_SQL.format(p='m.')} "
+            "THEN NULL ELSE datetime(COALESCE(m.trashed_at, m.received_at), ?) END AS due_at "
             "FROM messages m LEFT JOIN accounts a ON a.id=m.account_id "
             "WHERE m.trashed=1 AND m.purged_at IS NULL "
             + ("AND a.site_id=? " if site_id is not None else "")
@@ -1824,12 +1784,16 @@ class Store(TriageStoreMixin):
         ).fetchall()
 
     def trash_due_ids(self, *, retention_days: int = 60) -> list[int]:
-        """Ids the retention sweep should permanently delete right now."""
+        """Ids the retention sweep should permanently delete right now.
+
+        Spam/scam mail skips the holding period only when a person (or the
+        screener) both marked and trashed it: an agent's spam mark or an
+        agent's delete always waits the full ``retention_days``."""
         days = max(0, int(retention_days))
         placeholders = ",".join("?" for _ in self.PURGE_IMMEDIATELY)
         rows = self.conn.execute(
             "SELECT id FROM messages WHERE trashed=1 AND purged_at IS NULL AND ("
-            f"(screening_status IN ({placeholders}) "
+            f"(screening_status IN ({placeholders}) AND {_HUMAN_SPAM_SQL.format(p='')} "
             "AND datetime(COALESCE(trashed_at, received_at), ?) <= datetime('now')) "
             "OR datetime(COALESCE(trashed_at, received_at), ?) <= datetime('now')"
             ") ORDER BY id",

@@ -48,6 +48,9 @@ users_app = typer.Typer(
     ),
 )
 app.add_typer(users_app, name="users")
+from .agents.cli import agents_app  # noqa: E402
+
+app.add_typer(agents_app, name="agents")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("mailforge")

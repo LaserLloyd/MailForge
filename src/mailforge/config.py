@@ -8,6 +8,7 @@ keyring (see ``secrets.py``) under service names derived from the account
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from typing import Any, Literal
@@ -377,24 +378,28 @@ class ComposeSettings(BaseModel):
     signature: str = ""
 
 
-class OpenClawSettings(BaseModel):
-    """Optional 'OpenClaw link'. The app is a free-standing LM Studio client;
-    everything here is additive and OFF/empty by default.
+#: Keys of the old agent-send feature. Sending is human-only; these are dropped
+#: from older config files with one warning line (and never read).
+REMOVED_AGENT_KEYS = ("agent_send_enabled", "agent_send_per_hour", "agent_send_token_ttl_s")
 
-    OpenClaw (which runs the overall system) plugs in two ways:
 
-    * **Prompt updates** — drop updated ``<name>.txt`` templates into
+class AgentsSettings(BaseModel):
+    """Table ``[agents]`` (called ``[openclaw]`` before 0.10; the old name is
+    still read). Everything here is additive and optional: MailForge runs
+    with no agent at all.
+
+    * **Prompt updates**: drop updated ``<name>.txt`` templates into
       ``prompt_override_dir`` (see :func:`paths.prompt_override_dir`); they win
       over the packaged defaults with no restart. ``enabled=False`` ignores the
       override dir entirely.
-    * **Heavy lifting when online** — point ``heavy_lift_base_url`` at any
-      OpenAI-compatible endpoint OpenClaw exposes (a cloud model it has keys
-      for). When set AND reachable, the *draft* step uses it; on any error it
-      falls back to the local LM Studio model, so a missing/offline link never
-      breaks the app. The API key is read from the env var named by
-      ``heavy_lift_key_env`` (kept out of config/keyring so OpenClaw owns it).
+    * **Heavy lifting when online**: point ``heavy_lift_base_url`` at any
+      OpenAI-compatible endpoint. When set AND reachable, the *draft* step uses
+      it; on any error it falls back to the local model. The API key is read
+      from the env var named by ``heavy_lift_key_env``.
+    * ``agent_compose_per_day``: drafts all agents together may save per
+      rolling 24 h. 0 turns agent drafting off.
 
-    Empty ``heavy_lift_base_url`` => pure standalone on local LM Studio.
+    There is no setting that lets an agent send mail: a person presses Send.
     """
 
     enabled: bool = True
@@ -402,14 +407,20 @@ class OpenClawSettings(BaseModel):
     heavy_lift_base_url: str = ""  # e.g. "http://127.0.0.1:1234/v1"; "" => local only
     heavy_lift_model: str = ""
     heavy_lift_key_env: str = "MAILFORGE_HEAVY_KEY"
-    # --- agent-relayed send: REMOVED. The bridge has no send action any more; these
-    # three keys are only read so older config files still load. They do nothing.
-    agent_send_enabled: bool = False
-    agent_send_per_hour: int = 10
-    agent_send_token_ttl_s: int = 900
-    # New emails an agent may save as drafts per rolling 24 h (bridge ``compose``).
-    # Drafts only — a human sends them from Compose. 0 turns agent compose off.
     agent_compose_per_day: int = Field(default=20, ge=0)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_send_keys(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            dropped = [k for k in REMOVED_AGENT_KEYS if k in data]
+            if dropped:
+                data = {k: v for k, v in data.items() if k not in REMOVED_AGENT_KEYS}
+                logging.getLogger("mailforge.config").warning(
+                    "config: ignoring removed agent-send keys %s (sending is human-only)",
+                    ", ".join(dropped),
+                )
+        return data
 
 
 class TranslationSettings(BaseModel):
@@ -480,7 +491,7 @@ class Settings(BaseSettings):
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     style: StyleSettings = Field(default_factory=StyleSettings)
     compose: ComposeSettings = Field(default_factory=ComposeSettings)
-    openclaw: OpenClawSettings = Field(default_factory=OpenClawSettings)
+    agents: AgentsSettings = Field(default_factory=AgentsSettings)
     translation: TranslationSettings = Field(default_factory=TranslationSettings)
     tagging: TaggingSettings = Field(default_factory=TaggingSettings)
     category_rules: list[CategoryRule] = Field(default_factory=default_category_rules)
@@ -502,6 +513,21 @@ class Settings(BaseSettings):
             dotenv_settings,
             TomlConfigSettingsSource(settings_cls),
         )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _rename_openclaw_table(cls, data: Any) -> Any:
+        """Read ``[openclaw]`` (the table's name before 0.10) as ``[agents]``."""
+        if isinstance(data, dict) and "openclaw" in data:
+            data = dict(data)
+            old = data.pop("openclaw")
+            if "agents" in data:
+                logging.getLogger("mailforge.config").warning(
+                    "config: both [agents] and the old [openclaw] are set; [agents] is used"
+                )
+            else:
+                data["agents"] = old
+        return data
 
     # ----- enforcement of non-negotiable invariants (spec §0) -----
     def assert_invariants(self) -> None:

@@ -16,6 +16,9 @@ import re
 # Self-contained patterns (filter must not import heavy deps and must work even
 # if other security modules fail). Mirrors secrets_scan/presidio coverage.
 _REDACTIONS: list[tuple[re.Pattern[str], str]] = [
+    # MailForge agent keys (mfk_<key id>_<secret>): first, so no later pattern
+    # leaves part of one behind.
+    (re.compile(r"mfk_[A-Za-z0-9_-]+"), "<AGENT_KEY>"),
     # secrets
     (re.compile(r"-----BEGIN[\s\S]*?PRIVATE KEY-----"), "<PRIVATE_KEY>"),
     (re.compile(r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA)[0-9A-Z]{16}\b"), "<AWS_KEY>"),

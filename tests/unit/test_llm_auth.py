@@ -15,7 +15,7 @@ import httpx
 import pytest
 from _fakesf import FakeStudioForge
 
-from mailforge.config import LLMSettings, OpenClawSettings, Settings
+from mailforge.config import LLMSettings, AgentsSettings, Settings
 from mailforge.llm.bridge import LMStudioBridge, resolve_llm_api_key
 from mailforge.llm.model_ids import describe_mismatch, is_studioforge_id
 
@@ -220,7 +220,7 @@ def test_llm_check_refused_key_exits_1(monkeypatch):
 
 
 def test_openclaw_settings_unchanged_by_the_new_key():
-    assert OpenClawSettings().heavy_lift_key_env == "MAILFORGE_HEAVY_KEY"
+    assert AgentsSettings().heavy_lift_key_env == "MAILFORGE_HEAVY_KEY"
 
 
 # ------------------------------------------------------------------ scheme

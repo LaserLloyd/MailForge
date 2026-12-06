@@ -98,9 +98,16 @@ def ensure_folder(mailbox: MailBox, wanted: str) -> str:
 
 
 def role_folder(mailbox: MailBox, role: str, settings: Any) -> str:
-    """Destination folder for a move role (``receipts``/``payments``/``inbox``)."""
+    """Destination folder for a move role (``receipts``/``payments``/``inbox``),
+    or ``folder:<name>`` for one existing folder by name (an agent's move to a
+    folder the owner ticked, or an Undo moving mail back where it was)."""
     if role == "inbox":
         return "INBOX"
+    if role.startswith("folder:"):
+        name = role[len("folder:"):]
+        if not name:
+            raise MoveRefused("no folder named")
+        return name
     tagging = getattr(settings, "tagging", None)
     wanted = getattr(tagging, ROLE_SETTING[role], role.title()) if tagging else role.title()
     return ensure_folder(mailbox, str(wanted or role.title()))
@@ -254,7 +261,7 @@ def auto_file_candidates(store: Any, since_iso: str, limit: int = 50) -> list[tu
     rows = store.conn.execute(
         "SELECT m.id, t.tag FROM messages m JOIN message_tags t ON t.message_id=m.id "
         "WHERE t.tag IN ('receipt','payment') AND t.removed=0 AND t.source IN ('rule','sender_rule',"
-        "'user') AND t.confidence>=? AND m.folder='INBOX' AND m.purged_at IS NULL AND m.trashed=0 "
+        "'user') AND t.source NOT LIKE 'agent:%' AND t.confidence>=? AND m.folder='INBOX' AND m.purged_at IS NULL AND m.trashed=0 "
         "AND m.found_in_trash=0 AND datetime(m.received_at)>=datetime(?) AND m.id NOT IN "
         "(SELECT message_id FROM server_moves WHERE message_id IS NOT NULL) LIMIT ?",
         (CONFIDENT, since_iso, int(limit)),

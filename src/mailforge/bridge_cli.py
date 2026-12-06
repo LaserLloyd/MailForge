@@ -393,10 +393,10 @@ def _compose_draft(data: dict[str, Any], site: str, store: Any, settings: Any) -
     author = str(data.get("author") or "bridge")[:80]
     body = _with_signature(body, signature_for(settings, from_addr), data)
 
-    cap = int(settings.openclaw.agent_compose_per_day)
+    cap = int(settings.agents.agent_compose_per_day)
     since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     if cap <= 0:
-        raise BridgeInputError("agent compose is off (openclaw.agent_compose_per_day = 0)")
+        raise BridgeInputError("agent compose is off (agents.agent_compose_per_day = 0)")
     if _agent_draft_count(store, since) >= cap:
         raise BridgeInputError(
             f"daily agent compose cap reached ({cap} drafts in 24 h); "
@@ -457,9 +457,9 @@ def _agent_draft_count(store: Any, since: str) -> int:
 
 
 def _agent_draft_cap_check(store: Any, settings: Any) -> None:
-    cap = int(settings.openclaw.agent_compose_per_day)
+    cap = int(settings.agents.agent_compose_per_day)
     if cap <= 0:
-        raise BridgeInputError("agent drafting is off (openclaw.agent_compose_per_day = 0)")
+        raise BridgeInputError("agent drafting is off (agents.agent_compose_per_day = 0)")
     since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     if _agent_draft_count(store, since) >= cap:
         raise BridgeInputError(

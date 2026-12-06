@@ -135,7 +135,7 @@ def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 LOCAL_KEY_HINT = "llm.api_key_env (default MAILFORGE_LLM_API_KEY) or STUDIOFORGE_API_KEY"
-HEAVY_KEY_HINT = "openclaw.heavy_lift_key_env (default MAILFORGE_HEAVY_KEY)"
+HEAVY_KEY_HINT = "agents.heavy_lift_key_env (default MAILFORGE_HEAVY_KEY)"
 
 
 def auth_problem(status: int, key_set: bool) -> str:
@@ -346,7 +346,8 @@ class LMStudioBridge:
         from .providers import resolve_api_key
 
         llm = settings.llm
-        oc = getattr(settings, "openclaw", None)
+        # [agents] (named [openclaw] before 0.10; test doubles may still use the old name)
+        oc = getattr(settings, "agents", None) or getattr(settings, "openclaw", None)
         heavy_base = heavy_model = heavy_key = ""
         if oc is not None and getattr(oc, "enabled", False):
             heavy_base = oc.heavy_lift_base_url or ""

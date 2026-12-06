@@ -63,10 +63,11 @@ def test_no_send_class_op_exists():
     assert "gated_send" not in OP_CLASS.values()
 
 
-def test_agent_send_flag_is_still_readable_but_unused_by_the_bridge():
+def test_old_agent_send_flag_is_dropped_and_unused_by_the_bridge():
     from mailforge.config import Settings
 
-    assert Settings(openclaw={"agent_send_enabled": True}).openclaw.agent_send_enabled is True
+    s = Settings(openclaw={"agent_send_enabled": True})
+    assert not hasattr(s.agents, "agent_send_enabled")
     for path in _bridge_files():
         assert "agent_send" not in path.read_text(encoding="utf-8"), path
 

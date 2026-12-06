@@ -8,6 +8,7 @@ states is ever rendered as sent.
 
 from __future__ import annotations
 
+from _sendauth import consume_authorization, stage_authorization, used_authorizations_last_hour  # noqa: F401
 import hashlib
 
 import pytest
@@ -57,7 +58,7 @@ def _prepare_send(data, site, store, settings):
     did = data["draft_id"]
     draft = store.get_draft(did)
     tok = f"test-{did}"
-    store.create_send_authorization(
+    stage_authorization(store, 
         did, hashlib.sha256(tok.encode()).hexdigest(), "digest",
         draft["recipient"], "sales@example.test", str(data.get("author") or "test"),
     )
@@ -168,7 +169,7 @@ def test_staged_authorization_is_amber_until_used(tmp_path):
 def test_expired_authorization_is_its_own_state(tmp_path):
     with open_store(tmp_path / "g.db") as store:
         did = _seed_reply_draft(store)
-        store.create_send_authorization(
+        stage_authorization(store, 
             did, "hash-expired", "digest", "customer@example.test",
             "sales@example.test", "email-main", ttl_seconds=60,
         )
@@ -188,7 +189,7 @@ def test_consumed_token_without_a_transmission_is_unknown_not_sent(tmp_path):
         did = _seed_reply_draft(store)
         out = _prepare_send({"draft_id": did}, "main", store, _settings())
         token_hash = hashlib.sha256(out["send_token"].encode()).hexdigest()
-        store.consume_send_authorization(did, token_hash, "digest")
+        consume_authorization(store, did, token_hash, "digest")
         row = store.list_staged_sends()[0]
         state, label, kind = status_of(row, "staged")
         assert state == "UNKNOWN" and kind == "error"
@@ -200,7 +201,7 @@ def test_consumed_token_without_a_transmission_is_unknown_not_sent(tmp_path):
 def test_recorded_transmission_supersedes_its_authorization(tmp_path):
     with open_store(tmp_path / "i.db") as store:
         did = _seed_reply_draft(store)
-        auth_id = store.create_send_authorization(
+        auth_id = stage_authorization(store, 
             did, "hash-used", "digest", "customer@example.test",
             "sales@example.test", "email-main",
         )
@@ -376,17 +377,16 @@ def test_outbox_detail_shows_verbatim_body_and_no_send_control(tmp_path):
         assert labels == {"Back", "Open the draft to review and approve"}
 
 
-def test_demo_seeds_a_staged_and_a_sent_example(tmp_path):
+def test_demo_seeds_a_sent_example_and_no_agent_send_token(tmp_path):
     from mailforge.demo import seed_demo
 
     with open_store(tmp_path / "p.db") as store:
         seed_demo(store)
         assert any(r["outcome"] == "SENT" for r in store.list_sent_messages())
-        staged = store.list_staged_sends()
-        assert [status_of(r, "staged")[0] for r in staged] == ["STAGED"]
-        # Re-seeding must not duplicate or crash on the UNIQUE token hash.
+        # Agents cannot stage sends any more, so the demo shows none.
+        assert store.list_staged_sends() == []
         seed_demo(store)
-        assert len(store.list_staged_sends()) == 1
+        assert store.list_staged_sends() == []
         assert len(store.list_sent_messages()) == 1
 
 

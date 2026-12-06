@@ -358,6 +358,11 @@ def render(
             log.warning("could not load manual draft %s: %s", draft_id, e)
         if saved is None:
             ui.notify("Saved draft not found.", type="warning")
+        else:
+            # The owner has the draft open: no agent may change it from now on.
+            mark = getattr(store, "mark_draft_human_opened", None)
+            if mark is not None:
+                mark(int(draft_id))
 
     selected_template = None
     if saved is None and template_id is not None:

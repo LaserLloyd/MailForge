@@ -186,7 +186,7 @@ def _trash(data: dict[str, Any], site: str, store: Any, settings: Any) -> dict[s
 
     return _bulk(
         data, site, store, "trash", check,
-        lambda ids: store.set_messages_trashed(ids, trashed),
+        lambda ids: store.set_messages_trashed(ids, trashed, actor=f"agent:{_author(data)}"),
         lambda mid: {"trashed": trashed},
     )
 
@@ -352,7 +352,7 @@ def _config_summary(data: dict[str, Any], site: str, store: Any, settings: Any) 
         "mailboxes": [a.name for a in settings.imap_accounts if a.site_id == site],
         "retention": {"trash_retention_days": int(settings.security.trash_retention_days)},
         "caps": {
-            "agent_compose_per_day": int(settings.openclaw.agent_compose_per_day),
+            "agent_compose_per_day": int(settings.agents.agent_compose_per_day),
             "triage_per_day": TRIAGE_PER_DAY,
             "bulk_ids_max": BULK_MAX,
         },

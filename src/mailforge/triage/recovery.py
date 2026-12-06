@@ -78,13 +78,14 @@ def make_ingester(store: Any, settings: Any, account: Any) -> Callable[[Any, Any
 
 
 def local_trash_candidates(store: Any) -> list[dict[str, Any]]:
-    """Money-tagged mail in MailForge's own Trash that still has its content."""
+    """Money-tagged mail in MailForge's own Trash that still has its content
+    (tags an agent added do not count: an agent cannot pull mail out of Trash)."""
     rows = store.conn.execute(
         "SELECT m.id, a.name AS account, m.received_at, m.from_addr, m.subject, m.trashed_at, "
         "t.tag, t.confidence, t.source FROM messages m JOIN accounts a ON a.id=m.account_id "
         "JOIN message_tags t ON t.message_id=m.id WHERE m.trashed=1 AND m.purged_at IS NULL "
-        "AND m.found_in_trash=0 AND t.removed=0 AND t.tag IN ('receipt','payment','invoice','tax',"
-        "'statement') ORDER BY m.id"
+        "AND m.found_in_trash=0 AND t.removed=0 AND t.source NOT LIKE 'agent:%' "
+        "AND t.tag IN ('receipt','payment','invoice','tax','statement') ORDER BY m.id"
     ).fetchall()
     out: dict[int, dict[str, Any]] = {}
     for r in rows:

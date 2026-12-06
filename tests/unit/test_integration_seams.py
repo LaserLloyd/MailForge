@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from mailforge.config import LLMSettings, OpenClawSettings, Settings
+from mailforge.config import LLMSettings, AgentsSettings, Settings
 from mailforge.llm import prompts
 from mailforge.llm.bridge import LMStudioBridge
 
@@ -40,7 +40,7 @@ def test_heavy_lift_off_by_default():
 def test_heavy_lift_on_when_configured(monkeypatch):
     monkeypatch.setenv("MAILFORGE_HEAVY_KEY", "k-123")
     s = Settings(
-        openclaw=OpenClawSettings(
+        agents=AgentsSettings(
             heavy_lift_base_url="http://127.0.0.1:9/v1",
             heavy_lift_model="big-online-model",
         )
@@ -54,7 +54,7 @@ def test_heavy_lift_on_when_configured(monkeypatch):
 def test_heavy_disabled_flag_ignores_link(monkeypatch):
     monkeypatch.setenv("MAILFORGE_HEAVY_KEY", "k-123")
     s = Settings(
-        openclaw=OpenClawSettings(
+        agents=AgentsSettings(
             enabled=False,
             heavy_lift_base_url="http://127.0.0.1:9/v1",
             heavy_lift_model="big",

@@ -89,6 +89,14 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
     settings.assert_invariants()
     install_redaction()
 
+    from .security.datadir import DataDirError, ensure_private_data_dir
+
+    try:
+        ensure_private_data_dir()
+    except DataDirError as e:
+        log.error("MailForge will not start: %s", e)
+        raise SystemExit(f"MailForge will not start: {e}") from None
+
     prepare_private_state(start_ui)
 
     # Lockout recovery: a RESET_LOGIN file in the data dir is read ONCE, here, before

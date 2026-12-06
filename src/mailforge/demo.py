@@ -396,11 +396,10 @@ def seed_demo(store: Any) -> dict[str, int]:
             )
             store.record_send_append(record, "OK", folder="Sent")
 
-    # Outbox: one message staged by an agent and still awaiting a human yes —
-    # the amber state the page exists to make impossible to miss.
+    # A reply drafted and waiting for a human to review and send it.
     staged_source = message_ids.get("Speaking slot at the maker meetup?")
     if staged_source is not None and seed_outbox:
-        staged_draft = store.create_draft(
+        store.create_draft(
             message_id=staged_source,
             thread_id=threads.get("Speaking slot at the maker meetup?", "demo-thread-3"),
             recipient="jordan.pike@example.org",
@@ -414,15 +413,6 @@ def seed_demo(store: Any) -> dict[str, int]:
             site_id="main",
         )
         drafts += 1
-        store.create_send_authorization(
-            staged_draft,
-            "demo-token-hash-not-a-real-token",
-            "demo-body-digest",
-            "jordan.pike@example.org",
-            "hello@example.com",
-            "email-main",
-            ttl_seconds=3600,
-        )
 
     return {"accounts": len(accounts), "messages": inserted, "drafts": drafts}
 

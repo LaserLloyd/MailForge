@@ -430,6 +430,11 @@ def render(
             )
         return
 
+    # The owner has the draft open in the editor: no agent may change it from now on.
+    mark = getattr(store, "mark_draft_human_opened", None)
+    if mark is not None:
+        mark(int(draft_id))
+
     message_id = draft["message_id"]
     recipient = draft["recipient"] or ""
     try:

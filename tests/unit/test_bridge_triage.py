@@ -3,6 +3,7 @@ outbox, sent, trash-queue, attachments, config-summary, activity, list views."""
 
 from __future__ import annotations
 
+from _sendauth import consume_authorization, stage_authorization, used_authorizations_last_hour  # noqa: F401
 import json
 
 import pytest
@@ -215,7 +216,7 @@ def test_withdraw_only_agent_written_open_drafts(tmp_path):
         mine = store.create_draft(mid, "t1", "customer@example.test", "Re: S", "body", "PENDING",
                                   {"agent_written": True, "author": "ds_flash"})
         theirs = store.create_manual_draft("sales@example.test", "x@example.test", "Hi", "Body")
-        store.create_send_authorization(mine, "tok", "sha", "customer@example.test",
+        stage_authorization(store, mine, "tok", "sha", "customer@example.test",
                                         "sales@example.test", "agent")
         with pytest.raises(BridgeInputError, match="agent"):
             H["withdraw-draft"]({"draft_id": theirs}, "main", store, _settings())
@@ -225,7 +226,7 @@ def test_withdraw_only_agent_written_open_drafts(tmp_path):
         flags = json.loads(d["guardrail_flags"])
         assert d["state"] == "REJECTED" and flags["withdrawn_by"] == "ds_flash"
         assert flags["agent_written"] is True
-        assert store.consume_send_authorization(mine, "tok", "sha") is None
+        assert consume_authorization(store, mine, "tok", "sha") is None
         assert store.get_draft(theirs)["state"] == "DRAFT"
         with pytest.raises(BridgeInputError, match="cannot be withdrawn"):
             H["withdraw-draft"]({"draft_id": mine}, "main", store, _settings())
@@ -264,7 +265,7 @@ def test_outbox_staged_and_sent_never_leak_tokens_and_are_site_bound(tmp_path):
     with open_store(tmp_path / "o.db") as store:
         mid = _inbound(store)
         did = store.create_draft(mid, "t1", "customer@example.test", "Re: S", "the body", "PENDING", {})
-        store.create_send_authorization(did, "SECRETHASH", "sha", "customer@example.test",
+        stage_authorization(store, did, "SECRETHASH", "sha", "customer@example.test",
                                         "sales@example.test", "agent")
         rid = store.begin_send_record("sales@example.test", "customer@example.test", "Hello",
                                       "sent body text", origin="ui_compose", site_id="main")
