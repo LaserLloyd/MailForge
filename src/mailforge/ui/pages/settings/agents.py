@@ -175,13 +175,16 @@ def _confirm(title: str, text: str, confirm_label: str, on_confirm: Any, *, dang
     with ui.dialog() as dialog, ui.card().classes("bb-card").style("width: min(480px, 94vw); padding: 18px"):
         ui.label(title).classes("text-subtitle1 text-weight-bold")
         ui.label(text).style("font-size: 12.5px; max-width: 420px")
-        tick = ui.checkbox(checkbox).props('id="confirm-extra"') if checkbox else None
+        extra = kit.Form("confirm")
+        if checkbox:
+            extra.checks("extra", "Before you confirm", {"yes": checkbox}, set())
         with ui.row().classes("justify-end w-full q-gutter-sm"):
             ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
 
             async def go() -> None:
+                ticked = bool((await extra.values()).get("extra")) if checkbox else False
                 dialog.close()
-                result = on_confirm(bool(tick.value)) if tick is not None else on_confirm()
+                result = on_confirm(ticked) if checkbox else on_confirm()
                 if inspect.isawaitable(result):
                     await result
 
