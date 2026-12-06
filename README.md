@@ -37,7 +37,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - Demo mode with fictional mail ([Commands](docs/commands.md#demo-mode))
 - Runs as a background service or in Docker on Linux, Windows and macOS ([Install](docs/install.md))
 
-Current version: 0.9.0.dev1 (development build), see the [changelog](CHANGELOG.md).
+Current version: 0.9.0.dev2 (development build), see the [changelog](CHANGELOG.md).
 
 ## Quick start
 
