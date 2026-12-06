@@ -361,6 +361,20 @@ def account_list() -> None:
         )
 
 
+def _drop_grants(settings: object, mailbox: str) -> None:
+    """Agents' grants on a removed mailbox go with it (a mailbox added later under
+    the same name must not inherit them)."""
+    from .agents.store import drop_mailbox_grants
+    from .db.store import open_store
+
+    try:
+        with open_store(settings.resolved_db_path()) as store:
+            drop_mailbox_grants(store, mailbox)
+    except Exception as e:  # noqa: BLE001 - the mailbox IS removed; say what is left
+        typer.secho(f"agent grants on '{mailbox}' could not be removed ({e.__class__.__name__}); "
+                    f"run `mailforge agents revoke-grant <agent> --mailbox {mailbox}`", fg="yellow")
+
+
 @app.command("account-remove")
 def account_remove(
     name: str = typer.Argument(..., help="Account label to remove."),
@@ -389,6 +403,7 @@ def account_remove(
     except AccountError as e:
         typer.secho(f"{e} Nothing changed.", fg="red")
         raise typer.Exit(code=2) from None
+    _drop_grants(settings, account.name)
     typer.secho(f"Removed {account.username} ('{account.name}'). History retained.", fg="green")
     if purge_failures:
         typer.secho(

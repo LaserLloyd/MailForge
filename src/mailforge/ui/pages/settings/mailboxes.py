@@ -228,6 +228,9 @@ def _do_remove(ctx: Ctx, account: Any, dialog: Any) -> None:
 
     try:
         remove_account(ctx.settings, account.name)
+        from ....agents.store import drop_mailbox_grants
+
+        drop_mailbox_grants(ctx.store, account.name)
     except AccountError as e:
         ui.notify(str(e), type="negative", timeout=10000)
         return

@@ -183,3 +183,29 @@ def test_l1_special_use_flags_refuse_grant_and_move(tmp_path):
     with pytest.raises(F.MoveRefused):
         F.role_folder(mb, "folder:Gelöschte Elemente", None)
     assert F.role_folder(mb, "folder:INBOX", None) == "INBOX"
+
+
+# ---------------------------------------------------------------- L2
+def test_l2_removing_a_mailbox_deletes_its_grants(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from mailforge import accounts as accounts_mod
+    from mailforge import cli
+    from mailforge.agents import store as astore
+    from mailforge.config import IMAPAccount, Settings
+
+    db = tmp_path / "l2.db"
+    acct = IMAPAccount(name="sales", username="u@example.test", host="imap.example", site_id="main")
+    s = Settings(imap_accounts=[acct])
+    monkeypatch.setattr("mailforge.config.load_settings", lambda: s)
+    monkeypatch.setattr(Settings, "resolved_db_path", lambda self: db)
+    monkeypatch.setattr(accounts_mod, "remove_account",
+                        lambda settings, name, **k: settings.imap_accounts.pop())
+    with open_store(db) as store:
+        agent(store, "bot", {"sales": ["read_list", "tag"], "support": ["read_list"]})
+    r = CliRunner().invoke(cli.app, ["account-remove", "sales", "--yes"])
+    assert r.exit_code == 0, r.output
+    with open_store(db) as store:
+        rows = store.conn.execute("SELECT mailbox FROM agent_grants").fetchall()
+        assert [x["mailbox"] for x in rows] == ["support"]
+        astore.grant(store, "bot", "sales", ["read_list"], known_mailboxes=["sales"])  # re-added: fresh

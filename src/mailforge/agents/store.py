@@ -202,6 +202,15 @@ def revoke_grant(store: Any, agent_id: str, mailbox: str,
     return int(cur.rowcount)
 
 
+def drop_mailbox_grants(store: Any, mailbox: str) -> int:
+    """Delete every agent's grants on a mailbox that was removed, so a mailbox
+    added later under the same name starts with none."""
+    cur = store.conn.execute("DELETE FROM agent_grants WHERE lower(mailbox)=lower(?)",
+                             (str(mailbox),))
+    store.conn.commit()
+    return int(cur.rowcount)
+
+
 def grants_for(store: Any, agent_id: str) -> dict[str, dict[str, Any]]:
     """``{mailbox: {capability: scope or None}}``."""
     out: dict[str, dict[str, Any]] = {}
