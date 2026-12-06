@@ -329,10 +329,17 @@ def _install_host_guard(port: int) -> None:
                 await self.app(scope, receive, send)
                 return
             if kind == "http":
-                from starlette.responses import PlainTextResponse
+                from starlette.responses import JSONResponse, PlainTextResponse
 
                 what = "Host header" if not host_ok else "Origin"
-                resp = PlainTextResponse(f"Forbidden: bad {what}", status_code=403)
+                if str(scope.get("path", "")).startswith("/api/"):
+                    # the agent API's error shape, for its clients
+                    code = "remote_refused" if not host_ok else "browser_refused"
+                    resp = JSONResponse({"ok": False, "error": {
+                        "code": code, "status": 403, "message": f"Forbidden: bad {what}"}},
+                        status_code=403, headers={"Cache-Control": "no-store"})
+                else:
+                    resp = PlainTextResponse(f"Forbidden: bad {what}", status_code=403)
                 await resp(scope, receive, send)
             else:
                 # Refuse the upgrade before the handshake completes.

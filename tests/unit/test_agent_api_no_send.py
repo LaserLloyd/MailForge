@@ -34,38 +34,59 @@ def test_a_d_e_static_rules_still_hold():
     assert {c.value for c in Capability} == set(FROZEN)
 
 
+_CHECK_B = r"""
+import json, sys
+from starlette.routing import Mount
+from starlette.testclient import TestClient
+from mailforge.api import registry
+from mailforge.api.routes import _Transport
+from mailforge.config import Settings
+from mailforge.db.store import open_store
+from mailforge.ui import app as ui_app
+
+with open_store(sys.argv[1]) as store:
+    ui_app.build_app(store, Settings(imap_accounts=[]), None, port=45873)
+    under_api = [r for r in ui_app.nicegui_app.routes
+                 if str(getattr(r, "path", "")).startswith("/api")]
+    assert len(under_api) == 1 and isinstance(under_api[0], Mount), under_api
+    mounted = under_api[0].app
+    assert isinstance(mounted, _Transport)
+    served = {(m, "/api" + rt.path) for rt in mounted.app.routes if hasattr(rt, "methods")
+              for m in rt.methods if m != "HEAD"}
+    assert served == {(r.method, r.path) for r in registry.ROUTES}, served ^ {
+        (r.method, r.path) for r in registry.ROUTES}
+    client = TestClient(ui_app.nicegui_app, base_url="http://127.0.0.1:45873",
+                        client=("127.0.0.1", 50001))
+    r = client.get("/api/v1/messages")
+    assert r.status_code == 401 and r.json()["ok"] is False, r.text
+    assert client.get("/api/v1/nope").json()["error"]["code"] == "not_found"
+    r = client.get("/api/v1/messages", headers={"host": "evil.example"})
+    assert r.status_code == 403, r.text  # the UI's guard, before the API ...
+    assert r.json()["error"]["code"] == "remote_refused"  # ... in the API's error shape
+    r = client.get("/api/v1/messages", headers={"origin": "http://evil.example"})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "browser_refused", r.text
+    assert client.get("/healthz", headers={"host": "evil.example"}).text.startswith("Forbidden")
+print("CHECK-B-OK")
+"""
+
+
 def test_b_every_api_route_is_declared(tmp_path):
-    """Nothing registers under /api/ except the API built from ROUTES."""
-    from starlette.routing import Mount
-    from starlette.testclient import TestClient
+    """Nothing registers under /api/ on the UI's app except the API built from ROUTES.
 
-    from mailforge.api.routes import _Transport
-    from mailforge.config import Settings
-    from mailforge.ui import app as ui_app
+    Run in a fresh process: the UI app is a process-wide singleton whose Host
+    guard and health route can be installed once, by whichever test builds it
+    first."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
 
-    with open_store(tmp_path / "b.db") as store:
-        if ui_app.nicegui_app.middleware_stack is None:
-            ui_app.build_app(store, Settings(imap_accounts=[]), None, port=45871)
-        else:  # built by an earlier test: point the API at this store
-            from mailforge.api.routes import mount_api
-
-            mount_api(ui_app.nicegui_app, store, Settings(imap_accounts=[]), ui_app._PORT)
-        under_api = [r for r in ui_app.nicegui_app.routes
-                     if str(getattr(r, "path", "")).startswith("/api")]
-        assert len(under_api) == 1 and isinstance(under_api[0], Mount), under_api
-        mounted = under_api[0].app
-        assert isinstance(mounted, _Transport)
-        served = {(m, "/api" + rt.path) for rt in mounted.app.routes if hasattr(rt, "methods")
-                  for m in rt.methods if m != "HEAD"}
-        assert served == {(r.method, r.path) for r in registry.ROUTES}
-        # the mounted API answers through the UI's app, behind its Host guard
-        client = TestClient(ui_app.nicegui_app, base_url=f"http://127.0.0.1:{ui_app._PORT}",
-                            client=("127.0.0.1", 50001))
-        r = client.get("/api/v1/messages")
-        assert r.status_code == 401 and r.json()["ok"] is False
-        assert client.get("/api/v1/nope").json()["error"]["code"] == "not_found"
-        r = client.get("/api/v1/messages", headers={"host": "evil.example"})
-        assert r.status_code == 403  # the UI's guard, before the API
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(root / "src"), str(root / "tests")]),
+           "MAILFORGE_HOME": str(tmp_path / "home")}
+    out = subprocess.run([sys.executable, "-c", _CHECK_B, str(tmp_path / "b.db")], env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0 and "CHECK-B-OK" in out.stdout, out.stderr[-3000:]
 
 
 def test_c_no_route_names_a_forbidden_power():
