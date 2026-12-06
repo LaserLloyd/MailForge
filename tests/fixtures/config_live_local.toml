@@ -1,0 +1,52 @@
+db_path = "/home/user/.local/share/mailforge/agent.db"
+
+[[imap_accounts]]
+name = "main"
+site_id = "main"
+host = "imap.example.test"
+port = 993
+username = "user@example.test"
+auth_method = "password"
+folders = [
+    "INBOX",
+]
+
+[smtp]
+host = "smtp.example.test"
+port = 587
+username = "user@example.test"
+starttls = true
+
+# the person's own comment: must survive the migration
+[llm]
+lm_studio_host = "192.0.2.20:1234"
+chat_model = "example/local-model"
+embedding_model = "example/embedder"
+ttl_seconds = 900
+context_length = 4096
+api_key_env = "EXAMPLE_LOCAL_KEY"
+primary = "local"
+fallback_to_local = false
+future_unknown_key = "kept untouched"
+
+[security]
+recipient_allowlist_domains = ["example.test"]
+require_human_approval = true
+autosend_allowed = false
+approvals_per_hour = 30   # inline comment stays
+
+[openclaw]
+enabled = true
+heavy_lift_base_url = "http://192.0.2.30:1234/v1"
+heavy_lift_model = "example/heavy"
+agent_send_enabled = true
+agent_send_per_hour = 5
+agent_send_token_ttl_s = 300
+agent_compose_per_day = 20
+
+[translation]
+enabled = false
+
+[tagging]
+model_enabled = true
+model_route = "api"

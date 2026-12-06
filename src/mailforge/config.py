@@ -159,6 +159,69 @@ class LLMSettings(BaseModel):
     fallback_to_local: bool = True
 
 
+class AiLocal(BaseModel):
+    """``[ai.local]``: any OpenAI-compatible server on this machine or network."""
+
+    base_url: str = "http://localhost:1234/v1"
+    model: str = ""
+    #: Name of the environment variable holding the server's key (never the key).
+    key_env: str = "MAILFORGE_LLM_API_KEY"
+
+
+class AiHosted(BaseModel):
+    """``[ai.hosted]``: a provider's API (a key or a subscription).
+
+    ``kind = "openai"`` speaks the OpenAI chat format, ``"anthropic"`` the
+    Messages format. The key lives in the OS keyring (entry ``llm/api``);
+    ``key_env`` may name an environment variable that overrides it.
+    """
+
+    kind: Literal["openai", "anthropic"] = "openai"
+    preset: str = ""
+    base_url: str = ""
+    model: str = ""
+    extra_body: dict[str, Any] = Field(default_factory=dict)
+    key_env: str = "MAILFORGE_CLOUD_API_KEY"
+    #: USD per million tokens, when the owner knows them (cost estimates).
+    price_in_per_1m: float | None = None
+    price_out_per_1m: float | None = None
+
+
+class AiPlatform(BaseModel):
+    """``[ai.platform]``: an agent platform's OpenAI-compatible endpoint."""
+
+    base_url: str = ""
+    model: str = ""
+    key_env: str = "MAILFORGE_PLATFORM_API_KEY"
+
+
+class AiFeatures(BaseModel):
+    tags: bool = True
+    needs: bool = True
+    summaries: bool = False
+    auto_drafts: bool = False
+    learning: bool = True
+    translation: bool = True
+
+
+class AiSettings(BaseModel):
+    """Table ``[ai]``: ONE setting with four levels (see ``mailforge/ai``).
+
+    ``none`` = no model anywhere (rules only); ``local`` = a model server of
+    your own; ``hosted`` = a provider API; ``platform`` = an agent platform's
+    endpoint. ``fallback`` is tried when the chosen backend fails.
+    Absent from the file = the older ``[llm]`` table decides (see
+    ``ai.registry.effective_ai``); ``mailforge migrate`` writes it.
+    """
+
+    backend: Literal["none", "local", "hosted", "platform"] = "none"
+    fallback: Literal["none", "local"] = "none"
+    local: AiLocal = Field(default_factory=AiLocal)
+    hosted: AiHosted = Field(default_factory=AiHosted)
+    platform: AiPlatform = Field(default_factory=AiPlatform)
+    features: AiFeatures = Field(default_factory=AiFeatures)
+
+
 class SecuritySettings(BaseModel):
     recipient_allowlist_domains: set[str] = Field(default_factory=set)
     recipient_block_domains: set[str] = Field(default_factory=set)
@@ -518,6 +581,7 @@ class Settings(BaseSettings):
         default_factory=lambda: dict(DEFAULT_SITES)
     )
     llm: LLMSettings = Field(default_factory=LLMSettings)
+    ai: AiSettings | None = None
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     style: StyleSettings = Field(default_factory=StyleSettings)
     compose: ComposeSettings = Field(default_factory=ComposeSettings)

@@ -215,6 +215,39 @@ def _scheme_of(host: str) -> str:
     return "https" if host.strip().lower().startswith("https://") else "http"
 
 
+def _ai_overrides(ai: Any) -> dict[str, Any]:
+    """Bridge arguments from the ``[ai]`` table (facade for callers that have not
+    moved to ``mailforge.ai`` yet). Levels the bridge cannot speak (an
+    Anthropic-compatible host, a platform) leave the legacy ``[llm]`` values in
+    place and say so once; the ``none`` level is enforced by the callers that
+    use ``mailforge.ai`` (see ``ai.registry.resolve``)."""
+    from types import SimpleNamespace
+
+    from ..ai.registry import hosted_preset
+    from .providers import resolve_api_key
+
+    out: dict[str, Any] = {}
+    loc = ai.local
+    if loc.base_url.strip():
+        out["host"] = re.sub(r"/v1/?$", "", loc.base_url.strip())
+    if loc.model.strip():
+        out["model_id"] = loc.model.strip()
+    if ai.backend == "hosted":
+        if ai.hosted.kind != "openai":
+            log.warning("ai: the %s-compatible hosted backend is not used by the older chat paths yet; they stay on the local server", ai.hosted.kind)
+            out.update(primary="local", cloud_base_url="", cloud_model="", cloud_key="")
+        else:
+            base, model = hosted_preset(ai)
+            out.update(
+                cloud_base_url=base, cloud_model=model, cloud_extra_body=dict(ai.hosted.extra_body),
+                cloud_key=resolve_api_key(SimpleNamespace(cloud_key_env=ai.hosted.key_env)),
+                primary="api", fallback_to_local=ai.fallback == "local",
+            )
+    elif ai.backend == "local":
+        out["primary"] = "local"
+    return out
+
+
 class LMStudioBridge:
     """Thin async bridge to LM Studio (spec §6).
 
@@ -354,15 +387,9 @@ class LMStudioBridge:
             heavy_model = oc.heavy_lift_model or ""
             if heavy_base and oc.heavy_lift_key_env:
                 heavy_key = os.environ.get(oc.heavy_lift_key_env, "") or ""
-        return cls(
+        kw: dict[str, Any] = dict(
             host=llm.lm_studio_host,
             model_id=llm.chat_model,
-            embed_id=llm.embedding_model,
-            ttl_seconds=llm.ttl_seconds,
-            context_length=llm.context_length,
-            heavy_base_url=heavy_base,
-            heavy_model=heavy_model,
-            heavy_key=heavy_key,
             api_key=resolve_llm_api_key(llm),
             cloud_base_url=getattr(llm, "api_base_url", "") or "",
             cloud_model=getattr(llm, "api_model", "") or "",
@@ -370,6 +397,18 @@ class LMStudioBridge:
             cloud_extra_body=getattr(llm, "api_extra_body", None) or {},
             primary=getattr(llm, "primary", "local"),
             fallback_to_local=getattr(llm, "fallback_to_local", True),
+        )
+        ai = getattr(settings, "ai", None)
+        if ai is not None:  # a migrated config: [ai] decides which server answers
+            kw.update(_ai_overrides(ai))
+        return cls(
+            embed_id=llm.embedding_model,
+            ttl_seconds=llm.ttl_seconds,
+            context_length=llm.context_length,
+            heavy_base_url=heavy_base,
+            heavy_model=heavy_model,
+            heavy_key=heavy_key,
+            **kw,
         )
 
     # ----- transport helpers -----

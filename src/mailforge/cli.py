@@ -120,6 +120,21 @@ def _infer_site(username: str, site_ids: list[str]) -> str:
     return site_ids[0] if site_ids else DEFAULT_SITE_ID
 
 
+@app.command("migrate")
+def migrate_command(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change; write nothing."),
+) -> None:
+    """Bring config.toml up to the current layout (adds [ai], renames [openclaw]).
+
+    Writes a .bak-ai-<date> copy first; running it again changes nothing.
+    """
+    from .config_migrate import run_migrate
+    from .paths import config_file
+
+    _announce()
+    raise typer.Exit(code=run_migrate(config_file(), dry_run=dry_run, echo=typer.echo))
+
+
 @app.command()
 def version() -> None:
     """Print version."""

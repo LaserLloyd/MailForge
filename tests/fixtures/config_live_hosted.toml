@@ -1,0 +1,286 @@
+db_path = "/home/user/.local/share/mailforge/agent.db"
+
+[[imap_accounts]]
+name = "owner"
+site_id = "shop"
+host = "imap.example.test"
+port = 993
+username = "owner@shop.example.test"
+auth_method = "password"
+folders = [
+    "INBOX",
+]
+poll_interval_s = 30
+smtp_host = ""
+smtp_port = 587
+smtp_starttls = true
+signature = ""
+
+[[imap_accounts]]
+name = "contact"
+site_id = "shop"
+host = "imap.example.test"
+port = 993
+username = "contact@shop.example.test"
+auth_method = "password"
+folders = [
+    "INBOX",
+]
+poll_interval_s = 30
+smtp_host = ""
+smtp_port = 587
+smtp_starttls = true
+signature = ""
+
+[[imap_accounts]]
+name = "blog"
+site_id = "blog"
+host = "imap.example.test"
+port = 993
+username = "owner@blog.example.test"
+auth_method = "password"
+folders = [
+    "INBOX",
+]
+poll_interval_s = 30
+smtp_host = ""
+smtp_port = 587
+smtp_starttls = true
+signature = ""
+
+[[imap_accounts]]
+name = "hello_blog"
+site_id = "blog"
+host = "imap.example.test"
+port = 993
+username = "hello@blog.example.test"
+auth_method = "password"
+folders = [
+    "INBOX",
+]
+poll_interval_s = 30
+smtp_host = ""
+smtp_port = 587
+smtp_starttls = true
+signature = ""
+
+[smtp]
+host = "smtp.example.test"
+port = 587
+username = "owner@shop.example.test"
+starttls = true
+
+[sites.shop]
+name = "Example Shop"
+guidance = "Example text for the test fixture."
+screening_mode = "standard"
+triage_guidance = ""
+content_terms = []
+brand_terms = []
+knowledge_root = "~/site-shop"
+policy_file = "~/.config/mailforge/policies/shop.md"
+knowledge_pages = [
+    "index.html",
+    "faq.html",
+]
+knowledge_required_pages = [
+    "compliance.html",
+    "faq.html",
+    "index.html",
+    "legal.html",
+    "license.html",
+]
+knowledge_exclude_patterns = [
+    "placeholder",
+    "\\A(?=.*resolver)(?=.*(?:digest|\\b[a-f0-9]{64}\\b))",
+    "\\A(?=.*appeal)(?=.*(?:30 day|time-barred|deadline))",
+]
+knowledge_intro = "Example text for the test fixture."
+site_url = "https://shop.example.test"
+
+[sites.blog]
+name = "Example Blog"
+guidance = "Example text for the test fixture."
+screening_mode = "content_only"
+triage_guidance = "Example text for the test fixture."
+content_terms = [
+    "widgets?",
+    "gadgets?",
+]
+brand_terms = [
+    "exampleblog",
+]
+knowledge_root = "~/site-blog"
+policy_file = "~/.config/mailforge/policies/blog.md"
+knowledge_pages = []
+knowledge_required_pages = []
+knowledge_exclude_patterns = []
+knowledge_intro = ""
+site_url = "https://blog.example.test"
+
+[llm]
+lm_studio_host = "192.0.2.10:1234"
+chat_model = "unsloth/gemma-4-26B-A4B-it-qat-GGUF/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL"
+embedding_model = "mradermacher/Qwen3-VL-Embedding-8B-GGUF/Qwen3-VL-Embedding-8B.Q6_K"
+ttl_seconds = 1800
+context_length = 8192
+api_key_env = "MAILFORGE_LLM_API_KEY"
+primary = "api"
+api_preset = "minimax"
+api_base_url = "https://api.minimax.io/v1"
+api_model = "MiniMax-M3.1-Flash"
+cloud_key_env = "MAILFORGE_CLOUD_API_KEY"
+fallback_to_local = true
+
+[llm.api_extra_body]
+reasoning_split = true
+
+[security]
+recipient_allowlist_domains = []
+recipient_block_domains = []
+link_allowlist_domains = []
+require_human_approval = true
+autosend_allowed = false
+prompt_guard_threshold = 0.85
+pii_block_categories = [
+    "US_SSN",
+    "CREDIT_CARD",
+    "IBAN_CODE",
+]
+crossthread_ngram_n = 6
+crossthread_embedding_threshold = 0.85
+approvals_per_hour = 60
+quarantine_enabled = true
+quarantine_threshold = 0.85
+attachment_max_bytes = 15728640
+attachment_max_count = 25
+server_delete_mode = "trash"
+trash_retention_days = 60
+
+[security.impersonated_brands]
+examplehost = [
+    "examplehost.test",
+    "examplehost-registry.test",
+    "examplehost-mail.test",
+]
+
+[style]
+style_guide_paths = []
+context_doc_paths = []
+signature = ""
+tone = "professional"
+
+[compose]
+signature = "Sam"
+
+[openclaw]
+enabled = true
+prompt_override_dir = ""
+heavy_lift_base_url = ""
+heavy_lift_model = ""
+heavy_lift_key_env = "MAILFORGE_HEAVY_KEY"
+agent_compose_per_day = 20
+
+[translation]
+enabled = true
+include_held = true
+backfill_days = 14
+max_chars = 4000
+local_only = false
+
+[[category_rules]]
+name = "github"
+label = "GitHub"
+category = "GITHUB"
+from_domains = [
+    "github.com",
+]
+from_addrs = []
+list_id_suffixes = [
+    "github.com",
+]
+subject_regex = ""
+exempt_subject_regex = "(?i)^\\s*\\[github\\]\\s+(?:a\\s+(?:new\\s+)?(?:public|ssh|gpg|deploy)\\s+key|.*(?:personal\\s+access\\s+token|oauth\\s+app(?:lication)?|github\\s+app|two-factor|2fa|recovery\\s+codes?|password|sign[ -]?in|verify\\s+your\\s+device|requesting\\s+updated\\s+permissions|security\\s+(?:advisory|alert|key)|email\\s+address|third-party|sudo|authenticat))|\\b(?:dependabot\\s+alert|security\\s+advisory|secret\\s+scanning|vulnerabilit(?:y|ies)\\s+(?:found|alert))"
+exempt_reasons = [
+    "security_alert",
+]
+exempt_status = "POTENTIAL_ISSUE"
+priority = 1
+require_authenticated = true
+sites = []
+enabled = true
+
+[[category_rules]]
+name = "sos-wa"
+label = "WA Secretary of State"
+category = "WA_SOS"
+from_domains = [
+    "sos.wa.gov",
+]
+from_addrs = []
+list_id_suffixes = []
+subject_regex = "(?i)^(?!\\s*(re|fw|fwd)\\s*:)"
+exempt_subject_regex = ""
+exempt_reasons = []
+exempt_status = "POTENTIAL_ISSUE"
+priority = 1
+require_authenticated = true
+sites = [
+    "shop",
+    "blog",
+]
+enabled = true
+
+[[category_rules]]
+name = "receipts"
+label = "Receipts"
+category = "RECEIPTS"
+from_domains = []
+from_addrs = []
+list_id_suffixes = []
+subject_regex = "(?i)^(?!\\s*(?:re|fw|fwd|aw|wg|回复|答复|転送)\\s*[:：]).*\\b(?:receipt|invoice|order\\s+(?:confirm(?:ed|ation)|#|no\\.?|number|received|shipped|has\\s+shipped)|your\\s+order|purchase\\s+confirm(?:ed|ation)|thanks?\\s+(?:you\\s+)?for\\s+your\\s+(?:order|purchase))"
+exempt_subject_regex = ""
+exempt_reasons = []
+exempt_status = "POTENTIAL_ISSUE"
+priority = 1
+require_authenticated = true
+sites = []
+enabled = true
+match_any_sender = true
+
+[[category_rules]]
+name = "payments"
+label = "Payments"
+category = "PAYMENTS"
+from_domains = []
+from_addrs = []
+list_id_suffixes = []
+subject_regex = "(?i)^(?!\\s*(?:re|fw|fwd|aw|wg|回复|答复|転送)\\s*[:：]).*\\b(?:payments?\\s+(?:received|sent|confirm(?:ed|ation)|successful|processed|failed|declined|due|reminder|scheduled|method)|you(?:'ve|\\s+have)?\\s+(?:been\\s+)?paid|payout|refund(?:ed)?|you(?:r)?\\s+(?:were|was|have\\s+been)\\s+charged|billing|subscription\\s+(?:renew|confirm|cancel|receipt)|auto-?renew|upcoming\\s+(?:charge|renewal)|direct\\s+debit|bank\\s+transfer)"
+exempt_subject_regex = ""
+exempt_reasons = []
+exempt_status = "POTENTIAL_ISSUE"
+priority = 2
+require_authenticated = true
+sites = []
+enabled = true
+match_any_sender = true
+
+[[category_rules]]
+name = "logins"
+label = "Site logins"
+category = "LOGINS"
+from_domains = []
+from_addrs = []
+list_id_suffixes = []
+subject_regex = "(?i)^(?!\\s*(?:re|fw|fwd|aw|wg|回复|答复|転送)\\s*[:：]).*(?:\\bsign(?:ed)?[ -]?in\\b|\\blog(?:ged)?[ -]?in\\b|verification\\s+code|verify\\s+your\\s+(?:email|e-mail|account|device|identity|address)|confirm\\s+your\\s+(?:email|e-mail|account|address)|one[- ]time\\s+(?:code|pass)|security\\s+code|\\bOTP\\b|\\b2FA\\b|two[- ]factor|password\\s+reset|reset\\s+your\\s+password|magic\\s+link|new\\s+device|\\buse\\s+\\d{4,8}\\s+to\\b|login\\s+code|access\\s+code)"
+exempt_subject_regex = ""
+exempt_reasons = []
+exempt_status = "POTENTIAL_ISSUE"
+priority = 3
+require_authenticated = true
+sites = []
+enabled = true
+match_any_sender = true
+
+[ui]
+port = 60000
