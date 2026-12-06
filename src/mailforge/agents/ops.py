@@ -394,7 +394,11 @@ def _trash(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         if reason:
             return reason
         if not trashed:
-            return None if row["trashed"] else "message is not in Trash"
+            if not row["trashed"]:
+                return "message is not in Trash"
+            if str(row["trashed_by"] or "") != ctx.actor:
+                return "an agent can restore only mail it trashed itself"
+            return None
         if row["trashed"]:
             return "message is already in Trash"
         return triage_ops._gate_r(row)

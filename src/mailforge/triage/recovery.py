@@ -79,7 +79,7 @@ def make_ingester(store: Any, settings: Any, account: Any) -> Callable[[Any, Any
 
 def local_trash_candidates(store: Any) -> list[dict[str, Any]]:
     """Money-tagged mail in MailForge's own Trash that still has its content
-    (tags an agent added do not count: an agent cannot pull mail out of Trash)."""
+    (tags an agent added do not count: an agent cannot pull mail out of Trash by tagging it, and may restore only mail it trashed itself)."""
     rows = store.conn.execute(
         "SELECT m.id, a.name AS account, m.received_at, m.from_addr, m.subject, m.trashed_at, "
         "t.tag, t.confidence, t.source FROM messages m JOIN accounts a ON a.id=m.account_id "
