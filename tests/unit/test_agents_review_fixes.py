@@ -299,3 +299,21 @@ def test_l4_opened_while_model_thinks_discards_agent_revision(tmp_path, monkeypa
         with pytest.raises(ValueError, match="changed"):
             run(revised_by="bot")
         assert "P.S." not in store.get_draft(did)["body"]
+
+
+# ---------------------------------------------------------------- L6
+def test_l6_revoked_grant_means_no_undo_but_owner_undo_works(tmp_path):
+    from mailforge.agents import store as astore
+    from mailforge.agents.gate import owner_undo
+
+    s = settings()
+    with open_store(tmp_path / "l6.db") as store:
+        mid = inbound(store)
+        key = agent(store, "bot", {"sales": ["archive", "read_list"]})
+        out = ok(store, s, key, "archive", "sales", {"ids": [mid]})
+        astore.revoke_grant(store, "bot", "sales", ["archive"])
+        e = refused(store, s, key, "undo", "", {"action_id": out["action_id"]})
+        assert e.status == 403
+        assert store.get_message(mid)["archived"] == 1
+        owner_undo(store, s, out["action_id"])
+        assert store.get_message(mid)["archived"] == 0

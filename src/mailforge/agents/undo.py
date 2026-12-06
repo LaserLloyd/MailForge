@@ -25,7 +25,8 @@ from typing import Any
 
 from ..db.triage_store import MoveInProgress
 from . import store as astore
-from .ops import OpConflict, OpInputError, _draft_snapshot
+from .capabilities import parse
+from .ops import IMPLICIT, OpConflict, OpInputError, _draft_snapshot
 
 #: Snapshot fields compared for "changed since" (``state_at`` and the like are not).
 _COMPARED = ("seen", "archived", "trashed", "trashed_at", "triage_state", "screening_status",
@@ -142,6 +143,11 @@ def undo_action(store: Any, settings: Any, action_id: int, *, by: str,
         raise OpInputError("this action cannot be undone here")
     if action["undone_at"]:
         raise OpConflict("already undone")
+    if agent_id is not None and action["capability"] and action["capability"] != IMPLICIT:
+        # An agent whose grant was revoked can no longer undo what it did with it.
+        if not astore.has_grant(store, agent_id, str(action["mailbox"] or ""),
+                                parse(str(action["capability"]))):
+            raise PermissionError(str(action["capability"]))
     kind, _, ref = str(action["undo_ref"]).partition(":")
     ref_id = int(ref)
     if kind == "ui_action":
