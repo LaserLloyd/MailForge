@@ -35,9 +35,10 @@ log = logging.getLogger(__name__)
 
 # (key, label, material icon, route) — order = sidebar order.
 NAV: list[tuple[str, str, str, str]] = [
-    ("dashboard", "Dashboard", "dashboard", "/"),
-    ("mail", "Inbox", "inbox", "/mail"),
+    ("mail", "Inbox", "inbox", "/"),
     ("saved", "Saved", "bookmark", "/mail?filter=archived"),
+    ("taxes", "Taxes", "receipt_long", "/taxes"),
+    ("dashboard", "Dashboard", "dashboard", "/dashboard"),
     ("drafts", "AI Review", "auto_awesome", "/drafts"),
     ("spam", "Spam", "gpp_maybe", "/spam"),
     ("compose", "Compose", "edit", "/compose"),
@@ -477,6 +478,44 @@ a { color: var(--text-link); }
 /* long addresses / subjects wrap instead of pushing the page wide */
 .bb-main-column, .bb-main-column .q-card, .bb-row, .bb-mail-pane { overflow-wrap: anywhere; }
 .bb-main-column .q-btn, .bb-main-column .q-badge, .bb-badge { overflow-wrap: normal; }
+
+/* triage: view tabs, tag chips, rows with one-tap actions, selection/undo bars */
+.mf-tabs { gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+.mf-tab.q-btn { border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2);
+  color: var(--text-secondary); font-weight: 650; min-height: 32px; padding: 0 12px; flex-shrink: 0; }
+.mf-tab--on.q-btn { background: var(--accent-subtle); border-color: var(--accent); color: var(--text-link); }
+.mf-count { margin-left: 6px; font-size: 11px; font-weight: 700; color: var(--text-tertiary); }
+.mf-tab--on .mf-count { color: var(--text-link); }
+.mf-chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 650; border: 1px solid var(--border); background: var(--surface-3);
+  color: var(--text-secondary); white-space: nowrap; }
+.mf-chip--money { background: var(--success-subtle); border-color: var(--success-border); color: var(--success-text); }
+.mf-chip--due { background: var(--warning-subtle); border-color: var(--warning-border); color: var(--warning-text); }
+.mf-chip--spam { background: var(--danger-subtle); border-color: var(--danger-border); color: var(--danger-text); }
+.mf-acct { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-tertiary);
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); padding: 0 6px; white-space: nowrap; }
+.mf-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex-shrink: 0; margin-top: 6px; }
+.mf-dot--off { background: transparent; }
+.mf-preview { font-size: 12px; color: var(--text-tertiary); display: -webkit-box; -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.mf-preview mark, .mf-snip mark { background: var(--warning-subtle); color: var(--text-primary); border-radius: 3px; padding: 0 1px; }
+.mf-actions { gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.mf-act.q-btn { min-height: 28px; padding: 0 10px; font-size: 12px; font-weight: 650; border-radius: var(--radius-sm); }
+.mf-day { font-size: 11.5px; font-weight: 800; letter-spacing: .02em; color: var(--text-tertiary);
+  text-transform: uppercase; padding: 8px 4px 0; }
+.mf-selbar { position: sticky; top: 0; z-index: 5; gap: 6px; padding: 8px 10px; flex-wrap: wrap;
+  background: var(--surface-1); border: 1px solid var(--accent); border-radius: var(--radius-md); }
+.mf-undo { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3000;
+  background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  padding: 8px 10px 8px 14px; gap: 10px; max-width: 94vw; }
+.mf-legend { font-size: 11.5px; color: var(--text-tertiary); }
+.mf-frame { width: 100%; height: min(72vh, 900px); border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface-2); }
+.mf-empty { color: var(--text-secondary); text-align: center; }
+@media (max-width: 599px) {
+  .mf-act.q-btn { min-height: 34px; padding: 0 12px; }
+  .mf-frame { height: 70vh; }
+}
 """
 
 

@@ -567,6 +567,53 @@ def render(store: object, settings: object, bridge: object | None = None) -> Non
                 "message itself (Translate button)."
             ).style("font-size: 11.5px; color: var(--text-tertiary)")
 
+    # --- Tags, quick picks, filing ----------------------------------------------
+    tg_cfg = getattr(settings, "tagging", None)
+    tagging_inputs: dict[str, Any] = {}
+    if tg_cfg is not None:
+        from ...triage import actions as quick_actions
+
+        with ui.card().classes("bb-card w-full q-mt-md"):
+            with ui.row().classes("items-center").style("gap: 8px"):
+                ui.icon("sell", size="20px").style("color: var(--text-link)")
+                ui.label("Tags, quick picks and filing").classes(
+                    "text-subtitle1 text-weight-bold").style("color: var(--text-link)")
+            ui.label(
+                "Tags (Receipt, Payment, To pay, Tax, Compliance, People, ...) are set on this "
+                "computer by fixed rules as mail arrives; no AI is involved. Mail the rules are "
+                "unsure about can optionally be shown to a model."
+            ).style("font-size: 12px; color: var(--text-secondary)")
+            tagging_inputs["quick_picks"] = ui.select(
+                {k: quick_actions.ACTIONS[k][0] for k in quick_actions.CONFIGURABLE},
+                value=quick_actions.picks(tg_cfg.quick_picks), multiple=True,
+                label="One-tap buttons on every message row",
+            ).props("dense outlined use-chips").classes("w-full")
+            tagging_inputs["auto_file"] = ui.switch(
+                "File receipts and payments automatically (into the Receipts and Payments "
+                "folders on the mail server; only when the rules are sure, only new mail)",
+                value=bool(tg_cfg.auto_file),
+            )
+            with ui.row().classes("items-center").style("gap: 12px"):
+                tagging_inputs["receipts_folder"] = ui.input(
+                    "Receipts folder", value=tg_cfg.receipts_folder).props("dense outlined")
+                tagging_inputs["payments_folder"] = ui.input(
+                    "Payments folder", value=tg_cfg.payments_folder).props("dense outlined")
+            tagging_inputs["model_enabled"] = ui.switch(
+                "Ask a model about mail the rules are unsure of",
+                value=bool(tg_cfg.model_enabled),
+            )
+            tagging_inputs["model_route"] = ui.toggle(
+                {"local": "Local server (free)", "api": "API model (billed)"},
+                value=tg_cfg.model_route,
+            ).props("dense no-caps")
+            ui.label(
+                "What a model receives per mail: the sender address, the subject, the first "
+                "700 characters of the text and the attachment file names. Never the "
+                "attachments, never quarantined or held mail. Model tags are shown and "
+                "searchable but never file mail by themselves. Run `mailforge tag-cost` to "
+                "see the size of a full pass before turning this on with the API route."
+            ).style("font-size: 11.5px; color: var(--text-tertiary)")
+
     # --- Security & quarantine (read-only) ------------------------------------
     with ui.card().classes("bb-card w-full q-mt-md"):
         ui.label("Security & quarantine").classes("text-subtitle1 text-weight-bold").style(
@@ -766,6 +813,24 @@ def render(store: object, settings: object, bridge: object | None = None) -> Non
                 tr_cfg.max_chars = min(
                     20000, max(500, int(translation_inputs["max_chars"].value or 4000))
                 )
+
+            if tg_cfg is not None and tagging_inputs:
+                was_auto = bool(tg_cfg.auto_file)
+                tg_cfg.quick_picks = quick_actions.picks(tagging_inputs["quick_picks"].value or [])
+                tg_cfg.auto_file = bool(tagging_inputs["auto_file"].value)
+                tg_cfg.model_enabled = bool(tagging_inputs["model_enabled"].value)
+                tg_cfg.model_route = (
+                    "api" if tagging_inputs["model_route"].value == "api" else "local")
+                tg_cfg.receipts_folder = (
+                    str(tagging_inputs["receipts_folder"].value or "").strip() or "Receipts")
+                tg_cfg.payments_folder = (
+                    str(tagging_inputs["payments_folder"].value or "").strip() or "Payments")
+                if tg_cfg.auto_file and not was_auto:
+                    # Only mail arriving from now on is filed by itself.
+                    from datetime import datetime, timezone
+
+                    store.set_triage_meta(  # type: ignore[attr-defined]
+                        "auto_file_since", datetime.now(timezone.utc).isoformat())
 
             # Re-assert invariants before persisting (spec §0).
             if hasattr(settings, "assert_invariants"):

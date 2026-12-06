@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from nicegui import ui
 
 from ...security.inbound_screening import ai_may_read
+from ...triage.tags import tag_key
 from .. import links as links_ui
 from .. import markdown as markdown_ui
 from .. import presend, theme
@@ -21,6 +22,10 @@ from . import assistant
 log = logging.getLogger(__name__)
 
 _VIEW_LABELS: dict[str, str] = {
+    "new": "New",
+    "later": "Later",
+    "done": "Done",
+    "found": "Found in Trash",
     "all": "All messages",
     "today": "Received today",
     "unread": "Unread",
@@ -510,6 +515,7 @@ def _message_reader(
     neighbors: tuple[int | None, int | None] = (None, None),
     on_dismiss: Callable[[list[int], str], None] | None = None,
     nav_buttons: dict[str, Any] | None = None,
+    on_quick: Callable[[list[int], Any], None] | None = None,
 ) -> None:
     """The reading pane. ``filters`` is the list view the user came from, so
     archive/trash/mark-unread return there instead of to the unfiltered
@@ -577,7 +583,24 @@ def _message_reader(
         apply_body=_apply_body,
     )
 
+    def _quick_reader(action: str, role: str = "") -> None:
+        """A one-tap action from the reader, with Undo in the list view."""
+        from ...triage import actions as A
+
+        try:
+            res = A.apply(store, action, [int(message_id)], role=role)
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f"Could not {A.ACTIONS[action][0].lower()}: {e}", type="negative")
+            return
+        if on_quick is not None:
+            on_quick([int(message_id)], res)
+        else:
+            _notify_then_navigate(res.message, back_url)
+
     def _mark_unread() -> None:
+        if on_quick is not None:
+            _quick_reader("new")
+            return
         try:
             store.mark_message_unseen(message_id)  # type: ignore[attr-defined]
             _notify_then_navigate("Marked unread.", back_url)
@@ -585,6 +608,9 @@ def _message_reader(
             ui.notify(f"Could not mark unread: {e}", type="negative")
 
     def _archive() -> None:
+        if on_quick is not None:
+            _quick_reader("archive")
+            return
         try:
             store.set_message_archived(message_id, True)  # type: ignore[attr-defined]
             _gone(SAVED_NOTICE)
@@ -592,6 +618,9 @@ def _message_reader(
             ui.notify(f"Could not save: {e}", type="negative")
 
     def _trash() -> None:
+        if on_quick is not None:
+            _quick_reader("delete")
+            return
         try:
             store.set_message_trashed(message_id, True)  # type: ignore[attr-defined]
             _gone(_delete_notice(settings, 1))
@@ -733,26 +762,18 @@ def _message_reader(
                 next_btn.props("disable")
             if nav_buttons is not None:
                 nav_buttons.update(prev=(prev_id, prev_btn), next=(next_id, next_btn))
-        ui.button(icon="mark_email_unread", on_click=_mark_unread).props(
-            "flat round dense"
-        ).tooltip("Mark unread")
-        if archived or trashed:
-            ui.button(icon="restore", on_click=_restore).props("flat round dense").tooltip(
-                "Restore to inbox"
-            )
-        else:
-            ui.button(icon="bookmark_add", on_click=_archive).props("flat round dense").tooltip(
-                "Save — keep it, out of the inbox (find it under Saved)"
-            )
-        if not trashed:
-            ui.button(icon="delete_outline", on_click=_trash).props(
-                "flat round dense color=negative"
-            ).tooltip("Move to local Trash")
         if not full_page:
             ui.button(
                 icon="open_in_new",
                 on_click=lambda: ui.navigate.to(f"/mail/{message_id}", new_tab=True),
             ).props("flat round dense").tooltip("Open in new window")
+
+    _reader_triage(
+        store, msg, message_id,
+        quick=_quick_reader, archive=_archive, trash=_trash, restore=_restore,
+        mark_unread=_mark_unread, record_screening=_record_screening,
+        archived=archived, trashed=trashed, screening_status=screening_status,
+    )
 
     if quarantined:
         with (
@@ -847,15 +868,6 @@ def _message_reader(
                     "Clear this message and let similar mail from this sender through."
                 )
 
-    with ui.card().classes("w-full bb-card").style("padding: 10px; gap: 4px"):
-        with ui.row().classes("items-center").style("gap: 7px"):
-            ui.icon("link_off", size="19px").style("color: var(--warning-text)")
-            ui.label("Embedded links are disabled").style("font-weight: 800")
-        ui.label(
-            "For logins, account alerts, payments, renewals, or security checks, open "
-            "the provider's known site yourself. Do not copy or follow a link from email."
-        ).style("font-size: 12px; color: var(--text-secondary)")
-
     with ui.card().classes("w-full bb-card").style("padding: 12px; gap: 3px"):
         with ui.row().classes("items-center").style("gap: 4px"):
             ui.label("From:").style("font-size: 13px; font-weight: 700")
@@ -881,21 +893,29 @@ def _message_reader(
                 style="font-size: 11.5px; color: var(--text-tertiary); overflow-wrap: anywhere",
             )
 
+    from .. import triage_view as TV
+
     body_text = str(_value(msg, "sanitized_text", "") or "(no text content)")
-    links_ui.body_with_links(
-        store,
-        message_id,
-        body_text,
-        screening_status=_value(msg, "screening_status", ""),
-        quarantined=_value(msg, "quarantined", 0),
-        render_plain=lambda: markdown_ui.reader(
+    links = links_ui.load_links(store, message_id)
+
+    def _text_view() -> None:
+        # Plain text, never Markdown: a "|" line in a mail is not a table.
+        links_ui.body_with_links(
+            store,
+            message_id,
             body_text,
-            trusted_markdown=False,
-            title="Message",
-            note="Sanitized content. Remote images, scripts, and active content are never loaded.",
-            markdown_default=True,
-            allow_links=False,
-        ),
+            screening_status=_value(msg, "screening_status", ""),
+            quarantined=_value(msg, "quarantined", 0),
+            render_plain=lambda: markdown_ui.plain_text(body_text),
+        )
+
+    TV.message_body(
+        store,
+        msg,
+        render_text=_text_view,
+        links=links,
+        risky=links_ui.is_risky(_value(msg, "screening_status", ""), _value(msg, "quarantined", 0)),
+        on_links_revealed=lambda: links_ui.audit_revealed(store, message_id, len(links)),
     )
 
     run_translation = _translation_card(store, settings, bridge, msg)
@@ -945,23 +965,6 @@ def _message_reader(
         if quarantined or screening_withheld:
             reply_btn.props("disable")
             template_btn.props("disable")
-        if screening_withheld and not quarantined:
-            # Clear just this one so Reply and AI drafts work; learns nothing.
-            ui.button(
-                "Not spam — this one only"
-                if screening_status in {"SPAM", "POTENTIAL_SPAM"} else "Allow — this one only",
-                icon="check_circle_outline",
-                on_click=lambda: _record_screening("CONTENT", False),
-            ).props("flat no-caps color=positive").tooltip(
-                "Clear just this message so you can reply and use AI on it. Nothing is "
-                "learned: similar mail is still screened."
-            )
-        if screening_status != "SPAM":
-            ui.button(
-                "Spam & learn",
-                icon="block",
-                on_click=lambda: _record_screening("SPAM", True),
-            ).props("flat no-caps color=negative")
         if screening_status not in {"POTENTIAL_SPAM", "POTENTIAL_ISSUE"}:
             ui.button("Flag for review", icon="flag", on_click=review_dialog.open).props(
                 "flat no-caps"
@@ -985,8 +988,14 @@ def render(
     filter: str = "all",
     tag: str = "",
     page: int = 0,
+    sort: str = "",
 ) -> None:
-    """Render route-local filters and a responsive list/reading workspace."""
+    """The mail list: view tabs and tag chips, search, rows with one-tap
+    actions, a selection bar, Undo, and the reading pane."""
+    from ...triage import actions as A
+    from ...triage import search as S
+    from .. import triage_view as TV
+
     register_rule_categories(settings)
     accounts = _account_options(settings)
     try:
@@ -996,15 +1005,13 @@ def render(
     except Exception:  # noqa: BLE001
         db_accounts = []
     account_options, account = account_select_options(accounts, account, db_accounts)
-    filter = "archived" if filter == "saved" else filter
-    filter = filter if filter in _VIEW_LABELS else "all"
     try:
         page = max(0, int(page))
     except (TypeError, ValueError):
         page = 0
     if message_id is not None:
-        # Mark read BEFORE the list renders so the row you just opened loses
-        # its unread dot on this paint, not the next one.
+        # Opening a message moves it from New to Later (and sets \Seen). Done
+        # BEFORE the list renders so its row loses the New dot on this paint.
         try:
             store.mark_message_seen(int(message_id))  # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001
@@ -1015,69 +1022,121 @@ def render(
         )
     except Exception:  # noqa: BLE001
         tag_counts = {}
-    filter, tag, select_value = resolve_view(filter, tag, tag_counts)
-    filters = {"account": account, "q": q, "filter": filter, "tag": tag}
+    triage_tag = ""
+    if str(tag or "").startswith(TV.TAG_PREFIX):
+        key = tag_key(str(tag).removeprefix(TV.TAG_PREFIX))
+        triage_tag = key or ""
+        tag = TV.TAG_PREFIX + triage_tag if triage_tag else ""
+        filter = filter if filter in _VIEW_LABELS else "all"
+    else:
+        filter, tag, _select_value = resolve_view(filter, tag, tag_counts)
+    order = "newest" if sort == "newest" else "relevance"
+    filters = {"account": account, "q": q, "filter": filter, "tag": tag,
+               "sort": sort if q else ""}
     if page:
         filters["page"] = str(page)
-    site_labels = {sid: site.name for sid, site in (getattr(settings, "sites", None) or {}).items()}
+    picks = A.picks(getattr(getattr(settings, "tagging", None), "quick_picks", None))
+    multi_account = len(db_accounts) > 1 and not account
 
     def _current_url(**changes: str) -> str:
         current = dict(filters)
         if any(k != "page" for k in changes):
             current.pop("page", None)  # a new view starts at its first page
         current.update(changes)
-        return "/mail?" + urlencode({k: v for k, v in current.items() if v})
+        if "q" in changes and not changes["q"]:
+            current.pop("sort", None)
+        path = "/mail"
+        return path + ("?" + urlencode({k: v for k, v in current.items() if v})
+                       if any(current.values()) else "")
 
     def _go(**changes: str) -> None:
         ui.navigate.to(_current_url(**changes))
 
-    def _choose_filter(value: str) -> None:
-        if value.startswith("tag:"):
-            _go(filter="all", tag=value.removeprefix("tag:"))
-        else:
-            _go(filter=value.removeprefix("view:"), tag="")
+    # ---- counts for the tabs
+    try:
+        state_counts = store.state_counts(account or None)  # type: ignore[attr-defined]
+        tag_totals = store.tag_totals(account or None)  # type: ignore[attr-defined]
+        found_count = int(store.conn.execute(  # type: ignore[attr-defined]
+            "SELECT COUNT(*) FROM messages WHERE found_in_trash=1 AND purged_at IS NULL"
+        ).fetchone()[0])
+    except Exception:  # noqa: BLE001
+        state_counts, tag_totals, found_count = {}, {}, 0
+    for key in ("archived", "spam", "trash"):
+        state_counts.pop(key, None)
+    legacy_tags = {
+        t: f"{_tag_label(t)} ({n})"
+        for t, n in sorted(tag_counts.items(), key=lambda kv: _tag_label(kv[0]).lower())
+        if int(n) > 0 and t not in _VIEW_COVERED_TAGS
+    }
 
+    # ---- toolbar: compose, search, mailbox
     with ui.row().classes("w-full items-center bb-toolbar bb-mail-filters"):
         ui.button("Compose", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
             "unelevated no-caps color=primary"
         )
-        ui.select(
-            filter_options(tag_counts),
-            label="View or tag",
-            value=select_value,
-            on_change=lambda e: _choose_filter(str(e.value)),
-        ).props("dense outlined options-dense").classes("w-52 bb-toolbar-grow")
-        ui.space()
+        search = (
+            ui.input(placeholder=TV.SEARCH_PLACEHOLDER, value=q)
+            .props('dense outlined clearable aria-label="Search all mail"')
+            .classes("bb-toolbar-grow")
+            .style("min-width: min(100%, 320px); flex: 1 1 320px")
+        )
+        search.on("keydown.enter", lambda: _go(q=str(search.value or "")))
+        # The ✕ only empties the field client-side; apply it to the list too.
+        search.on("clear", lambda: _go(q=""))
+        with search.add_slot("prepend"):
+            ui.icon("search").style("color: var(--text-tertiary)")
+        with search.add_slot("append"):
+            ui.icon("help_outline").style("cursor: help; color: var(--text-tertiary)").tooltip(
+                TV.SEARCH_HELP)
+        ui.button("Search", on_click=lambda: _go(q=str(search.value or ""))).props(
+            "unelevated no-caps color=primary")
         if len(account_options) > 1:
             ui.select(
                 account_options,
                 value=account,
                 on_change=lambda e: _go(account=str(e.value or "")),
-            ).props("dense outlined").classes("w-52 bb-toolbar-grow")
-        search = (
-            ui.input(
-                placeholder="Search sender or subject…",
-                value=q,
-            )
-            .props("dense outlined clearable")
-            .classes("w-64 bb-toolbar-grow")
-        )
-        search.on("keydown.enter", lambda: _go(q=str(search.value or "")))
-        # The ✕ only empties the field client-side; apply it to the list too.
-        search.on("clear", lambda: _go(q=""))
-        ui.button(icon="search", on_click=lambda: _go(q=str(search.value or ""))).props(
-            "flat round dense"
-        ).tooltip("Search sender, subject and message text")
+            ).props('dense outlined aria-label="Mailbox"').classes("w-48 bb-toolbar-grow")
 
+    TV.view_tabs(
+        current=filter if not q else "",
+        current_tag=tag,
+        state_counts=state_counts,
+        tag_totals=tag_totals,
+        found=found_count,
+        url=lambda **c: _current_url(q="", **c),
+        legacy_tags=legacy_tags,
+    )
+
+    # ---- the rows for this view
     page_size = 300
-    try:
-        rows = list(
+    search_result: Any = None
+    snippets: dict[int, str] = {}
+
+    def _fetch(id_in: list[int] | None = None) -> list[Any]:
+        common: dict[str, Any] = {"account_name": account or None, "id_in": id_in}
+        if q:
+            ids = search_result.ids if id_in is None else [i for i in search_result.ids if i in id_in]
+            got = {int(_value(r, "id")): r for r in store.list_received(  # type: ignore[attr-defined]
+                limit=page_size, everywhere=True, account_name=account or None, id_in=ids)}
+            return [got[i] for i in ids if i in got]
+        if filter == "found":
+            return list(store.list_received(  # type: ignore[attr-defined]
+                limit=page_size, offset=page * page_size, found_in_trash=True, **common))
+        if triage_tag:
+            return list(store.list_received(  # type: ignore[attr-defined]
+                limit=page_size, offset=page * page_size, triage_tag=triage_tag,
+                include_spam=True, any_place=filter not in {"archived", "trash"},
+                archived_only=filter == "archived", trashed_only=filter == "trash",
+                triage_state=filter if filter in {"new", "later", "done"} else None, **common))
+        if filter in {"new", "later", "done"}:
+            return list(store.list_received(  # type: ignore[attr-defined]
+                limit=page_size, offset=page * page_size, triage_state=filter, **common))
+        return list(
             store.list_received(  # type: ignore[attr-defined]
                 limit=page_size,
                 offset=page * page_size,
                 drafted_only=filter == "drafted",
-                account_name=account or None,
-                q=q or None,
+                q=None,
                 unseen_only=filter == "unread",
                 today_only=filter == "today",
                 urgent_only=filter == "urgent",
@@ -1090,12 +1149,39 @@ def render(
                 message_tag=tag or None,
                 archived_only=filter == "archived",
                 trashed_only=filter == "trash",
+                **common,
             )
         )
+
+    try:
+        if q:
+            search_result = S.search(store, q, tag=triage_tag, account=account, order=order,
+                                     limit=page_size)
+            snippets = {i: S.snippet_html(t) for i, t in search_result.snippets.items()}
+        rows = _fetch()
     except Exception as e:  # noqa: BLE001
-        log.warning("list_received failed: %s", e)
+        log.warning("mail list failed: %s", e)
         rows = []
-    if filter == "spam":
+
+    if q and search_result is not None:
+        with ui.row().classes("w-full items-center").style("gap: 8px"):
+            ui.label(
+                f"{len(rows)}{'+' if search_result.truncated else ''} result(s) in all mail "
+                f"({search_result.elapsed_ms:.0f} ms)"
+            ).style("font-size: 12.5px; color: var(--text-secondary)")
+            ui.toggle({"relevance": "Best match", "newest": "Newest first"}, value=order,
+                      on_change=lambda e: _go(sort="" if e.value == "relevance" else "newest")
+                      ).props("dense no-caps")
+            ui.space()
+            ui.button("Clear search", icon="close", on_click=lambda: _go(q="")).props(
+                "flat no-caps dense")
+    elif filter == "found":
+        ui.label(
+            "Found in your provider's Trash: mail that looks like a receipt or payment but was "
+            "not certain enough to restore by itself. Restore brings it back (receipts and "
+            "payments into their folders); Leave keeps it in Trash. Nothing else in Trash is touched."
+        ).style("font-size: 12px; color: var(--text-secondary)")
+    elif filter == "spam":
         ui.label(
             "Filtered locally and reversible. These messages remain on the mail server."
         ).style("font-size: 12px; color: var(--text-secondary)")
@@ -1103,6 +1189,12 @@ def render(
         ui.label(
             "Questionable bodies are withheld from every AI until you mark them "
             "content-related or spam."
+        ).style("font-size: 12px; color: var(--text-secondary)")
+    elif triage_tag in {"receipt", "payment"}:
+        ui.label(
+            f"{TV.TAGS[triage_tag].description} File puts it in your "
+            f"{'Receipts' if triage_tag == 'receipt' else 'Payments'} folder on the mail server, "
+            "so any mail app (and your accountant) finds it. See Taxes for the year's list."
         ).style("font-size: 12px; color: var(--text-secondary)")
     elif rule_category_label(tag):
         rule_label = rule_category_label(tag)
@@ -1130,7 +1222,7 @@ def render(
         with ui.row().classes("w-full items-center").style("gap: 8px"):
             ui.label(
                 f"Deleted mail waits here for {days} days, then is erased here "
-                f"{where}. Spam and scam mail is not held — it goes on the next sweep. "
+                f"{where}. Spam and scam mail is held only for the Undo window. "
                 "Restore anything you want to keep."
             ).style("font-size: 12px; color: var(--text-secondary)")
             ui.space()
@@ -1141,6 +1233,14 @@ def render(
             ).props("flat dense no-caps color=primary")
 
     visible_ids = [int(_value(row, "id")) for row in rows]
+    try:
+        tag_map = store.tags_for(visible_ids)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        tag_map = {}
+    tag_map = {
+        mid: [t for t in ts if float(t["confidence"]) >= 0.6 or t["source"] in {"user", "sender_rule"}]
+        for mid, ts in tag_map.items()
+    }
     selection = RangeSelection(visible_ids)
     neighbors: tuple[int | None, int | None] = (None, None)
     if message_id is not None and int(message_id) in visible_ids:
@@ -1171,11 +1271,18 @@ def render(
         target = visible_ids[i]
         ui.navigate.to(_message_url(target, **filters))
 
+    def _targets() -> list[int]:
+        if selection.ids:
+            return selection.ids
+        return [int(open_state["id"])] if open_state["id"] is not None else []
+
     def _on_key(e: Any) -> None:
         # ui.keyboard already ignores keys typed into inputs/textareas.
         if not e.action.keydown or e.modifiers.ctrl or e.modifiers.meta or e.modifiers.alt:
             return
         key = str(e.key)
+        quick = {"e": "done", "l": "later", "#": "delete", "Delete": "delete", "!": "spam",
+                 "s": "archive", "n": "new"}
         if key == "j":
             _open_relative(1)
         elif key == "k":
@@ -1185,17 +1292,28 @@ def render(
         elif key == "c":
             ui.navigate.to("/compose")
         elif key == "r":
-            ui.navigate.to("/mail?" + urlencode({k: v for k, v in filters.items() if v}))
+            ui.navigate.to(_current_url())
+        elif key in {"z", "u"} and undo_bar.action_id:
+            _undo(undo_bar.action_id)
+        elif key == "x" and open_state["id"] is not None:
+            mid = int(open_state["id"])
+            box = checkboxes.get(mid)
+            if box is not None:
+                box.set_value(not bool(box.value))
+        elif key in quick and _targets():
+            _quick(quick[key], _targets())
 
     ui.keyboard(on_key=_on_key)
     checkboxes: dict[int, Any] = {}
+    dots: dict[int, Any] = {}
     bulk_buttons: list[Any] = []
     syncing_checks = False
 
     def _sync_selection_controls() -> None:
         nonlocal syncing_checks
         n = len(selection.ids)
-        selection_label.set_text(f"{n} selected" if n else "Select messages")
+        selection_label.set_text(f"{n} selected")
+        selbar.set_visibility(bool(n))
         for button in bulk_buttons:
             button.enable() if n else button.disable()
         if bool(select_all.value) != selection.all_selected:
@@ -1232,6 +1350,26 @@ def render(
         _push(visible_ids, checked)
         _sync_selection_controls()
 
+    def _clear_selection() -> None:
+        selection.set_all(False)
+        _push(visible_ids, False)
+        _sync_selection_controls()
+
+    def _select_spam() -> None:
+        ids = [mid for mid in visible_ids if _is_spammy(mid)]
+        selection.set_all(False)
+        _push(visible_ids, False)
+        for mid in ids:
+            selection.selected.add(mid)
+        _push(ids, True)
+        _sync_selection_controls()
+
+    def _is_spammy(mid: int) -> bool:
+        row = rows_by_id.get(mid)
+        status = str(_value(row, "screening_status", "") or "").upper() if row is not None else ""
+        return status in {"SPAM", "POTENTIAL_SPAM"} or any(
+            t["tag"] == "spam" for t in tag_map.get(mid, []))
+
     def _audit_bulk(action: str, message_ids: list[int], changed: int) -> None:
         try:
             from ...audit.log import AuditLog
@@ -1245,6 +1383,56 @@ def render(
             )
         except Exception:  # noqa: BLE001
             log.exception("audit append failed for bulk message action")
+
+    def _quick(action: str, message_ids: list[int], role: str = "") -> None:
+        """One-tap action on rows (or the open message): apply, then drop the
+        rows that left this view and offer Undo."""
+        if not message_ids:
+            return
+        try:
+            res = A.apply(store, action, message_ids, role=role)
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f"Could not {A.ACTIONS[action][0].lower()}: {e}", type="negative")
+            return
+        _audit_bulk(f"quick:{action}", message_ids, res.count)
+        _after(message_ids, res.message, res.action_id)
+
+    def _after(message_ids: list[int], notice: str, action_id: int = 0) -> None:
+        try:
+            still = {int(_value(r, "id")) for r in _fetch(id_in=list(message_ids))}
+        except Exception:  # noqa: BLE001
+            still = set()
+        leaving = [m for m in message_ids if m not in still]
+        try:
+            fresh = {int(r["id"]): r["triage_state"] for r in store.conn.execute(  # type: ignore[attr-defined]
+                f"SELECT id, triage_state FROM messages WHERE id IN ({','.join('?' * len(message_ids))})",
+                list(message_ids))}
+        except Exception:  # noqa: BLE001
+            fresh = {}
+        for mid in still:
+            dot = dots.get(mid)
+            if dot is not None:
+                new = fresh.get(mid) == "new"
+                dot.classes(replace="mf-dot" + ("" if new else " mf-dot--off"))
+        with workspace:
+            if leaving:
+                _dismiss_now(set(leaving), notice, action_id)
+            else:
+                _announce(notice, action_id)
+
+    def _announce(notice: str, action_id: int = 0) -> None:
+        if action_id:
+            undo_bar.show(notice, action_id)
+        else:
+            ui.notify(notice, type="positive", timeout=7000)
+
+    def _undo(action_id: int) -> None:
+        try:
+            n = A.undo(store, action_id)
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f"Undo failed: {e}", type="negative")
+            return
+        _notify_then_navigate(f"Undone ({n} message(s) put back).", _current_url())
 
     def _apply_bulk(action: str) -> None:
         message_ids = selection.ids
@@ -1391,81 +1579,109 @@ def render(
         except Exception:  # the page closed while the server was contacted
             log.debug("purge finished after its page was closed: %s", report.summary())
 
-    with (
-        ui.row()
-        .classes("w-full items-center bb-card bb-toolbar bb-bulkbar-inbox")
-        .style("gap: 6px; padding: 7px 10px")
-    ):
+    def _tag_selected(tag_name: str) -> None:
+        ids = selection.ids
+        if not ids:
+            return
+        try:
+            for mid in ids:
+                store.set_user_tag(mid, tag_name, True, remember_sender=False)  # type: ignore[attr-defined]
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f"Could not tag: {e}", type="negative")
+            return
+        _notify_then_navigate(f"Tagged {len(ids)} message(s) {TV.TAGS[tag_name].label}.",
+                              _current_url())
+
+    rows_by_id = {int(_value(r, "id")): r for r in rows}
+    spam_on_page = sum(1 for mid in visible_ids if _is_spammy(mid))
+
+    # ---- select-all line (always) and the selection bar (only with a selection)
+    with ui.row().classes("w-full items-center").style("gap: 8px; padding: 0 2px"):
         select_all = ui.checkbox("Select all", on_change=_select_all).props("dense")
-        selection_label = ui.label("Select messages").style(
-            "font-size: 12px; color: var(--text-secondary)"
-        )
-        ui.label("shift-click for a range · j/k next/prev · / search").classes(
-            "bb-header-note"
-        ).style("font-size: 11px; color: var(--text-tertiary)")
+        if spam_on_page:
+            ui.button(f"Select all Likely spam on this page ({spam_on_page})", icon="report",
+                      on_click=_select_spam).props("flat no-caps dense color=negative")
         ui.space()
-        bulk_buttons.extend(
-            [
-                ui.button("Read", icon="drafts", on_click=lambda: _apply_bulk("read")).props(
-                    "flat dense no-caps"
-                ),
-                ui.button(
-                    "Unread", icon="mark_email_unread", on_click=lambda: _apply_bulk("unread")
-                ).props("flat dense no-caps"),
-            ]
-        )
+        ui.label("Keys: j/k next/prev · e Done · l Later · s Save · ! Spam · # Delete · "
+                 "z Undo · / search").classes("bb-header-note mf-legend")
+    with ui.row().classes("w-full items-center mf-selbar") as selbar:
+        selection_label = ui.label("0 selected").style("font-weight: 800; margin-right: 4px")
+        for act in (["restore", "leave"] if filter == "found" else
+                    [] if filter == "trash" else
+                    ["notspam", "later", "done", "archive", "delete"] if filter == "spam" else
+                    ["later", "done", "archive", "spam", "delete", "new", "file"]):
+            bulk_buttons.append(TV.action_button(act, lambda a=act: _quick(a, selection.ids)))
+        if filter not in {"trash", "found"}:
+            with ui.button("Tag as…", icon="sell").props("unelevated no-caps dense").classes(
+                    "mf-act") as tag_btn:
+                with ui.menu():
+                    for key, t in TV.TAGS.items():
+                        ui.menu_item(t.label, on_click=lambda k=key: _tag_selected(k))
+            bulk_buttons.append(tag_btn)
         if filter in {"archived", "trash"}:
             bulk_buttons.append(
                 ui.button("Restore", icon="restore", on_click=lambda: _apply_bulk("restore")).props(
-                    "flat dense no-caps color=primary"
-                )
+                    "unelevated dense no-caps color=primary"
+                ).classes("mf-act")
             )
         if filter == "trash":
             bulk_buttons.append(
                 ui.button(
                     "Delete permanently", icon="delete_forever", on_click=_purge_selected
-                ).props("flat dense no-caps color=negative")
+                ).props("unelevated dense no-caps color=negative").classes("mf-act")
             )
-        if filter != "trash":
-            if filter != "archived":
-                bulk_buttons.append(
-                    ui.button(
-                        "Save", icon="bookmark_add", on_click=lambda: _apply_bulk("archive")
-                    ).props("flat dense no-caps").tooltip(
-                        "Keep these out of the inbox, under Saved"
-                    )
-                )
-            bulk_buttons.append(
-                ui.button(
-                    "Delete", icon="delete_outline", on_click=lambda: _apply_bulk("trash")
-                ).props("flat dense no-caps color=negative")
-            )
-    _sync_selection_controls()
+        ui.space()
+        ui.button("Clear", icon="close", on_click=_clear_selection).props("flat no-caps dense")
 
     workspace_classes = "bb-mail-workspace bb-card w-full"
     if message_id is not None:
         workspace_classes += " has-selection"
     row_elements: dict[int, Any] = {}
     nav_buttons: dict[str, Any] = {}
+    empty_text = {
+        "new": "Nothing new. Everything you have not opened yet shows up here.",
+        "later": "Nothing kept for later. Mail you open moves here until you mark it Done.",
+        "done": "Nothing marked Done yet.",
+        "found": "Nothing left to review from Trash.",
+    }.get(filter, "No matching messages.")
+    if q:
+        empty_text = "No mail matches. Try fewer words, or a tag word like receipt or invoice."
     with ui.element("div").classes(workspace_classes) as workspace:
         with ui.column().classes("bb-mail-list").style("gap: 7px; padding: 10px") as mail_list:
             if not rows:
-                with ui.column().classes("items-center q-pa-xl"):
+                with ui.column().classes("items-center q-pa-xl mf-empty"):
                     ui.icon("inbox", size="38px").style("color: var(--text-tertiary)")
-                    ui.label("No matching messages.").style("color: var(--text-secondary)")
+                    ui.label(empty_text)
+            group_days = not q or order == "newest"
+            last_day = None
             for row in rows:
                 row_id = int(_value(row, "id"))
-                checkbox = _render_row(
+                if group_days:
+                    day = TV.day_label(_value(row, "received_at"))
+                    if day != last_day:
+                        ui.label(day).classes("mf-day")
+                        last_day = day
+                tags = tag_map.get(row_id, [])
+                el, box, dot = TV.mail_row(
                     row,
-                    message_id,
-                    filters,
-                    site_labels,
-                    _set_selected,
-                    _note_click_intent,
-                    elements=row_elements,
+                    tags,
+                    href=_message_url(row_id, **filters),
+                    selected=message_id == row_id,
+                    show_account=multi_account,
+                    actions=TV.row_actions_for(row, tags, filter, picks),
+                    on_action=lambda a, mid: _quick(a, [mid]),
+                    on_select=_set_selected,
+                    on_intent=_note_click_intent,
+                    snippet_html=snippets.get(row_id, ""),
+                    rule_label=rule_category_label(f"category:{_value(row, 'category', '')}")
+                    if _value(row, "screening_status") == "FILED" else "",
+                    time_text=_short_time(_value(row, "received_at")),
+                    copy_address=theme.copyable_address,
                 )
-                if checkbox is not None:
-                    checkboxes[row_id] = checkbox
+                row_elements[row_id] = el
+                dots[row_id] = dot
+                if box is not None:
+                    checkboxes[row_id] = box
             if len(rows) >= page_size or page:
                 with ui.row().classes("w-full items-center justify-between").style(
                     "padding: 4px 2px"
@@ -1489,7 +1705,7 @@ def render(
             else:
                 with ui.row().classes("w-full bb-back-row"):
                     ui.button(
-                        "Back to inbox",
+                        "Back to the list",
                         icon="arrow_back",
                         on_click=lambda: _go(),
                     ).props("flat no-caps")
@@ -1501,8 +1717,11 @@ def render(
                     filters=filters,
                     neighbors=neighbors,
                     on_dismiss=lambda ids, notice: _dismiss(ids, notice),
+                    on_quick=lambda ids, res: _after(ids, res.message, res.action_id),
                     nav_buttons=nav_buttons,
                 )
+    undo_bar = TV.UndoBar(_undo)
+    _sync_selection_controls()
 
     def _dismiss(message_ids: list[int], notice: str) -> None:
         """Remove messages that just left this view — instantly, no reload.
@@ -1515,8 +1734,8 @@ def render(
         with workspace:
             _dismiss_now({int(i) for i in message_ids}, notice)
 
-    def _dismiss_now(gone: set[int], notice: str) -> None:
-        ui.notify(notice, type="positive", timeout=7000)
+    def _dismiss_now(gone: set[int], notice: str, action_id: int = 0) -> None:
+        _announce(notice, action_id)
         old_positions = {mid: i for i, mid in enumerate(visible_ids)}
         for mid in gone:
             element = row_elements.pop(mid, None)
@@ -1535,12 +1754,12 @@ def render(
                 button.props("disable")
         if not row_elements:
             with mail_list:
-                with ui.column().classes("items-center q-pa-xl") as empty:
+                with ui.column().classes("items-center q-pa-xl mf-empty") as empty:
                     ui.icon("inbox", size="38px").style("color: var(--text-tertiary)")
                     ui.label(
                         "Nothing left on this page." if page or len(rows) >= page_size
-                        else "No matching messages."
-                    ).style("color: var(--text-secondary)")
+                        else empty_text
+                    )
             empty.move(mail_list, target_index=0)  # above the pager, if any
         current = open_state["id"]
         if current is not None and int(current) in gone:
@@ -1556,6 +1775,153 @@ def render(
             workspace.classes(remove="has-selection")
             list_url = "/mail?" + urlencode({k: v for k, v in filters.items() if v})
             ui.run_javascript(f"history.replaceState(null, '', {json.dumps(list_url)})")
+
+
+def unsubscribe_action(target: str) -> tuple[str, str]:
+    """``("open", url)`` for a web unsubscribe page, ``("compose", url)`` for a
+    mail one (a compose page filled in, never sent), else ``("", "")``."""
+    from urllib.parse import parse_qs, unquote, urlsplit
+
+    t = str(target or "").strip()
+    low = t.lower()
+    if low.startswith("https://"):
+        return "open", t
+    if low.startswith("mailto:"):
+        parts = urlsplit(t)
+        to = unquote(parts.path or "")
+        qs = parse_qs(parts.query or "")
+        subject = (qs.get("subject") or ["unsubscribe"])[0]
+        if "@" not in to:
+            return "", ""
+        return "compose", "/compose?" + urlencode({"to": to, "subject": subject})
+    return "", ""
+
+
+def _reader_triage(
+    store: Any,
+    msg: Any,
+    message_id: int,
+    *,
+    quick: Callable[..., None],
+    archive: Callable[[], None],
+    trash: Callable[[], None],
+    restore: Callable[[], None],
+    mark_unread: Callable[[], None],
+    record_screening: Callable[..., None],
+    archived: bool,
+    trashed: bool,
+    screening_status: str,
+) -> None:
+    """The reader's action row (solid, labelled), the New/Later/Done state,
+    the editable tags and the money facts."""
+    from .. import triage_view as TV
+    from ...triage.tags import TAGS, registered_domain, sender_domain
+
+    state = str(_value(msg, "triage_state", "") or "")
+    try:
+        tags = store.tags_for([int(message_id)]).get(int(message_id), [])
+        facts = store.facts_for([int(message_id)]).get(int(message_id), {})
+    except Exception:  # noqa: BLE001
+        tags, facts = [], {}
+    tagset = {str(t["tag"]) for t in tags}
+    spammy = screening_status in {"SPAM", "POTENTIAL_SPAM"} or "spam" in tagset
+    with ui.row().classes("w-full items-center mf-actions").style("gap: 6px"):
+        if trashed:
+            TV.action_button("restore", restore).tooltip("Back to the inbox")
+        else:
+            if spammy:
+                TV.action_button("notspam", lambda: record_screening("CONTENT", True))
+            if state != "done":
+                TV.action_button("done", lambda: quick("done"))
+            if state == "done":
+                TV.action_button("later", lambda: quick("later"))
+            if archived:
+                ui.button("Back to inbox", icon="restore", on_click=restore).props(
+                    "unelevated no-caps dense color=primary").classes("mf-act")
+            else:
+                TV.action_button("archive", archive)
+            if {"receipt", "payment"} & tagset:
+                TV.action_button("file", lambda: quick("file"))
+            if screening_status != "SPAM":
+                TV.action_button("spam", lambda: record_screening("SPAM", True))
+            TV.action_button("delete", trash)
+            TV.action_button("new", mark_unread)
+        kind, target = unsubscribe_action(str(_value(msg, "unsubscribe", "") or ""))
+        if kind:
+            def _unsub() -> None:
+                if kind == "compose":
+                    ui.navigate.to(target)
+                    return
+                with ui.dialog() as dlg, ui.card().classes("bb-card").style(
+                        "width: min(520px, 94vw); padding: 18px; gap: 8px"):
+                    ui.label("Open the sender's unsubscribe page?").style(
+                        "font-size: 16px; font-weight: 800")
+                    ui.label(f"It opens in a new tab: {target}").style(
+                        "font-size: 12.5px; color: var(--text-secondary); overflow-wrap: anywhere")
+                    ui.label("Only use it for senders you recognise; for spam, Spam is safer.").style(
+                        "font-size: 12px; color: var(--text-tertiary)")
+                    with ui.row().classes("w-full justify-end"):
+                        ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+                        ui.button("Open", icon="open_in_new", on_click=lambda: (
+                            dlg.close(), ui.navigate.to(target, new_tab=True))).props(
+                            "unelevated no-caps color=primary")
+                dlg.open()
+
+            ui.button("Unsubscribe", icon="unsubscribe", on_click=_unsub).props(
+                "flat no-caps dense").classes("mf-act").tooltip(
+                "Opens the sender's unsubscribe page, or prepares an unsubscribe mail for you "
+                "to send. Nothing is sent by itself.")
+
+    @ui.refreshable
+    def _tags() -> None:
+        try:
+            current = store.tags_for([int(message_id)]).get(int(message_id), [])
+        except Exception:  # noqa: BLE001
+            current = []
+        with ui.row().classes("w-full items-center").style("gap: 5px; flex-wrap: wrap"):
+            label = {"new": "New", "later": "Later", "done": "Done"}.get(state, "")
+            if label:
+                ui.html(f'<span class="mf-chip" title="New = not opened; Later = opened, '
+                        f'kept; Done = handled">{label}</span>')
+            for t in current:
+                key = str(t["tag"])
+                if key not in TAGS:
+                    continue
+                with ui.element("span").classes(TV.tag_chip_class(key)).props(
+                        f'title="{TV.escape(str(t.get("reason") or ""))}"'):
+                    ui.label(TAGS[key].label)
+                    ui.icon("close", size="13px").style("cursor: pointer").on(
+                        "click", lambda k=key: _set(k, False)).tooltip(
+                        "Remove this tag (remembered for this sender)")
+            with ui.button("Tag", icon="add").props("flat no-caps dense").classes("mf-act"):
+                with ui.menu():
+                    have = {str(t["tag"]) for t in current}
+                    for key, t in TAGS.items():
+                        if key not in have:
+                            ui.menu_item(t.label, on_click=lambda k=key: _set(k, True))
+        if facts and (facts.get("amount") or facts.get("due_date")):
+            bits = []
+            if facts.get("amount"):
+                bits.append(f"Amount {facts['amount']}")
+            if facts.get("due_date"):
+                bits.append(f"due {facts['due_date']}")
+            if facts.get("vendor"):
+                bits.append(f"from {facts['vendor']}")
+            ui.label(" · ".join(bits) + " (read from the mail text, not verified)").classes(
+                "mf-legend")
+
+    def _set(tag: str, on: bool) -> None:
+        try:
+            store.set_user_tag(int(message_id), tag, on, remember_sender=True)
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f"Could not change the tag: {e}", type="negative")
+            return
+        who = registered_domain(sender_domain(str(_value(msg, "from_addr", "") or ""))) or "this sender"
+        ui.notify(f"{'Tagged' if on else 'Removed'} {TAGS[tag].label}; remembered for mail "
+                  f"from {who}.", type="positive")
+        _tags.refresh()
+
+    _tags()
 
 
 def _translation_card(

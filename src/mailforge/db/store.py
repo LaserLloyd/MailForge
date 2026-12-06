@@ -759,6 +759,7 @@ class Store(TriageStoreMixin):
         found_in_trash: bool = False,
         id_in: Iterable[int] | None = None,
         any_place: bool = False,
+        everywhere: bool = False,
     ) -> list[sqlite3.Row]:
         """Received messages for the Mail page, newest first, joined with the
         account label. Optional account filter + substring search over
@@ -813,8 +814,8 @@ class Store(TriageStoreMixin):
             sql += (" AND m.id IN (SELECT message_id FROM message_tags WHERE tag=? AND removed=0 "
                     "AND (confidence>=0.6 OR source IN ('user','sender_rule')))")
             params.append(str(triage_tag))
-        if found_in_trash:
-            pass
+        if found_in_trash or everywhere:
+            pass  # search results: inbox, Saved, Spam and Trash alike
         elif trashed_only:
             sql += " AND m.trashed=1"
         elif archived_only:
@@ -875,7 +876,7 @@ class Store(TriageStoreMixin):
             # Same predicate as the "spam" tag: screened spam OR mail the model
             # classified as spam, so the two views can never disagree.
             sql += f" AND {_SPAM_TAG_SQL}"
-        elif not include_spam:
+        elif not include_spam and not everywhere:
             # Spam and rule-filed mail (e.g. GitHub notifications) have their
             # own views; the default Inbox stays for mail a person should read.
             sql += f" AND {_INBOX_VISIBLE_SQL}"

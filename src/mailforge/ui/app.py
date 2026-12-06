@@ -430,12 +430,45 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         ui.navigate.to("/")
 
     @ui.page("/")
+    def _home(
+        message_id: str = "",
+        account: str = "",
+        q: str = "",
+        filter: str = "new",
+        tag: str = "",
+        page: str = "",
+        sort: str = "",
+        token: str | None = None,
+    ) -> None:
+        # Home = what is New since you last looked (owner request): the mail
+        # list on its New tab. The old dashboard lives at /dashboard.
+        if not _gate(token):
+            _denied()
+            return
+        with theme.shell("mail", "Inbox", bridge, store, max_width=1500):
+            mail_page.render(
+                store, settings, bridge,
+                message_id=_int_or_none(message_id), account=account, q=q,
+                filter=filter or "new", tag=tag, page=max(0, _int_or_none(page) or 0), sort=sort,
+            )
+
+    @ui.page("/dashboard")
     def _dashboard(token: str | None = None) -> None:
         if not _gate(token):
             _denied()
             return
         with theme.shell("dashboard", "Dashboard", bridge, store):
             dashboard_page.render(store, settings)
+
+    @ui.page("/taxes")
+    def _taxes(year: str = "", group: str = "month", token: str | None = None) -> None:
+        if not _gate(token):
+            _denied()
+            return
+        from .pages import taxes as taxes_page
+
+        with theme.shell("taxes", "Taxes", bridge, store):
+            taxes_page.render(store, year=_int_or_none(year), group=group)
 
     @ui.page("/drafts")
     def _inbox(token: str | None = None) -> None:
@@ -458,9 +491,10 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         message_id: str = "",
         account: str = "",
         q: str = "",
-        filter: str = "all",
+        filter: str = "new",
         tag: str = "",
         page: str = "",
+        sort: str = "",
         token: str | None = None,
     ) -> None:
         if not _gate(token):
@@ -481,6 +515,7 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
                 filter=filter,
                 tag=tag,
                 page=max(0, _int_or_none(page) or 0),
+                sort=sort,
             )
 
     @ui.page("/mail/{message_id}")
