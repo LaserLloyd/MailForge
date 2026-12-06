@@ -141,3 +141,44 @@ def test_scratch_instance_refuses_to_wipe_a_foreign_directory(tmp_path):
     out = subprocess.run([sys.executable, str(SCRIPT), "start", "--home", str(foreign)],
                          capture_output=True, text=True, timeout=30)
     assert out.returncode == 2 and (foreign / "keep.txt").read_text(encoding="utf-8") == "mine"
+
+
+def _wait_healthy(info: dict) -> dict:
+    health: dict = {}
+    for _ in range(80):
+        try:
+            _code, body = _get(info["ui_url"] + "/healthz")
+            health = json.loads(body)
+        except OSError:
+            health = {}
+        if health.get("accounts", {}).get("scratch", {}).get("healthy"):
+            break
+        time.sleep(0.5)
+    return health
+
+
+def test_scratch_instance_keep_reuses_the_home(tmp_path):
+    """A restart with --keep keeps what a tester changed; without it the home is wiped."""
+    home = tmp_path / "mf-home"
+    base = [sys.executable, str(SCRIPT)]
+    started = subprocess.run([*base, "start", "--home", str(home)], capture_output=True,
+                             text=True, timeout=120)
+    assert started.returncode == 0, started.stderr + started.stdout
+    sentinel = home / "data" / "tester-was-here.txt"
+    try:
+        sentinel.write_text("kept?", encoding="utf-8")
+        subprocess.run([*base, "stop", "--home", str(home)], capture_output=True, text=True, timeout=30)
+        again = subprocess.run([*base, "start", "--home", str(home), "--keep"], capture_output=True,
+                               text=True, timeout=120)
+        assert again.returncode == 0, again.stderr + again.stdout
+        assert sentinel.read_text(encoding="utf-8") == "kept?"  # the home was reused
+        info = json.loads((home / "scratch.json").read_text(encoding="utf-8"))
+        # the fixture servers came back on new ports and the kept mailbox follows them
+        assert _wait_healthy(info)["accounts"]["scratch"]["healthy"]
+        subprocess.run([*base, "stop", "--home", str(home)], capture_output=True, text=True, timeout=30)
+        plain = subprocess.run([*base, "start", "--home", str(home)], capture_output=True,
+                               text=True, timeout=120)
+        assert plain.returncode == 0, plain.stderr + plain.stdout
+        assert not sentinel.exists()  # without --keep every start is a fresh fixture
+    finally:
+        subprocess.run([*base, "stop", "--home", str(home)], capture_output=True, text=True, timeout=30)

@@ -21,7 +21,10 @@ no credential is real. Other verbs:
     status  show what is running
 
 ``--home DIR`` defaults to /var/tmp/mf-scratch. ``start`` wipes that home first
-(only a directory under /var/tmp, or one this script made, is ever wiped).
+(only a directory under /var/tmp, or one this script made, is ever wiped). Add
+``--keep`` to ``start``/``run`` to reuse an existing scratch home instead: the settings,
+the database and everything a tester changed survive the restart (the fake mail server
+and sink come back on new ports, and the saved mailbox is pointed at them).
 """
 
 from __future__ import annotations
@@ -175,7 +178,8 @@ def cmd_run(args) -> int:
         print(f"refusing to use {home}: not a scratch directory", file=sys.stderr)
         return 2
     home.mkdir(parents=True, exist_ok=True)
-    for sub in ("config", "data", "tls"):  # every run starts from the same fixture
+    # every run starts from the same fixture, unless --keep reuses what is there
+    for sub in (("tls",) if args.keep else ("config", "data", "tls")):
         shutil.rmtree(home / sub, ignore_errors=True)
     (home / MARKER).write_text("scratch home; safe to delete\n", encoding="utf-8")
     os.environ["MAILFORGE_HOME"] = str(home)  # before mailforge is imported
@@ -235,6 +239,16 @@ def cmd_run(args) -> int:
             imap_host="127.0.0.1", imap_port=imap.port, imap_secret=MAILBOX_PASSWORD,
             auth_method="password", smtp_host="127.0.0.1", smtp_port=sink.port,
             smtp_starttls=False)
+    if args.keep:
+        # A kept home still points at the previous run's fake servers (new ports now), and
+        # the in-memory keyring is empty again: restore both for the fixture mailbox.
+        for acct in settings.imap_accounts:
+            if acct.name == MAILBOX_NAME:
+                acct.port, acct.smtp_port = imap.port, sink.port
+                secrets_mod.set_imap_secret(acct.name, MAILBOX_PASSWORD)
+                secrets_mod.set_smtp_secret(acct.username, MAILBOX_PASSWORD)
+        if settings.smtp is not None and settings.smtp.username == MAILBOX_USER:
+            settings.smtp.port = sink.port
     settings.save()
 
     info = {
@@ -296,15 +310,18 @@ def cmd_start(args) -> int:
     if home.exists() and not _may_wipe(home):
         print(f"refusing to wipe {home}: not a scratch directory", file=sys.stderr)
         return 2
-    if home.exists():
+    keep = bool(args.keep and home.exists())
+    if home.exists() and not keep:
         shutil.rmtree(home)
-    home.mkdir(parents=True)
+    home.mkdir(parents=True, exist_ok=True)
     (home / MARKER).write_text("scratch home; safe to delete\n", encoding="utf-8")
     argv = [sys.executable, str(Path(__file__).resolve()), "run", "--home", str(home)]
     if args.ui_port:
         argv += ["--ui-port", str(args.ui_port)]
     if args.no_mailbox:
         argv.append("--no-mailbox")
+    if keep:
+        argv.append("--keep")
     # A clean environment for the service: nothing from a calling test run (NiceGUI
     # switches itself into test mode when it sees pytest's variables), and no home
     # of the caller's own.
@@ -375,6 +392,8 @@ def main(argv=None) -> int:
     ap.add_argument("--ui-port", type=int, default=0)
     ap.add_argument("--no-mailbox", action="store_true",
                     help="leave the mailbox out (add it in Settings: host/port/user below)")
+    ap.add_argument("--keep", action="store_true",
+                    help="start/run: reuse the existing scratch home instead of wiping it")
     args = ap.parse_args(argv)
     return {"start": cmd_start, "run": cmd_run, "stop": cmd_stop,
             "url": cmd_url, "status": cmd_status}[args.verb](args)
