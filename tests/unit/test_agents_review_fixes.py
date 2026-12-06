@@ -348,3 +348,18 @@ def test_l7_notspam_reports_each_id_truthfully(tmp_path, monkeypatch):
         last = store.conn.execute("SELECT outcome, message_ids FROM agent_actions "
                                   "WHERE op='notspam'").fetchone()
         assert last["outcome"] == "ok" and json.loads(last["message_ids"]) == [m1]
+
+
+# ---------------------------------------------------------------- L8
+def test_l8_key_file_temp_is_removed_when_the_write_fails(tmp_path, monkeypatch):
+    import os
+
+    from mailforge.agents import cli as acli
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(acli.os, "replace", boom)
+    with pytest.raises(OSError):
+        acli._write_key_file(tmp_path / "bot.key", "mf_secret_value", False)
+    assert list(tmp_path.iterdir()) == []

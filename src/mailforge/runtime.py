@@ -225,6 +225,12 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     log.info("Retention sweep: %s", report.summary())
             except Exception as e:  # noqa: BLE001
                 log.exception("Retention sweep failed: %s", e)
+            try:  # agent read-log rows older than 90 days (writes are kept)
+                from .agents.store import prune_reads
+
+                prune_reads(store)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Agent log pruning failed: %s", e)
             for _ in range(int(SWEEP_INTERVAL_S)):
                 if stop_event.is_set():
                     return
