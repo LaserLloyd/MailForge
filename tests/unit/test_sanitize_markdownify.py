@@ -14,7 +14,7 @@ def test_links_lists_and_dropped_parts():
         '<p>Hi <b>you</b> <a href="https://x.example/a">link</a> <a href="#top">in</a></p>'
         "<ul><li>a</li><li>b</li></ul><script>x()</script><img src=a>"
     )
-    assert "**you**" in out
+    assert "you" in out and "**" not in out
     assert "[link](https://x.example/a)" in out
     assert "#top" not in out and "x()" not in out
     assert "* a" in out and "* b" in out

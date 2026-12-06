@@ -76,11 +76,28 @@ def _to_markdown(html: str) -> str:
 
 
 def sanitize_html(html: str) -> str:
-    """Reduce untrusted HTML to plain text via the spec §4.1 pipeline.
+    """Reduce untrusted HTML to readable text.
 
-    Returns an empty string for falsy/empty input. Never raises on malformed
-    markup — degrades to best-effort text extraction.
+    Uses :func:`mailforge.mail.html_render.extract_text`: layout tables are
+    flattened to their text in reading order and only genuine data tables
+    stay (as Markdown tables); hidden preheader padding, tracking pixels and
+    boilerplate are dropped. Links are kept as ``[text](url)`` so the
+    normaliser can replace them with ``[link_N]`` tokens. Returns ``""`` for
+    empty input and never raises on malformed markup.
     """
+    if not html:
+        return ""
+    from .html_render import extract_text
+
+    try:
+        return extract_text(html).strip()
+    except Exception:  # noqa: BLE001 — fall back to the old converter
+        return legacy_sanitize_html(html)
+
+
+def legacy_sanitize_html(html: str) -> str:
+    """The pre-0.9 converter (markdownify). Kept only as a fallback: it turns
+    every table, including layout grids, into a Markdown table."""
     if not html:
         return ""
     try:
