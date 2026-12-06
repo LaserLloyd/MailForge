@@ -117,6 +117,17 @@ def agent_id_from_name(text: str) -> str:
     return _ID_CLEAN.sub("-", str(text or "").strip().lower()).strip("-_")[:40]
 
 
+ID_RULE = "An id is 2 to 40 characters: lowercase letters, digits, - or _, starting with a letter."
+
+
+def id_preview(name: str, short_id: str) -> str:
+    """What the owner sees under the fields: the id the agent will really get."""
+    aid = agent_id_from_name(str(short_id or "") or name)
+    if not aid:
+        return ""
+    return f"Its id will be: {aid}" + ("" if astore.AGENT_ID_RE.match(aid) else f". {ID_RULE}")
+
+
 def _audit(ctx: Ctx, what: str, **detail: Any) -> None:
     """Owner-made changes go into the hash-chained audit log too."""
     try:
@@ -254,10 +265,21 @@ def _add_form(ctx: Ctx) -> None:
     with kit.section("Add an agent", "You get its key once, after adding. Nothing is allowed until you "
                                      "tick it: the preset only fills in the first ticks.", id="agents-add"):
         with kit.card():
-            form.text("name", "Name", "What you will see in lists, for example Mail reader.",
-                      placeholder="Mail reader")
-            form.text("id", "Short id", "Lowercase letters, digits, - and _. Leave empty to use the name.",
-                      placeholder="mail-reader")
+            name_row = form.text("name", "Name", "What you will see in lists, for example Mail reader.",
+                                 placeholder="Mail reader")
+            id_row = form.text("id", "Short id", "Lowercase letters, digits, - and _. Leave empty to use the name.",
+                               placeholder="mail-reader")
+            preview = kit.result(id="newagent-id-preview")
+
+            def show_preview(e: Any) -> None:
+                a = e.args or {}
+                kit.say(preview, id_preview(str(a.get("name") or ""), str(a.get("id") or "")), None)
+
+            for part in (name_row, id_row):
+                list(part.control)[0].on(
+                    "input", show_preview, throttle=0.15, leading_events=False,
+                    js_handler="(e) => emit({name: document.getElementById('newagent-name-c').value, "
+                               "id: document.getElementById('newagent-id-c').value})")
         with kit.section("Start from", "The preset only fills in the first ticks. You can change each one "
                                        "afterwards.", id="agents-add-preset"):
             form.radios("preset", "Start from", PRESET_CHOICES, "reader")
@@ -303,6 +325,10 @@ def create_agent(ctx: Ctx, agent_id: str, name: str, preset: str, mailboxes: lis
     for m in mailboxes:
         if m not in known:
             raise astore.AgentError(f"There is no mailbox named {m!r}.")
+    if not astore.AGENT_ID_RE.match(str(agent_id)):
+        raise astore.AgentError(ID_RULE)
+    if astore.get_agent(ctx.store, agent_id) is not None:
+        raise astore.AgentError(f"An agent with the id {agent_id} already exists. Pick another name.")
     aid = astore.add_agent(ctx.store, agent_id, name)
     if preset != "none":
         for m in mailboxes:

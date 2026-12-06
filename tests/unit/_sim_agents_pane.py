@@ -246,3 +246,34 @@ async def test_no_orphan_section_when_every_grant_has_its_mailbox(tmp_path):
         await user.open("/")
         assert "agent-orphans" not in _by_id(user)
     store.close()
+
+
+async def test_add_form_previews_the_tidied_id_as_the_owner_types(tmp_path):
+    store, settings, root = await _open(tmp_path, sub="", arg="")
+    async with user_simulation(root) as user:
+        await user.open("/")
+        ids = _by_id(user)
+        prev = ids["newagent-id-preview"]
+        assert prev.text == ""
+        fire(ids["newagent-name-c"], "input", {"name": "Bad Id!!", "id": ""})
+        assert prev.text == "Its id will be: bad-id"
+        fire(ids["newagent-id-c"], "input", {"name": "Bad Id!!", "id": "Sorter 2"})
+        assert prev.text == "Its id will be: sorter-2"
+        fire(ids["newagent-id-c"], "input", {"name": "", "id": "9"})
+        assert "Its id will be: 9" in prev.text and "letter" in prev.text  # cannot work: says why
+        fire(ids["newagent-id-c"], "input", {"name": "", "id": ""})
+        assert prev.text == ""
+    store.close()
+
+
+async def test_duplicate_and_bad_ids_get_plain_sentences(tmp_path):
+    store = open_store(tmp_path / "d.db")
+    ctx = Ctx(store=store, settings=_settings())
+    agents_pane.create_agent(ctx, "sorter", "Sorter", "reader", [])
+    with pytest.raises(astore.AgentError) as e:
+        agents_pane.create_agent(ctx, "sorter", "Again", "reader", [])
+    assert str(e.value) == "An agent with the id sorter already exists. Pick another name."
+    with pytest.raises(astore.AgentError) as e:
+        agents_pane.create_agent(ctx, "9", "Nine", "reader", [])
+    assert str(e.value).startswith("An id is 2 to 40 characters")
+    store.close()
