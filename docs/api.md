@@ -59,9 +59,10 @@ The full list of routes is the OpenAPI document at `/api/v1/openapi.json`
 ### Bulk
 
 Write routes on a message take more ids in the body: `{"ids": [..]}` together
-with the id in the path, at most 50 in all (422 beyond, nothing changed). Ids
-an op cannot act on are listed under `refused` in the answer, never skipped
-silently.
+with the id in the path, at most 50 in all (422 beyond, nothing changed). If any
+id is not a message of the agent's mailbox, the whole call answers 404 and
+nothing changes. Messages the op itself cannot act on are listed under
+`refused` in the answer, never skipped silently.
 
 ### Answers
 
