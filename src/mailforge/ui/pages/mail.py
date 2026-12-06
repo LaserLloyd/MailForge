@@ -958,7 +958,7 @@ def _message_reader(
             )
 
     if editable_draft:
-        agent = presend.agent_label(_value(working, "author"))
+        agent = presend.agent_label(presend.draft_author(working))
         mine = (not agent) or bool(_value(working, "human_opened_at", None))
         if open_draft or mine:
             _show_editor()
@@ -975,6 +975,12 @@ def _message_reader(
                     ui.button("Open draft", on_click=_show_editor).props(
                         "unelevated dense no-caps color=primary data-testid=reader-open-draft"
                     )
+    elif working is not None and str(_value(working, "state", "") or "").upper() == "APPROVED":
+        with ui.row().classes("w-full items-center").style("gap: 8px"):
+            ui.icon("schedule_send", size="20px").style("color: var(--warning-text)")
+            ui.label("Sending, or not confirmed yet: see Outbox.").style(
+                "color: var(--text-secondary)"
+            ).props("data-testid=reader-approved")
     elif working is not None and str(_value(working, "state", "") or "").upper() == "SENT":
         with ui.row().classes("w-full items-center").style("gap: 8px"):
             ui.icon("check_circle", size="20px").style("color: var(--text-secondary)")
@@ -1022,6 +1028,9 @@ def _message_reader(
         if quarantined or screening_withheld:
             reply_btn.props("disable")
             template_btn.props("disable")
+            with reply_btn:
+                ui.tooltip("Unavailable until quarantine/screening review is cleared. "
+                           "Use New mail to write to this address.").props("data-testid=reply-why")
         if screening_status not in {"POTENTIAL_SPAM", "POTENTIAL_ISSUE"}:
             ui.button("Flag for review", icon="flag", on_click=review_dialog.open).props(
                 "flat no-caps"
@@ -2213,6 +2222,12 @@ def start_reply_draft(store: Any, settings: object, msg: Any) -> int | None:
     existing = store.latest_draft_for_message(mid)
     if existing is not None and str(existing["state"] or "").upper() in detail_page.EDITABLE:
         return int(existing["id"])
+    if existing is not None and str(existing["state"] or "").upper() == "APPROVED":
+        # approved but not confirmed sent: a second draft could send the reply twice
+        raise RuntimeError(
+            "A reply to this mail is being sent or is not confirmed yet. "
+            "Look in the Outbox before writing another."
+        )
     recipient = str(_value(msg, "from_addr") or "").strip()
     if not recipient or "@" not in recipient:
         return None

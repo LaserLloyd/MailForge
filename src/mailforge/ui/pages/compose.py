@@ -117,6 +117,8 @@ def _do_send(
     body: str,
     in_reply_to: str | None = None,
     draft_id: int | None = None,
+    author: str | None = None,
+    read_tick: bool = False,
 ) -> int | None:
     """Privileged SMTP transmit called only after the pre-send dialog."""
     sec = getattr(settings, "security", None)
@@ -171,6 +173,9 @@ def _do_send(
             "subject": subject,
             "chars": len(body),
             "in_reply_to": in_reply_to,
+            "body_sha256": presend.body_digest(body),
+            "author": str(author or ""),
+            "read_tick": bool(read_tick),
         },
     )
     record_id = transmit_and_record(
@@ -245,6 +250,8 @@ def send_manual(
     flags: dict[str, Any],
     overridden: list[presend.Check],
     expect_hash: str | None = None,
+    author: str | None = None,
+    read_tick: bool = False,
 ) -> int | None:
     """Everything up to and including the transmit; any failure means not sent.
     ``expect_hash`` = fingerprint of the text the Send confirm showed."""
@@ -266,8 +273,15 @@ def send_manual(
                 guardrail_flags={**(flags or {}), "override": ids},
             ):
                 raise RuntimeError("This draft changed, so it was not sent.")
+        already = store.conn.execute(  # type: ignore[attr-defined]
+            "SELECT 1 FROM sent_messages WHERE draft_id=? AND outcome='SENT' LIMIT 1",
+            (int(draft_id),),
+        ).fetchone()
+        if already is not None:
+            raise RuntimeError("This email was already sent, so it was not sent twice.")
         return _do_send(
-            store, settings, frm, to_addr, subject, body, in_reply_to, draft_id
+            store, settings, frm, to_addr, subject, body, in_reply_to, draft_id,
+            author=author, read_tick=read_tick,
         )
     finally:
         with _inflight_lock:
@@ -355,17 +369,20 @@ def render(
 
     saved = None
     if draft_id is not None:
+        # The owner has the draft open: no agent may change it from now on.
+        # Marked BEFORE the text is read, so nothing can be swapped in between.
+        mark = getattr(store, "mark_draft_human_opened", None)
+        if mark is not None:
+            try:
+                mark(int(draft_id))
+            except Exception as e:  # noqa: BLE001
+                log.warning("mark_draft_human_opened failed: %s", e)
         try:
             saved = store.get_manual_draft(int(draft_id))  # type: ignore[attr-defined]
         except Exception as e:  # noqa: BLE001
             log.warning("could not load manual draft %s: %s", draft_id, e)
         if saved is None:
             ui.notify("Saved draft not found.", type="warning")
-        else:
-            # The owner has the draft open: no agent may change it from now on.
-            mark = getattr(store, "mark_draft_human_opened", None)
-            if mark is not None:
-                mark(int(draft_id))
 
     selected_template = None
     if saved is None and template_id is not None:
@@ -421,6 +438,10 @@ def render(
         "body": str(_value(saved, "body", prefill_body) or ""),
         "in_reply_to": in_reply_to,
         "sig": "",  # the signature text MailForge itself last inserted
+        # who wrote the saved text, and what it was when the page opened
+        "author": presend.draft_author(saved) if saved is not None else None,
+        "loaded": str(_value(saved, "body", "") or "").strip() if saved is not None else "",
+        "edited": bool(int(_value(saved, "human_edited", 0) or 0)) if saved is not None else True,
     }
     if saved is None:
         # New message or reply: sign it with the From mailbox's signature.
@@ -437,6 +458,10 @@ def render(
         )
         if state["id"] is not None:
             theme.badge(f"DRAFT #{state['id']}", "accent")
+        if presend.agent_label(state["author"]):
+            ui.label(f"Written by {presend.agent_label(state['author'])}").style(
+                "font-size: 12.5px; font-weight: 700; color: var(--text-secondary)"
+            ).props("data-testid=compose-author")
 
     with ui.card().classes("w-full bb-card").style(
         "gap: 12px; padding: 16px; max-width: 820px"
@@ -600,6 +625,19 @@ def render(
 
         to_in.on("blur", lambda _e: _refresh_warn())
 
+        def _note_edit(body_v: str) -> bool:
+            """True when the text is no longer what the agent wrote; remembered."""
+            changed = bool(state["author"]) and (
+                state["edited"] or body_v.strip() != state["loaded"]
+            )
+            if changed and state["id"] is not None and not state["edited"]:
+                try:
+                    store.mark_draft_human_edited(int(state["id"]))  # type: ignore[attr-defined]
+                except Exception:  # noqa: BLE001
+                    log.exception("could not record the owner's edit")
+                state["edited"] = True
+            return bool(state["edited"] or not state["author"] or changed)
+
         def _save() -> None:
             frm, to_addr, subject_v, body_v = _values()
             if not any((to_addr, subject_v, body_v)):
@@ -621,6 +659,7 @@ def render(
                         state["id"], frm, to_addr, subject_v, body_v
                     )
                 state.update({"from": frm, "to": to_addr, "subject": subject_v, "body": body_v})
+                _note_edit(body_v)
                 ui.notify("Draft saved locally.", type="positive")
                 _saved_drafts.refresh()
             except Exception as e:  # noqa: BLE001
@@ -631,12 +670,18 @@ def render(
             client = ui.context.client  # captured before any await: the page may be gone later
             frm, to_addr, subject_v, body_v = _values()
             seen: dict[str, Any] = {"flags": {}}
+            ticks: dict[str, bool] = {}
             info = presend.make_confirm_info(
                 store,
                 recipients=to_addr,
                 subject=subject_v,
                 body=body_v,
                 participants=[str(_value(replied, "from_addr", "") or "")] if replied is not None else (),
+                author=state["author"],
+                edited_by_you=(
+                    bool(state["edited"]) or body_v.strip() != state["loaded"]
+                    if state["author"] else True
+                ),
             )
 
             def _collect() -> list[presend.Check]:
@@ -653,7 +698,7 @@ def render(
                 return await run.io_bound(
                     send_manual, store, settings, state["id"], frm, to_addr, subject_v,
                     body_v, state.get("in_reply_to"), seen["flags"], overridden,
-                    info.body_hash,
+                    info.body_hash, state["author"], bool(ticks.get("read_tick")),
                 )
 
             def _persist(_record_id: Any) -> None:
@@ -679,6 +724,8 @@ def render(
                 transmit=_transmit,
                 persist=_persist,
                 store=store,
+                flight_key=f"draft:{state['id']}" if state["id"] is not None else None,
+                ticks=ticks,
             )
             if result is None:
                 return

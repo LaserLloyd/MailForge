@@ -642,6 +642,8 @@ def _revise(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     after = _draft_snapshot(ctx.store, did)
     ctx.draft_id = did
     if after != before:
+        # the text is now this agent's: the confirm must say who wrote it
+        _set_author(ctx, did)
         ctx.before, ctx.after, ctx.undo_ref = before, after, f"draft_edit:{did}"
     return out
 

@@ -283,6 +283,7 @@ def approve_and_transmit(
     flags: dict[str, Any],
     overridden: list[presend.Check],
     expect_hash: str | None = None,
+    read_tick: bool = False,
 ) -> int | None:
     """Approve and send one draft. Everything in here happens BEFORE or DURING
     the transmit, so any failure means "not sent" and the draft may go back to
@@ -329,7 +330,12 @@ def approve_and_transmit(
             recipient=recipient,
             flags=saved_flags,
         )
-        _audit(store, "user", "approval", draft_id, {"recipient": recipient})
+        _audit(store, "user", "approval", draft_id, {
+            "recipient": recipient,
+            "body_sha256": presend.body_digest(body),
+            "author": presend.draft_author(current) or "",
+            "read_tick": bool(read_tick),
+        })
         return _do_send(store, settings, draft, body, approval)
     finally:
         with _inflight_lock:
@@ -428,6 +434,14 @@ def render(
     the title row and the thread list are the reader's own, so only the editor
     is drawn. ``back_url`` is where a send, a discard or Back leads."""
     draft = None
+    # The owner has the draft open in the editor: no agent may change it from now
+    # on. Marked BEFORE the text is read, so an agent cannot swap it in between.
+    mark = getattr(store, "mark_draft_human_opened", None)
+    if mark is not None:
+        try:
+            mark(int(draft_id))
+        except Exception as e:  # noqa: BLE001
+            log.warning("mark_draft_human_opened failed: %s", e)
     try:
         draft = store.get_draft(int(draft_id))  # type: ignore[attr-defined]
     except Exception as e:
@@ -440,11 +454,6 @@ def render(
             ui.button("Back", on_click=lambda: ui.navigate.to(back_url)).props("flat")
         return
 
-    # The owner has the draft open in the editor: no agent may change it from now on.
-    mark = getattr(store, "mark_draft_human_opened", None)
-    if mark is not None:
-        mark(int(draft_id))
-
     message_id = draft["message_id"]
     recipient = draft["recipient"] or ""
     try:
@@ -453,7 +462,7 @@ def render(
         is_external = True
 
     # Mutable per-render state.
-    author_name = presend.agent_label(_value(draft, "author"))
+    author_name = presend.agent_label(presend.draft_author(draft))
     state: dict[str, Any] = {
         "body": draft["body"] or "",
         "draft_state": str(draft["state"] or "").upper(),
@@ -545,6 +554,14 @@ def render(
         thread = store.thread_messages(draft["thread_id"])  # type: ignore[attr-defined]
     except Exception:
         thread = []
+
+    def _thread_people() -> set[str]:
+        people: set[str] = set()
+        for m in thread:
+            for key in ("from_addr", "to_addrs", "cc_addrs"):
+                people |= {a.strip().lower() for a in str(m[key] or "").split(",") if a.strip()}
+        return people
+
     if not embedded:
         with ui.expansion(
             f"Provenance: agent saw {len(thread)} email(s) in this thread", icon="visibility"
@@ -603,7 +620,7 @@ def render(
                 theme.badge("NEW EXTERNAL", "error")
             else:
                 theme.badge("known recipient", "success")
-        if is_external:
+        if presend.first_time_recipients(store, [recipient], _thread_people()):
             ui.label(
                 "You haven't emailed this address before. You'll be asked to check "
                 "it before sending."
@@ -798,13 +815,14 @@ def render(
                 store.mark_draft_human_edited(int(draft["id"]))  # type: ignore[attr-defined]
             except Exception:  # noqa: BLE001
                 log.exception("could not record the owner's edit")
+        ticks: dict[str, bool] = {}
         info = presend.make_confirm_info(
             store,
             recipients=recipient,
             subject=str(draft["subject"] or ""),
             body=body,
             participants=people,
-            author=_value(draft, "author"),
+            author=presend.draft_author(draft),
             edited_by_you=edited,
         )
 
@@ -831,7 +849,7 @@ def render(
             return await run.io_bound(
                 approve_and_transmit,
                 store, settings, draft, body, recipient, seen["flags"], overridden,
-                info.body_hash,
+                info.body_hash, bool(ticks.get("read_tick")),
             )
 
         def _persist(_record_id: Any) -> None:
@@ -857,6 +875,7 @@ def render(
             on_failed=_failed,
             store=store,
             flight_key=f"draft:{int(draft['id'])}",
+            ticks=ticks,
         )
         if result is None:
             return

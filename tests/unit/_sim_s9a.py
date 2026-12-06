@@ -9,9 +9,11 @@ import pytest
 from nicegui import ui
 from nicegui.testing import user_simulation
 
-from mailforge.config import Settings
+from mailforge.agents import ops
+from mailforge.agents.ops import Ctx
+from mailforge.config import IMAPAccount, Settings, SMTPAccount
 from mailforge.ui import presend
-from mailforge.ui.pages import detail
+from mailforge.ui.pages import compose, detail
 from mailforge.ui.pages import mail as mail_page
 
 from _triage_data import MAILS, build_store
@@ -224,4 +226,159 @@ async def test_reply_without_a_draft_opens_the_editor(tmp_path, monkeypatch):
         d = store.latest_draft_for_message(mid)
         assert d is not None and d["state"] == "DRAFT" and not d["author"]
         assert d["recipient"] and d["subject"].startswith("Re:")
+    store.close()
+
+
+def _full_settings() -> Settings:
+    return Settings(
+        imap_accounts=[IMAPAccount(name="main", host="imap.example", username="me@example.com",
+                                   site_id="main")],
+        smtp=SMTPAccount(host="smtp.example", username="me@example.com"),
+    )
+
+
+class _Spy:
+    """Wraps a store and records the order of the calls that matter."""
+
+    def __init__(self, store, log):
+        self._s, self._log = store, log
+
+    def __getattr__(self, name):
+        attr = getattr(self._s, name)
+        if name in {"mark_draft_human_opened", "get_draft", "get_manual_draft"}:
+            def call(*a, **k):
+                self._log.append(name)
+                return attr(*a, **k)
+            return call
+        return attr
+
+
+async def test_agent_compose_draft_confirm_end_to_end(tmp_path, monkeypatch):
+    """Agent compose -> the owner's /compose review -> Send... names the agent and
+    needs the read tick for a first-time address; nothing goes out before both ticks
+    and Send now."""
+    store, _ = build_store(tmp_path / "c.db", MAILS + EN_JA)
+    settings = _full_settings()
+    ctx = Ctx(store=store, settings=settings, agent_id="mailreader", key_id="k", mailbox="main",
+              site="main", account_username="me@example.com")
+    out = ops._compose(ctx, {"to": "stranger@new.example", "subject": "Hello",
+                             "body": "Hi, could you send the file? Thanks."})
+    sent: list = []
+    monkeypatch.setattr(compose, "_do_send", lambda *a, **k: sent.append((a[3], a[5])) or 1)
+
+    def root():
+        compose.render(store, settings, draft_id=out["draft_id"])
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        await user.should_see("Written by mailreader")
+        user.find(kind=ui.button, content="Send...").click()
+        await user.should_see("Written by mailreader")
+        await user.should_see("Not edited by you.")
+        await user.should_see("I have read this draft")
+        btn = user.find(kind=ui.button, content="Send now").elements.pop()
+        user.find(kind=ui.checkbox, content="I've read these warnings").click()
+        await asyncio.sleep(0.2)
+        assert not btn.enabled and sent == []
+        user.find(kind=ui.checkbox, content="I have read this draft").click()
+        await asyncio.sleep(0.2)
+        assert btn.enabled and sent == []
+        user.find(kind=ui.button, content="Send now").click()
+        for _ in range(40):
+            await asyncio.sleep(0.1)
+            if sent:
+                break
+        assert len(sent) == 1
+    store.close()
+
+
+async def test_owner_opening_marks_before_reading_the_text(tmp_path, monkeypatch):
+    store, mid, did = _setup(tmp_path, author="agent:mailreader")
+    log: list[str] = []
+    spy = _Spy(store, log)
+    settings = Settings(imap_accounts=[])
+
+    def root():
+        mail_page.render_detail(spy, settings, mid, None, open_draft=True)
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        await user.should_see("Send...")
+    first_get = log.index("get_draft") if "get_draft" in log else 10**6
+    assert "mark_draft_human_opened" in log
+    assert log.index("mark_draft_human_opened") < first_get
+    # the same on the compose page
+    log.clear()
+    cid = store.create_manual_draft("me@example.com", "x@new.example", "S", "B")
+    cs = _full_settings()
+
+    def root2():
+        compose.render(spy, cs, draft_id=cid)
+
+    async with user_simulation(root2) as user2:
+        await user2.open("/")
+    assert log.index("mark_draft_human_opened") < log.index("get_manual_draft")
+    store.close()
+
+
+async def test_reply_disabled_with_reason_on_withheld_mail(tmp_path):
+    store, ids = build_store(tmp_path / "q.db", MAILS + EN_JA)
+    mid = ids["ask_en"]
+    store.conn.execute("UPDATE messages SET quarantined=1 WHERE id=?", (mid,))
+    store.conn.commit()
+    settings = Settings(imap_accounts=[])
+
+    def root():
+        mail_page.render_detail(store, settings, mid, None)
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        btn = user.find(marker="reader-reply").elements.pop()
+        assert "disable" in btn._props
+        await user.should_see("Use New mail")
+    store.close()
+
+
+async def test_approved_draft_shows_a_line_and_reply_does_not_start_another(tmp_path):
+    store, mid, did = _setup(tmp_path)
+    store.update_draft_state(did, "APPROVED", expect_states=None)
+    settings = Settings(imap_accounts=[])
+
+    def root():
+        mail_page.render_detail(store, settings, mid, None)
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        await user.should_see("Sending, or not confirmed yet: see Outbox.")
+        user.find(marker="reader-reply").click()
+        await asyncio.sleep(0.4)
+        assert store.conn.execute("SELECT COUNT(*) FROM drafts WHERE message_id=?", (mid,)).fetchone()[0] == 1
+    store.close()
+
+
+async def test_first_contact_note_only_when_the_check_will_fire(tmp_path):
+    store, mid, did = _setup(tmp_path)  # the thread's own sender
+    settings = Settings(imap_accounts=[])
+
+    def root():
+        mail_page.render_detail(store, settings, mid, None, open_draft=True)
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        await user.should_see("Send...")
+        assert not any("haven't emailed this address" in t for t in _labels(user))
+    store.close()
+
+
+async def test_first_contact_note_shown_for_a_stranger(tmp_path):
+    store, mid, did = _setup(tmp_path, recipient="stranger@new.example")
+    settings = Settings(imap_accounts=[])
+
+    def root():
+        mail_page.render_detail(store, settings, mid, None, open_draft=True)
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        await user.should_see("Send...")
+        assert any("haven't emailed this address" in t for t in _labels(user))
     store.close()

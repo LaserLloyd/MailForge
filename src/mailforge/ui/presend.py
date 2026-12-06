@@ -660,12 +660,46 @@ def body_digest(body: str) -> str:
     return hashlib.sha256(str(body or "").encode("utf-8")).hexdigest()
 
 
-def preview_text(body: str, lines: int = PREVIEW_LINES, chars: int = PREVIEW_CHARS) -> str:
-    """The first lines of the body, for the confirm (cut with an ellipsis)."""
+def preview_text(
+    body: str, lines: int = PREVIEW_LINES, chars: int = PREVIEW_CHARS, *, full: bool = False
+) -> str:
+    """The first lines of the body, for the confirm (cut with an ellipsis).
+    ``full`` = the whole text (an agent's draft is read in full before it goes)."""
     text = str(body or "").strip()
+    if full:
+        return text
     head = "\n".join(text.splitlines()[:lines])
     cut = len(head) < len(text) or len(head) > chars
     return head[:chars].rstrip() + (" ..." if cut else "")
+
+
+def draft_author(row: Any) -> str | None:
+    """Who wrote a draft: its author column, else what the guardrail flags say
+    (an agent that revised or wrote it through the bridge left its name there)."""
+    import json
+
+    def _get(key: str) -> Any:
+        try:
+            return row[key]
+        except (KeyError, IndexError, TypeError):
+            return None
+
+    author = str(_get("author") or "").strip()
+    if author:
+        return author
+    raw = _get("guardrail_flags")
+    try:
+        flags = json.loads(raw) if isinstance(raw, str) and raw else (raw or {})
+    except ValueError:
+        flags = {}
+    if not isinstance(flags, dict):
+        return None
+    revised = str(flags.get("revised_by") or "").strip()
+    if revised:
+        return f"agent:{revised}"
+    if flags.get("agent_written"):
+        return f"agent:{str(flags.get('author') or 'agent').strip() or 'agent'}"
+    return None
 
 
 def agent_label(author: str | None) -> str:
@@ -729,7 +763,7 @@ def make_confirm_info(
         subject=subject,
         body=body,
         body_hash=body_digest(body),
-        preview=preview_text(body),
+        preview=preview_text(body, full=bool(agent)),
         agent=agent,
         edited_by_you=bool(edited_by_you),
         # An agent's text to someone the owner never wrote to is the way a
@@ -780,6 +814,7 @@ async def confirm(
     flight_key: str | None = None,
     info: ConfirmInfo | None = None,
     body_now: Callable[[], str] | None = None,
+    ticks: dict[str, bool] | None = None,
 ) -> SendResult | None:
     """Show the checks, let the owner decide, and send. ``None`` = not sent
     (cancelled, or the checks changed and the owner must look again).
@@ -799,7 +834,7 @@ async def confirm(
             client, title=title, facts=facts, collect=collect, transmit=transmit,
             persist=persist, on_failed=on_failed, store=store,
             flight_keys=[f"page:{page_id}"] + ([flight_key] if flight_key else []),
-            info=info, body_now=body_now,
+            info=info, body_now=body_now, ticks=ticks,
         )
     finally:
         end_dialog(page_id)
@@ -818,6 +853,7 @@ async def _confirm_dialog(
     flight_keys: list[str],
     info: ConfirmInfo | None = None,
     body_now: Callable[[], str] | None = None,
+    ticks: dict[str, bool] | None = None,
 ) -> SendResult | None:
     loop = asyncio.get_running_loop()
     done: asyncio.Future = loop.create_future()
@@ -866,6 +902,7 @@ async def _confirm_dialog(
             ui.label(info.preview or "(empty)").style(
                 "white-space: pre-wrap; font-size: 13px; padding: 8px 10px; width: 100%; "
                 "border-left: 3px solid var(--border, #bbb); overflow-wrap: anywhere"
+                + ("; max-height: 40vh; overflow-y: auto" if info.agent else "")
             ).props(f"data-testid=presend-body data-body-hash={info.body_hash}")
         box = ui.column().classes("w-full").style("gap: 6px").props("data-testid=presend-checks")
         ack = ui.checkbox("I've read these warnings").props("data-testid=presend-ack")
@@ -1007,6 +1044,8 @@ async def _confirm_dialog(
             st.update(notice="This is already being sent. Nothing was sent twice.")
             return
         st.update(phase="sending", notice="")
+        if ticks is not None:  # what the owner ticked, for the approval record
+            ticks["read_tick"] = bool(read_tick.value)
         _render()
         try:
             task = start_send(
