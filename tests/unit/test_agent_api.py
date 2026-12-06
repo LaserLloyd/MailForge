@@ -59,7 +59,7 @@ def test_api_rejects_cookie_only(env):
     # Other schemes, or the key in the query string, are not accepted either.
     assert_error_shape(c.get("/api/v1/messages", headers={"Authorization": f"Basic {key}"}), 401)
     assert_error_shape(c.get("/api/v1/messages", headers={"Authorization": key}), 401)
-    assert_error_shape(c.get(f"/api/v1/messages?key={key}"), 422)
+    assert_error_shape(c.get(f"/api/v1/messages?key={key}"), 401)
     assert_error_shape(c.get("/api/v1/messages",
                              headers={"Authorization": "Bearer mfk_aaaaaaaa_" + "b" * 43}), 401)
     # The header works.

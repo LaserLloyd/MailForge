@@ -10,8 +10,9 @@ calls and gate results into JSON:
   401 / 403 (``error.capability`` names what is missing) / 404 / 409 / 413 /
   422 / 429 (``Retry-After``).
 
-Ops run one at a time on a worker thread with their own database connection,
-so a slow op never blocks the UI's event loop and two API calls never share a
+Ops run on a small pool of worker threads, each with its own database
+connection, and at most one call per agent is in flight: a slow op never blocks
+the UI's event loop or another agent, and two API calls never share a
 transaction. No route sends mail (see :mod:`mailforge.api.registry`).
 """
 
@@ -21,7 +22,9 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import uuid
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -39,6 +42,8 @@ log = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 1024 * 1024
 _RID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_ID = re.compile(r"[1-9][0-9]{0,17}")
+_INT = re.compile(r"-?[0-9]{1,15}")  # ASCII digits only, capped
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -52,24 +57,42 @@ class ApiContext:
 
 
 CTX = ApiContext()
-_EXEC = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mailforge-api")
-_WORKER_STORE: dict[str, Any] = {}  # touched only on the worker thread
+WORKERS = 4
+_EXEC = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="mailforge-api")
+_LOCAL = threading.local()  # one database connection per worker thread
+_AGENT_LOCKS: "weakref.WeakKeyDictionary[Any, dict[str, asyncio.Lock]]" = \
+    weakref.WeakKeyDictionary()
 
 
 def _store() -> Any:
     from ..db.store import open_store
 
     path = str(CTX.db_path)
-    st = _WORKER_STORE.get(path)
-    if st is None:
-        for old in list(_WORKER_STORE.values()):
-            try:
-                old.close()
-            except Exception:  # noqa: BLE001
-                pass
-        _WORKER_STORE.clear()
-        st = _WORKER_STORE[path] = open_store(path, init=False)
+    held = getattr(_LOCAL, "held", None)
+    if held is not None and held[0] == path:
+        return held[1]
+    if held is not None:
+        try:
+            held[1].close()
+        except Exception:  # noqa: BLE001
+            pass
+    st = open_store(path, init=False)
+    _LOCAL.held = (path, st)
     return st
+
+
+def _agent_lock(agent_id: str) -> asyncio.Lock:
+    """The lock that keeps one agent to one call in flight (per event loop)."""
+    locks = _AGENT_LOCKS.setdefault(asyncio.get_running_loop(), {})
+    lock = locks.get(agent_id)
+    if lock is None:
+        lock = locks[agent_id] = asyncio.Lock()
+    return lock
+
+
+def _auth(key: str, peer: str) -> str:
+    """Check the key (throttling failures); the agent id behind it."""
+    return str(authenticate(_store(), key, peer=peer).agent_id)
 
 
 def _allow_remote() -> bool:
@@ -96,10 +119,9 @@ def _ok(body: dict[str, Any], request_id: str) -> JSONResponse:
 # ------------------------------------------------------------------ input
 def _cast(name: str, typ: str, raw: str) -> Any:
     if typ == "int":
-        try:
-            return int(raw)
-        except ValueError:
-            raise GateError(422, "invalid_request", f"{name} must be an integer") from None
+        if _INT.fullmatch(raw) is None:
+            raise GateError(422, "invalid_request", f"{name} must be an integer")
+        return int(raw)
     if typ == "bool":
         low = raw.strip().lower()
         if low in ("1", "true", "yes"):
@@ -115,7 +137,8 @@ async def _payload(request: Request, spec: registry.RouteSpec) -> tuple[dict[str
     payload: dict[str, Any] = {}
     if spec.method in ("POST", "PATCH"):
         declared = request.headers.get("content-length")
-        if declared is not None and (not declared.isdigit() or int(declared) > MAX_BODY_BYTES):
+        if declared is not None and (re.fullmatch(r"[0-9]{1,15}", declared) is None
+                                     or int(declared) > MAX_BODY_BYTES):
             raise GateError(413, "too_large", f"the body is limited to {MAX_BODY_BYTES} bytes")
         raw = b""
         async for chunk in request.stream():
@@ -125,7 +148,7 @@ async def _payload(request: Request, spec: registry.RouteSpec) -> tuple[dict[str
         if raw.strip():
             try:
                 body = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise GateError(422, "invalid_json", "the body must be a JSON object") from None
             if not isinstance(body, dict):
                 raise GateError(422, "invalid_json", "the body must be a JSON object")
@@ -157,7 +180,7 @@ async def _payload(request: Request, spec: registry.RouteSpec) -> tuple[dict[str
             raise GateError(422, "invalid_request", "ids must be a list of message ids")
     for name, key in spec.path_params:
         raw = request.path_params.get(name, "")
-        if not str(raw).isdigit() or int(raw) < 1:
+        if _ID.fullmatch(str(raw)) is None:
             raise GateError(404, "not_found", "not found")
         value = int(raw)
         if spec.bulk and key == spec.bulk:  # note-add: message_ids
@@ -205,12 +228,20 @@ def _resolve_mailbox(store: Any, settings: Any, spec: registry.RouteSpec, key: s
         return ""
     if hint:
         return hint
-    if spec.target == "message":
-        mid = payload.get("message_id") or payload.get("id") or (payload.get("message_ids") or [0])[0]
-        return _message_mailbox(store, int(mid))
-    if spec.target == "draft":
-        return _draft_mailbox(store, settings, int(payload["draft_id"]))
     ident = authenticate(store, key, peer=peer)
+    if spec.target in ("message", "draft"):
+        # Name the item's mailbox only to an agent that holds a grant on it: a
+        # foreign and a missing id must be indistinguishable (the gate logs it).
+        if spec.target == "message":
+            first = payload.get("message_id") or payload.get("id") \
+                or (payload.get("message_ids") or [0])[0]
+            try:
+                actual = _message_mailbox(store, int(first))
+            except (TypeError, ValueError, OverflowError):
+                actual = ""
+        else:
+            actual = _draft_mailbox(store, settings, int(payload["draft_id"]))
+        return actual if actual and actual in astore.grants_for(store, ident.agent_id) else ""
     held = sorted(astore.grants_for(store, ident.agent_id))
     if site:
         held = [m for m in held if _site_of(settings, m) == site]
@@ -260,15 +291,18 @@ def make_handler(spec: registry.RouteSpec):
         rid = request.headers.get("x-request-id", "")
         rid = rid if _RID.match(rid) else uuid.uuid4().hex[:16]
         try:
-            payload, hint, site = await _payload(request, spec)
             key = bearer_key(header_lists(request.scope))
             if not key:
                 raise GateError(401, "unauthorized",
                                 "an agent key is required: Authorization: Bearer mfk_...")
             peer = request.client.host if request.client else ""
             loop = asyncio.get_running_loop()
-            out = await loop.run_in_executor(_EXEC, _run, spec, key, peer, payload, hint, site,
-                                             rid)
+            # Authenticate before anything else says anything about this route.
+            agent_id = await loop.run_in_executor(_EXEC, _auth, key, peer)
+            payload, hint, site = await _payload(request, spec)
+            async with _agent_lock(agent_id):
+                out = await loop.run_in_executor(_EXEC, _run, spec, key, peer, payload, hint,
+                                                 site, rid)
         except GateError as e:
             return error_response(e, rid)
         except Exception:  # noqa: BLE001 - never a traceback or a payload to the client
@@ -347,6 +381,16 @@ def build_api_app() -> Any:
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(_request: Request, exc: StarletteHTTPException) -> Response:
+        # No key, no route enumeration: an unknown route answers like a known one.
+        key = bearer_key(header_lists(_request.scope))
+        if not key:
+            return error_response(GateError(401, "unauthorized",
+                                            "an agent key is required: Authorization: Bearer mfk_..."))
+        peer = _request.client.host if _request.client else ""
+        try:
+            await asyncio.get_running_loop().run_in_executor(_EXEC, _auth, key, peer)
+        except GateError as e:
+            return error_response(e)
         code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "bad_request")
         msg = {404: "no such route", 405: "method not allowed on this route"}.get(
             exc.status_code, str(exc.detail))
