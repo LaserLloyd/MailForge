@@ -17,6 +17,24 @@ ICON = "smart_toy"
 INTRO = "Choose what reads and drafts your mail, and which mail it may see."
 
 
+def apply_backend_choice(settings: Any, *, primary: str, preset: str, url: str, model: str, fallback: bool) -> None:
+    """Write the page's choice into ``[llm]`` and into ``[ai]`` (which wins at the
+    next start when it exists), so a saved change is never undone by a restart."""
+    from ....ai.registry import sync_ai_from_llm
+    from ....llm.providers import PRESETS as P
+
+    llm = settings.llm
+    if preset != str(getattr(llm, "api_preset", "") or ""):
+        po = P.get(preset)
+        llm.api_extra_body = dict(po.extra_body) if po else {}
+    llm.primary = "api" if primary == "api" else "local"
+    llm.api_preset = preset
+    llm.api_base_url = url
+    llm.api_model = model
+    llm.fallback_to_local = bool(fallback)
+    sync_ai_from_llm(settings)
+
+
 def render(ctx: Ctx) -> None:
     settings = ctx.settings
     llm = getattr(settings, "llm", None)
@@ -127,19 +145,17 @@ def _backend_form(ctx: Ctx, llm: Any, presets: dict, key_stored: bool) -> None:
                 store_api_key(new_key)
                 form.clear("key")
 
+            ai_before = settings.ai.model_copy(deep=True) if getattr(settings, "ai", None) is not None else None
+
             def apply() -> None:
-                if chosen_id != str(getattr(llm, "api_preset", "") or ""):
-                    po = P.get(chosen_id)
-                    llm.api_extra_body = dict(po.extra_body) if po else {}
-                llm.primary = primary
-                llm.api_preset = chosen_id
-                llm.api_base_url = url
-                llm.api_model = name
-                llm.fallback_to_local = bool(v.get("fallback"))
+                apply_backend_choice(settings, primary=primary, preset=chosen_id, url=url, model=name,
+                                     fallback=bool(v.get("fallback")))
 
             def revert() -> None:
                 for a, val in old.items():
                     setattr(llm, a, val)
+                if ai_before is not None:
+                    settings.ai = ai_before
 
             kit.persist(settings, apply, revert)
             configure = getattr(ctx.bridge, "configure_cloud", None)

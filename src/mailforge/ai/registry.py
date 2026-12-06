@@ -44,6 +44,25 @@ def effective_ai(settings: Any) -> AiSettings:
     return AiSettings.model_validate(data)
 
 
+def sync_ai_from_llm(settings: Any) -> None:
+    """After the older settings page changed ``[llm]``, write the same choice into
+    ``[ai]`` so the two agree at the next start (``[ai]`` wins when it exists).
+    Only the backend, the fallback and the hosted route move; the local server,
+    the features and the hosted price/kind-specific extras stay as they were."""
+    ai = getattr(settings, "ai", None)
+    if ai is None:
+        return
+    llm = settings.llm.model_dump(mode="json")
+    mapped, _notes = map_legacy(llm, {}, {}, has_accounts=True)
+    ai.backend = mapped["backend"]
+    ai.fallback = mapped["fallback"]
+    if "hosted" in mapped:
+        h = mapped["hosted"]
+        ai.hosted.kind = "openai"
+        for key in ("preset", "base_url", "model", "extra_body"):
+            setattr(ai.hosted, key, h.get(key, getattr(ai.hosted, key)))
+
+
 def _plain_url(url: str) -> str:
     """A local server's URL: http or https, any host (a tailnet or LAN address is
     fine). The key-over-clear-text rule applies to hosted endpoints only."""
