@@ -285,3 +285,24 @@ def test_hosted_and_platform_urls_are_https_except_loopback(url, ok):
     # the local backend keeps its own rule: a LAN address over http is fine
     local = resolve(Settings(ai=AiSettings(backend="local", local={"base_url": "http://192.0.2.20:1234/v1"})))
     assert not isinstance(local.primary, NoneBackend)
+
+
+# 8 ------------------------------------------------------------------------
+def test_answer_is_content_only_and_caps_leave_room_for_thinking():
+    from mailforge.ai.tasks import TASK_NAMES, get_task
+
+    for name in TASK_NAMES:
+        assert get_task(name).max_output_tokens >= 2000, name
+    task = get_task("needs")
+    with FakeAI() as srv:
+        # the JSON sits only in reasoning_content: never taken as the answer
+        thinking = {"choices": [{"message": {"content": "", "reasoning_content": '{"items": []}'}}]}
+        srv.push("/v1/chat/completions", 200, thinking)
+        srv.push("/v1/chat/completions", 200, thinking)
+        res = run(_oa(srv.url, "hosted").run(task, {"items": [MAIL]}))
+        assert res.data is None and res.reason == "invalid"
+        # reasoning_split: the answer stays in content, the thinking elsewhere
+        ok = {"choices": [{"message": {"content": '{"items": []}', "reasoning_details": [{"text": "hmm"}]}}]}
+        srv.push("/v1/chat/completions", 200, ok)
+        assert run(_oa(srv.url, "hosted").run(task, {"items": [MAIL]})).ok
+        assert srv.requests[-1]["body"]["max_tokens"] >= 2000

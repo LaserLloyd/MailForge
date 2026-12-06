@@ -38,7 +38,7 @@ class OpenAICompatBackend(HttpBackend):
             headers["Authorization"] = f"Bearer {self._key}"
         answer = await self._post_json(f"{self.base_url}/chat/completions", body, headers)
         msg = answer["choices"][0]["message"]
-        text = msg.get("content") or msg.get("reasoning_content") or ""
+        text = msg.get("content") or ""  # never reasoning_content: that is the model thinking, not the answer
         if not isinstance(text, str):
             raise BackendError("unexpected answer shape")
         return _strip_think(text)

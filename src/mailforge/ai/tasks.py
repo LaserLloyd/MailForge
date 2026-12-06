@@ -105,18 +105,20 @@ def tag_system() -> str:
     return SYSTEM_PROMPT
 
 
+#: Output caps leave room for a thinking model: reasoning counts against the cap
+#: on most providers, and a cut JSON answer is a lost call.
 def get_task(name: str) -> Task:
     """The task called ``name`` (prompt loaded per call: owner overrides apply)."""
     if name == "tag":
-        return Task("tag", tag_system(), TagOut, max_items=8, max_output_tokens=600)
+        return Task("tag", tag_system(), TagOut, max_items=8, max_output_tokens=2000)
     if name == "needs":
-        return Task("needs", load("task_needs"), NeedsOut, max_items=8, max_output_tokens=500)
+        return Task("needs", load("task_needs"), NeedsOut, max_items=8, max_output_tokens=2000)
     if name == "summary":
-        return Task("summary", load("task_summary"), SummaryOut, max_items=8, max_output_tokens=600)
+        return Task("summary", load("task_summary"), SummaryOut, max_items=8, max_output_tokens=2000)
     if name == "draft":
-        return Task("draft", load("task_draft"), DraftOut, max_items=1, max_output_tokens=1200, temperature=0.3)
+        return Task("draft", load("task_draft"), DraftOut, max_items=1, max_output_tokens=3000, temperature=0.3)
     if name == "learn":
-        return Task("learn", load("task_learn"), LearnOut, max_items=10, max_output_tokens=500)
+        return Task("learn", load("task_learn"), LearnOut, max_items=10, max_output_tokens=2000)
     raise KeyError(name)
 
 
