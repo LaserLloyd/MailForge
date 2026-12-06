@@ -205,9 +205,9 @@ def test_bad_key_lockout_per_key_id(tmp_path, caplog):
         bad = f"mfk_{kid}_" + "A" * 43
         for _ in range(10):
             assert refused(store, s, bad, "list", "sales").status == 401
-        # that key id is now locked, even with the right secret...
-        e = refused(store, s, good, "list", "sales")
-        assert e.status == 429 and e.code == "locked_out"
+        # failures on that key id are now throttled, but the right secret still passes...
+        ok(store, s, good, "list", "sales")
+        assert refused(store, s, bad, "list", "sales").code == "locked_out"
         # ...but another agent's key works (no shared-peer lockout)
         ok(store, s, other, "list", "sales")
         # a key id that does not exist locks the same way (existence not revealed)
@@ -216,14 +216,15 @@ def test_bad_key_lockout_per_key_id(tmp_path, caplog):
         assert msgs == {"invalid, revoked or disabled agent key"}
         assert refused(store, s, ghost, "list", "sales").code == "locked_out"
         assert good not in caplog.text and "A" * 43 not in caplog.text
-        # global ceiling: 100 failures a minute lock every key for 60 s
+        # global ceiling: 100 failures a minute throttle every failing key for 60 s
         LIMITER.reset()
         for i in range(100):
             try:
                 call(store, s, f"mfk_{i:08d}_" + "B" * 43, "list", "sales", {})
             except GateError:
                 pass
-        assert refused(store, s, other, "list", "sales").code == "locked_out"
+        ok(store, s, other, "list", "sales")  # a valid key is never locked out
+        assert refused(store, s, "mfk_zzzzzzzy_" + "C" * 43, "list", "sales").code == "locked_out"
 
 
 def test_agent_actions_logged_and_chained(tmp_path):

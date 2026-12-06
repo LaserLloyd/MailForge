@@ -7,7 +7,8 @@ may override any default per agent (``mailforge agents limits``).
 Bad keys are counted per presented key id (every local client shares the peer
 127.0.0.1, so a per-peer lockout would let one broken seat lock out all
 agents) and for the whole API; over the limit, that key id (or the whole API)
-is locked for 60 s. The refusal never says whether the key id exists.
+is throttled for 60 s. Only failing keys are throttled: a valid key is always
+verified and passes. The refusal never says whether the key id exists.
 """
 
 from __future__ import annotations

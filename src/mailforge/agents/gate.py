@@ -1,8 +1,8 @@
 """The one door for agent calls: ``call(store, settings, key, op, mailbox, payload)``.
 
 In order: the data directory is private; the presented key is checked
-(lockout first, then the key; disabled agents and revoked/expired keys are
-refused alike); the op exists; per-minute limits; the mailbox is one the
+(always verified; a failing key over the bad-key limit gets 429; disabled
+agents and revoked/expired keys are refused alike); the op exists; per-minute limits; the mailbox is one the
 agent holds a grant on (otherwise "not found", so a mailbox's existence does
 not leak); the op's capability is granted there (otherwise refused, naming
 the capability); every message/draft id named is in that mailbox (otherwise
@@ -79,18 +79,23 @@ def _check_data_dir(store: Any) -> None:
 
 
 def authenticate(store: Any, key: str, *, peer: str = "") -> Any:
+    """Verify the presented key (always, even during a lockout, so a flood of
+    bad keys can never lock out a valid one). Only failures are throttled:
+    a failing key that is over the limit gets 429, otherwise 401; both read
+    the same whether or not the key id exists."""
     kid = presented_key_id(key)
+    try:
+        return verify_key(store, key, peer=peer)
+    except KeyRefused:
+        pass
     try:
         LIMITER.check_lockout(kid)
     except RateLimited as e:
         log.warning("agent key refused: lockout (key id %s)", kid or "?")
         raise GateError(429, "locked_out", str(e), retry_after=e.retry_after) from None
-    try:
-        return verify_key(store, key, peer=peer)
-    except KeyRefused:
-        LIMITER.record_bad_key(kid)
-        log.warning("agent key refused (key id %s)", kid or "?")
-        raise GateError(401, "unauthorized", "invalid, revoked or disabled agent key") from None
+    LIMITER.record_bad_key(kid)
+    log.warning("agent key refused (key id %s)", kid or "?")
+    raise GateError(401, "unauthorized", "invalid, revoked or disabled agent key")
 
 
 def _account(settings: Any, mailbox: str) -> Any:
