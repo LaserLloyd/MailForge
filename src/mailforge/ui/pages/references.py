@@ -158,12 +158,12 @@ def render(store: object, settings: object, bridge: object | None) -> None:
                 ui.button(
                     f"Read {site_label} handbook",
                     icon="menu_book",
-                    on_click=lambda _e, s=site_id: ui.navigate.to(f"/knowledge/{s}"),
+                    on_click=lambda _e, s=site_id: ui.navigate.to(f"/settings/drafting/knowledge/{s}"),
                 ).props("flat no-caps")
                 ui.button(
                     f"{site_label} full site text",
                     icon="article",
-                    on_click=lambda _e, s=site_id: ui.navigate.to(f"/knowledge/{s}?full=true"),
+                    on_click=lambda _e, s=site_id: ui.navigate.to(f"/settings/drafting/knowledge/{s}?full=true"),
                 ).props("flat no-caps")
 
     def _change_site(e: Any) -> None:

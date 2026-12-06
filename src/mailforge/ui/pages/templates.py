@@ -53,7 +53,7 @@ def render(
             params["subject"] = subject
         if message_id is not None:
             params["message_id"] = message_id
-        return "/templates?" + urlencode(params)
+        return "/settings/drafting/templates?" + urlencode(params)
 
     with ui.tabs(
         value=site,

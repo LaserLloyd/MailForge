@@ -530,7 +530,7 @@ def render(
                 "outline no-caps color=primary"
             )
             ui.button(
-                "Manage", icon="settings", on_click=lambda: ui.navigate.to("/templates")
+                "Manage", icon="settings", on_click=lambda: ui.navigate.to("/settings/drafting/templates")
             ).props("flat no-caps")
 
         with ui.tabs(value="write").props("dense no-caps") as editor_tabs:

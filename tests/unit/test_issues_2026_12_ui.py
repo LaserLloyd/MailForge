@@ -122,8 +122,8 @@ def test_default_menu_order_puts_dashboard_first():
 
     keys = nav_order.default_keys(theme.NAV)
     assert keys[:4] == ["dashboard", "new", "later", "done"]
-    assert keys[4:] == ["saved", "taxes", "drafts", "spam", "compose", "outbox", "templates",
-                        "references", "activity", "models", "settings"]
+    # Templates, Knowledge, Activity and Models moved into Settings (their old addresses redirect)
+    assert keys[4:] == ["saved", "taxes", "drafts", "spam", "compose", "outbox", "settings"]
     assert nav_order.resolve_order(None, theme.NAV) == keys
 
 

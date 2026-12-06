@@ -958,7 +958,7 @@ def _message_reader(
             "Reply with template",
             icon="content_copy",
             on_click=lambda: ui.navigate.to(
-                "/templates?"
+                "/settings/drafting/templates?"
                 + urlencode({"to": reply_to, "subject": reply_subject, "message_id": message_id})
             ),
         ).props("flat no-caps")

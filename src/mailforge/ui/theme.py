@@ -46,10 +46,6 @@ NAV: list[tuple[str, str, str, str]] = [
     ("spam", "Spam", "gpp_maybe", "/spam"),
     ("compose", "Compose", "edit", "/compose"),
     ("outbox", "Outbox", "outbox", "/outbox"),
-    ("templates", "Templates", "content_copy", "/templates"),
-    ("references", "Knowledge", "library_books", "/references"),
-    ("activity", "Activity", "history", "/activity"),
-    ("models", "Models", "memory", "/models"),
     ("settings", "Settings", "settings", "/settings"),
 ]
 

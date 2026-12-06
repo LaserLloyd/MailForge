@@ -39,19 +39,14 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from . import pin_auth, pwa, theme
-from .pages import activity as activity_page
 from .pages import compose as compose_page
 from .pages import dashboard as dashboard_page
 from .pages import detail as detail_page
 from .pages import inbox as inbox_page
-from .pages import knowledge as knowledge_page
 from .pages import mail as mail_page
-from .pages import models as models_page
 from .pages import outbox as outbox_page
-from .pages import references as references_page
 from .pages import settings as settings_page
 from .pages import spam as spam_page
-from .pages import templates as templates_page
 
 log = logging.getLogger(__name__)
 
@@ -366,6 +361,8 @@ def _install_theme_files() -> None:
         log.warning("theme folder missing (%s); pages render unthemed", theme.THEME_DIR)
         return
     nicegui_app.add_static_files(theme.THEME_URL, str(theme.THEME_DIR))
+    if settings_page.CSS_PATH.is_file():  # the Settings looks, scoped to #mf-settings
+        nicegui_app.add_static_file(local_file=settings_page.CSS_PATH, url_path=settings_page.CSS_URL)
     prefix = theme.THEME_URL + "/"
 
     class _ThemeNoCache:
@@ -584,71 +581,57 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
                 reply_to=_int_or_none(reply_to),
             )
 
-    @ui.page("/templates")
-    def _templates(
-        site: str = "",
-        to: str = "",
-        subject: str = "",
-        message_id: str = "",
-        token: str | None = None,
-    ) -> None:
+    def _settings_page(section: str | None, sub: str, arg: str, token: str | None,
+                       request: Request) -> None:
         if not _gate(token):
             _denied()
             return
-        with theme.shell("templates", "Response Templates", bridge, store):
-            templates_page.render(
-                store,
-                settings,
-                site=site,
-                to=to,
-                subject=subject,
-                message_id=_int_or_none(message_id),
-            )
-
-    @ui.page("/references")
-    def _references(token: str | None = None) -> None:
-        if not _gate(token):
-            _denied()
-            return
-        with theme.shell("references", "Knowledge", bridge, store):
-            references_page.render(store, settings, bridge)
-
-    @ui.page("/knowledge/{site_id}")
-    def _knowledge(
-        site_id: str,
-        full: bool = False,
-        token: str | None = None,
-    ) -> None:
-        if not _gate(token):
-            _denied()
-            return
-        title = f"{settings.site_name(site_id)} Knowledge"
-        with theme.shell("references", title, bridge, store, max_width=1180):
-            knowledge_page.render(site_id, settings, full=full)
-
-    @ui.page("/activity")
-    def _activity(token: str | None = None) -> None:
-        if not _gate(token):
-            _denied()
-            return
-        with theme.shell("activity", "Activity", bridge, store):
-            activity_page.render(store)
+        query = {k: v for k, v in request.query_params.items() if k != "token"}
+        with theme.shell("settings", "Settings", bridge, store, max_width=1280):
+            settings_page.render_page(section, sub, arg, query, store, settings, bridge)
 
     @ui.page("/settings")
-    def _settings(token: str | None = None) -> None:
-        if not _gate(token):
-            _denied()
-            return
-        with theme.shell("settings", "Settings", bridge, store):
-            settings_page.render(store, settings, bridge)
+    def _settings(request: Request, token: str | None = None) -> None:
+        _settings_page(None, "", "", token, request)
 
-    @ui.page("/models")
-    def _models(token: str | None = None) -> None:
-        if not _gate(token):
-            _denied()
-            return
-        with theme.shell("models", "Models", bridge, store):
-            models_page.render(bridge)
+    @ui.page("/settings/{section}")
+    def _settings_section(section: str, request: Request, token: str | None = None) -> None:
+        _settings_page(section, "", "", token, request)
+
+    @ui.page("/settings/{section}/{sub}")
+    def _settings_sub(section: str, sub: str, request: Request, token: str | None = None) -> None:
+        _settings_page(section, sub, "", token, request)
+
+    @ui.page("/settings/{section}/{sub}/{arg}")
+    def _settings_arg(section: str, sub: str, arg: str, request: Request,
+                      token: str | None = None) -> None:
+        _settings_page(section, sub, arg, token, request)
+
+
+_OLD_ADDRESSES_REGISTERED = False
+
+
+def _register_old_addresses() -> None:
+    """Pages that used to be main-menu items now live inside Settings; their old addresses
+    (bookmarks, links from other tools) redirect, query string and all. Idempotent."""
+    global _OLD_ADDRESSES_REGISTERED
+    if _OLD_ADDRESSES_REGISTERED:
+        return
+    _OLD_ADDRESSES_REGISTERED = True
+
+    def _old_address(path: str):
+        def _go(request: Request) -> RedirectResponse:
+            target = settings_page.redirect_target(path, request.url.query)
+            return RedirectResponse(target or "/settings", status_code=307)
+        return _go
+
+    for _old in ("/models", "/templates", "/references", "/activity"):
+        nicegui_app.get(_old)(_old_address(_old))
+
+    @nicegui_app.get("/knowledge/{site_id}")
+    def _old_knowledge(site_id: str, request: Request) -> RedirectResponse:
+        target = settings_page.redirect_target(f"/knowledge/{site_id}", request.url.query)
+        return RedirectResponse(target or "/settings", status_code=307)
 
 
 # --------------------------------------------------------------------------- #
@@ -706,6 +689,7 @@ def build_app(
     pwa.register_routes(nicegui_app)
     _register_signin()
     _register_pages(store, settings, bridge)
+    _register_old_addresses()
 
     return {
         "host": host,

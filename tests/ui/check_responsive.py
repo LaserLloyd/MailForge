@@ -38,11 +38,19 @@ PAGES = {
     "spam": "/spam",
     "compose": "/compose",
     "outbox": "/outbox",
-    "templates": "/templates",
-    "knowledge": "/references",
-    "activity": "/activity",
-    "models": "/models",
     "settings": "/settings",
+    "settings-mailboxes": "/settings/mailboxes",
+    "settings-ai": "/settings/ai",
+    "settings-drafting": "/settings/drafting",
+    "settings-tags": "/settings/triage",
+    "settings-filing": "/settings/filing",
+    "settings-appearance": "/settings/appearance",
+    "settings-privacy": "/settings/privacy",
+    "settings-about": "/settings/about",
+    "templates": "/settings/drafting/templates",
+    "knowledge": "/settings/drafting/knowledge",
+    "activity": "/settings/privacy/activity",
+    "models": "/settings/ai/models",
 }
 
 JS = r"""

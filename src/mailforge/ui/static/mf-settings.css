@@ -1,0 +1,586 @@
+/* ============================================================================
+   settings.css: the looks of the Settings standard (UI-STANDARD.md)
+   ----------------------------------------------------------------------------
+   One source for how every Settings pane looks. Builders: js/settings-ui.js.
+   Lint: tests/settings-standard.test.js (no colour literal, font sizes only from
+   --fs-* tokens). Everything is scoped to the Settings window (#mf-settings), so
+   nothing outside Settings changes; the ID also lets the switch and box rules
+   outrank the night contrast profile's checkbox rule in app.css.
+
+   Controls are drawn by MEANING, whatever class a module gives them:
+     input[type=checkbox][role=switch]  -> the switch (44x26)
+     any other input[type=checkbox]     -> the 18px box (.ui-checkbox look)
+     input[type=radio]                  -> the round option (.ui-radio look)
+
+   Older looks that stay, and why:
+     (a) Add-on contract (UI-STANDARD.md section 9), permanent: inside .ext-pane
+         a checkbox with no role at the end of a .dev-row or .ui-setting__control
+         is a switch, class or not, and .lang-select is the select.
+     (b) .voice-status (index.html, main.js) is drawn as .set-band; main.js sets
+         its data-state (missing / ok / broken) and finds it by id.
+     (c) .danger-text on a button means the same as .danger: index.html (PIN and
+         lock buttons), main.js, agents.js and tasks.js still write it.
+   ============================================================================ */
+
+/* ---- Page: one column, start-aligned, 56rem at most ---------------------- */
+:where(#mf-settings .mf-pane) > * { max-width: 56rem; min-width: 0; }
+:where(#mf-settings .mf-pane) :is(code, .help-address, .sec-path) { overflow-wrap: anywhere; }
+
+/* Page intro. */
+:where(#mf-settings .mf-pane) > p.set-intro {
+  margin: var(--space-4) var(--space-4) 0; padding: 0;
+  color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-base);
+}
+
+/* ---- Sections -------------------------------------------------------------- */
+:where(#mf-settings) .dev-group { margin: var(--space-5) var(--space-4) 0; padding: 0; }
+:where(#mf-settings .mf-pane) > .dev-group:first-child { margin-top: var(--space-4); }
+:where(#mf-settings .mf-pane) > :last-child { margin-bottom: var(--space-5); }
+:where(#mf-settings) .dev-group[hidden] { display: none; }
+/* One column: every section body has the same start and end edge, 56rem at most. A host a
+   module mounts straight into the pane (people list, Characters, an add-on's .ext-pane) takes the
+   gutter itself and the sections inside it sit flush; a display: contents host (.sys-cleanup)
+   leaves its sections to the pane. */
+#mf-settings .mf-pane :is(.dev-group, details.settings-sub, details.settings-adv, details.settings-notices) { max-width: 56rem; }
+#mf-settings .mf-pane > :is(div, form, ul):not(.dev-group, .set-band, .sys-cleanup) { margin-inline: var(--space-4); }
+#mf-settings .mf-pane > :is(div, form, ul):not(.dev-group, .set-band, .sys-cleanup) :is(.dev-group, details.settings-sub, details.settings-adv, details.settings-notices),
+#mf-settings .mf-pane > :is(div, form, ul):not(.dev-group, .set-band, .sys-cleanup) > .set-band { margin-inline: 0; }
+:where(#mf-settings) .dev-group-title {
+  margin: 0 0 var(--space-2); padding: 0;
+  color: var(--text-secondary); font-size: var(--fs-micro); font-weight: var(--fw-bold);
+  letter-spacing: .06em; text-transform: uppercase; line-height: var(--lh-snug);
+}
+:where(#mf-settings) .dev-group-hint {
+  margin: calc(var(--space-1) - var(--space-2)) 0 var(--space-2);
+  color: var(--text-secondary); font-size: var(--fs-xs); line-height: var(--lh-snug);
+}
+/* A hint that closes a section (the PIN recovery note) sits under the body. */
+:where(#mf-settings) .dev-group > .dev-group-hint:last-child:not(:nth-child(2)) { margin: var(--space-2) 0 0; }
+/* A section inside a drop-down or another host sits flush with it. */
+:where(#mf-settings) :is(.settings-adv, .settings-sub, .settings-notices, .set-more, .settings-sub-body, .chars-add-host, .people-activity-host) .dev-group { margin-inline: 0; }
+:where(#mf-settings) :is(.settings-sub-body, .settings-adv, .settings-notices) > .dev-group:first-of-type { margin-top: var(--space-2); }
+:where(#mf-settings .mf-pane) > .schema-host.dev-group { margin-top: var(--space-5); }
+:where(#mf-settings) .dev-group > .theme-grid { padding: var(--space-1) 0 var(--space-2); }
+/* "More themes" (theme.js) is a card title inside the grid: it spans every column. */
+:where(#mf-settings) .theme-grid > .set-card-title { grid-column: 1 / -1; margin: var(--space-4) 0 0; }
+:where(#mf-settings) .dev-group > .theme-revision { padding: 0 0 var(--space-1); }
+
+/* Hosts a module fills inside a section sit flush with its title (Quick setup under What is set up). */
+:where(#mf-settings .mf-pane) .dev-group > :is(.llm-quick-host, .llm-deepseek-host) { padding: 0; }
+:where(#mf-settings .mf-pane) .dev-group > :is(.llm-quick-host, .llm-deepseek-host) > details:first-child { margin-top: var(--space-2); }
+
+/* Card title: the only heading inside a card or section body. */
+:where(#mf-settings) .set-card-title {
+  margin: var(--space-4) 0 var(--space-2); padding: 0;
+  color: var(--text-primary); font-size: var(--fs-base); font-weight: var(--fw-semibold); line-height: var(--lh-snug);
+}
+:where(#mf-settings) :is(.dev-group-title, .dev-group-hint) + .set-card-title { margin-top: var(--space-2); }
+/* A card title that is not inside a card (straight in a section, a schema host, a
+   backups part, a pane or a drop-down body) is drawn as a section title, so a page has two title
+   looks only: the one above a card and the one inside it. */
+:where(#mf-settings .mf-pane) :is(.dev-group, .schema-host, .bkp-section, .settings-sub-body, details > div) > h4.set-card-title,
+:where(#mf-settings .mf-pane) > h4.set-card-title {
+  margin: var(--space-4) 0 var(--space-2);
+  color: var(--text-secondary); font-size: var(--fs-micro); font-weight: var(--fw-bold);
+  letter-spacing: .06em; text-transform: uppercase; line-height: var(--lh-snug);
+}
+:where(#mf-settings .mf-pane) :is(.dev-group, .schema-host, .bkp-section, .settings-sub-body, details > div) > h4.set-card-title:first-child,
+:where(#mf-settings .mf-pane) :is(.dev-group-title, .dev-group-hint) + h4.set-card-title { margin-top: var(--space-2); }
+
+/* Help: plain sentences at the page's text size. */
+:where(#mf-settings .mf-pane) .help-group :is(.help-line, .help-steps) { font-size: var(--fs-sm); line-height: var(--lh-base); color: var(--text-primary); }
+:where(#mf-settings .mf-pane) .help-group .help-note { font-size: var(--fs-xs); color: var(--text-secondary); }
+:where(#mf-settings .mf-pane) .help-group .help-code { font-size: var(--fs-xs); }
+/* Characters: the Basic profile's note is a section hint. */
+#mf-settings .mf-pane .cp-basic-note { margin: 0 0 var(--space-3); }
+/* Help: each section is one card; each one opens with a card title. */
+#mf-settings .mf-pane .help-card { padding: var(--space-3) var(--space-4); }
+#mf-settings .mf-pane .help-card > * { border-top: 0; }
+#mf-settings .mf-pane .help-card > :first-child { margin-top: 0; }
+#mf-settings .mf-pane .help-card > :last-child { margin-bottom: 0; }
+#mf-settings .mf-pane .help-card + .help-card { margin-top: var(--space-3); }
+
+/* ---- Cards and rows: the two row kits render identically ------------------- */
+:where(#mf-settings .mf-pane) :is(.dev-group-body, .ui-settings, .set-choices) {
+  display: flex; flex-direction: column; padding: 0;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-md);
+}
+:where(#mf-settings .mf-pane) .dev-group-body:empty { display: none; }
+:where(#mf-settings .mf-pane) .dev-group-body--block { display: block; }
+:where(#mf-settings .mf-pane) :is(.dev-group-body, .ui-settings) > :is(.dev-row, .ui-setting) {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin: 0; padding: var(--space-3) var(--space-4);
+  border: 0; background: none;
+  color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-snug);
+}
+:where(#mf-settings .mf-pane) :is(.dev-group-body, .ui-settings, .set-choices) > :not(:first-child) { border-top: 1px solid var(--divider); }
+:where(#mf-settings .mf-pane) :is(.dev-group-body, .ui-settings) > :is(.dev-row, .ui-setting)[hidden] { display: none; }
+/* Text column. */
+:where(#mf-settings .mf-pane) :is(.dev-row-text, .ui-setting__text) {
+  flex: 1 1 16rem; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+}
+:where(#mf-settings .mf-pane) :is(.dev-row-text > strong, .ui-setting__label) {
+  color: var(--text-primary); font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: var(--lh-snug);
+}
+:where(#mf-settings .mf-pane) .ui-setting__label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+:where(#mf-settings .mf-pane) .ui-setting__label > label { cursor: pointer; }
+:where(#mf-settings .mf-pane) :is(.dev-row-hint, .ui-setting__desc) {
+  margin: 0; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-regular);
+  line-height: var(--lh-snug); overflow-wrap: anywhere;
+}
+:where(#mf-settings .mf-pane) .dev-row .bm-forced-note { display: block; color: var(--warning-text); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+:where(#mf-settings .mf-pane) .dev-row-text .ui-badge { align-self: flex-start; width: fit-content; }
+/* Pills side by side on one label keep one gap (the flex label already has it). */
+:where(#mf-settings .mf-pane) .ui-badge + .ui-badge { margin-inline-start: var(--space-1); }
+:where(#mf-settings .mf-pane) .ui-setting__label > .ui-badge + .ui-badge { margin-inline-start: 0; }
+/* Control column: fields fill up to 18rem, switches and buttons sit at the end edge. */
+:where(#mf-settings .mf-pane) .ui-setting__control {
+  flex: 0 1 auto; max-width: 100%; min-width: 0;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2);
+  margin-inline-start: auto;
+}
+:where(#mf-settings .mf-pane) .ui-setting__control > .ui-error { flex-basis: 100%; text-align: end; }
+:where(#mf-settings .mf-pane) .dev-row > .pin-toggle { order: 2; margin-inline-start: 0; }
+:where(#mf-settings .mf-pane) .dev-row > :is(input, select, .lang-select, .btn-primary, .btn-secondary, .ui-btn) { order: 3; flex: none; }
+:where(#mf-settings .mf-pane) .dev-row > :is(.pin-toggle, input[type="checkbox"], select, .lang-select, .btn-primary, .btn-secondary, .ui-btn):first-of-type { margin-inline-start: auto; }
+:where(#mf-settings .mf-pane) :is(.dev-row, .ui-setting__control) > :is(select, textarea, .ui-input, .ui-select, .lang-select,
+  input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]) {
+  flex: 0 1 18rem; width: 18rem; max-width: 100%;
+}
+/* Block rows (link editor, viewer roots, About) stack instead of lining up. */
+:where(#mf-settings .mf-pane) .dev-group-body > .dev-row-block { display: block; }
+:where(#mf-settings .mf-pane) .dev-row-block .dev-row-text { margin-bottom: 2px; }
+
+/* ---- Drop-downs: one component, four uses -------------------------------- */
+:where(#mf-settings .mf-pane) :is(details.settings-sub, details.settings-adv, details.settings-notices) {
+  margin: var(--space-5) var(--space-4) 0; padding: 0; border: 0; background: none;
+}
+:where(#mf-settings .mf-pane) :is(details.settings-sub, details.settings-adv, details.settings-notices) + :is(details.settings-sub, details.settings-adv, details.settings-notices) { margin-top: var(--space-3); }
+:where(#mf-settings .mf-pane) :is(.dev-group, .dev-group-body, .settings-sub-body, .ui-settings) :is(details.settings-sub, details.settings-adv, details.settings-notices) { margin-inline: 0; }
+:where(#mf-settings .mf-pane) :is(.settings-sub, .settings-adv, .settings-notices) > summary,
+:where(#mf-settings .mf-pane) :is(details.set-more, details:not([class]):not([id])) > summary,
+:where(#mf-settings .mf-pane details) > summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2);
+  min-height: 44px; box-sizing: border-box; margin: 0;
+  padding: var(--space-2) var(--space-3);
+  list-style: none; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface-2); color: var(--text-primary);
+  font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: var(--lh-snug);
+}
+:where(#mf-settings .mf-pane) details > summary::-webkit-details-marker { display: none; }
+:where(#mf-settings .mf-pane) details > summary::marker { content: ""; }
+:where(#mf-settings .mf-pane) details > summary::before {
+  content: ""; flex: none; width: var(--space-4); height: var(--space-4); background: var(--text-secondary);
+  -webkit-mask: var(--ico-chevron-right) center / contain no-repeat; mask: var(--ico-chevron-right) center / contain no-repeat;
+  transition: transform .15s ease;
+}
+:where(#mf-settings .mf-pane) details[open] > summary::before { transform: rotate(90deg); }
+[dir="rtl"] :where(#mf-settings .mf-pane) details:not([open]) > summary::before { transform: scaleX(-1); }
+:where(#mf-settings .mf-pane) details > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+:where(#mf-settings .mf-pane) details[open] > summary { margin-bottom: var(--space-2); }
+/* Advanced: dashed, quieter. Good to know: no fill, quiet text. */
+:where(#mf-settings .mf-pane) .settings-adv > summary { border-style: dashed; background: none; color: var(--text-secondary); }
+:where(#mf-settings .mf-pane) .settings-notices > summary { background: none; color: var(--text-secondary); }
+:where(#mf-settings .mf-pane) .settings-notices { color: var(--text-secondary); font-size: var(--fs-sm); }
+/* More, inside a card (and any bare details): no border, chevron + text. */
+:where(#mf-settings .mf-pane) :is(details.set-more, details:not([class]):not([id])) > summary,
+:where(#mf-settings .mf-pane details) > summary {
+  border: 0; background: none; padding-inline: 0; color: var(--text-secondary);
+}
+/* The summary hint line (title + one-line hint). */
+:where(#mf-settings .mf-pane) .settings-sub-hint {
+  flex: 1 1 100%; margin-inline-start: calc(var(--space-4) + var(--space-2));
+  color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-regular);
+}
+:where(#mf-settings .mf-pane) .settings-sub-hint:empty { display: none; }
+:where(#mf-settings .mf-pane) .settings-sub-warn { color: var(--warning-text); font-weight: var(--fw-semibold); }
+:where(#mf-settings .mf-pane) .settings-adv > :is(.schema-host, .dev-group-body) { margin-inline: 0; }
+:where(#mf-settings .mf-pane) :is(.settings-sub-body, .settings-adv, .settings-notices-body) > .rx-body { margin-top: var(--space-2); }
+:where(#mf-settings .mf-pane) :is(.settings-notices > .host-notice, .settings-notices-body > .host-notice) { margin-inline: 0; }
+
+/* ---- Controls by meaning --------------------------------------------------- */
+/* The box: every checkbox that is not a switch. */
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden),
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden) {
+  -webkit-appearance: none; appearance: none;
+  position: relative; flex: none; display: inline-grid; place-content: center; vertical-align: middle;
+  box-sizing: border-box; width: 18px; height: 18px; margin: 0;
+  border: 2px solid var(--unselected-border); border-radius: var(--radius-xs);
+  background: transparent; box-shadow: none; cursor: pointer;
+  transition: background-color .12s ease, border-color .12s ease;
+}
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden) { border-radius: var(--radius-pill); }
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden)::before,
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden)::before {
+  content: ""; display: block; width: 10px; height: 10px; background: var(--on-selected);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+  transform: scale(0); transition: transform .12s ease;
+}
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden)::before { width: 8px; height: 8px; clip-path: none; border-radius: var(--radius-pill); }
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden)::after,
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden)::after { content: none; }
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden):is(:checked, :indeterminate),
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden):checked {
+  border-color: var(--selected); background: var(--selected); box-shadow: none;
+}
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden):is(:checked, :indeterminate)::before,
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden):checked::before { transform: scale(1); }
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden):indeterminate::before { clip-path: inset(38% 0 38% 0); }
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden):hover:not(:checked, :indeterminate, :disabled),
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden):hover:not(:checked, :disabled) { border-color: var(--text-secondary); }
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden):disabled,
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden):disabled {
+  border-style: dashed; border-color: var(--text-disabled); background: transparent; cursor: not-allowed;
+}
+#mf-settings .mf-pane input[type="checkbox"]:not([role="switch"], .ui-visually-hidden):disabled::before,
+#mf-settings .mf-pane input[type="radio"]:not(.ui-visually-hidden):disabled::before { background: var(--text-disabled); }
+
+/* The switch: role=switch anywhere in a pane; inside .ext-pane also any checkbox
+   at a row's end (add-on contract, permanent). Drawn on
+   the input itself (knob = background gradient), so behaviour stays native.
+   OFF uses --text-secondary for knob and ring (3:1 on the card in every
+   palette); ON is the accent with an --on-accent knob. */
+#mf-settings .mf-pane input[type="checkbox"][role="switch"],
+#mf-settings .mf-pane .ext-pane :is(.dev-row, .ui-setting__control) > input[type="checkbox"]:not([role]) {
+  -webkit-appearance: none; appearance: none;
+  display: inline-block; position: relative; vertical-align: middle;
+  box-sizing: border-box; width: 44px; height: 26px; margin: 0; flex: none; cursor: pointer;
+  border-radius: var(--radius-pill); box-shadow: none;
+  border: 1.5px solid var(--text-secondary);
+  background-color: var(--surface-sunken);
+  background-image: radial-gradient(circle closest-side, var(--text-secondary) 0 82%, transparent 90%);
+  background-size: 22px 22px; background-repeat: no-repeat;
+  background-position: 1px center;
+  transition: background-color .18s ease, border-color .18s ease, background-position .2s ease;
+}
+#mf-settings .mf-pane input[type="checkbox"][role="switch"]::before,
+#mf-settings .mf-pane input[type="checkbox"][role="switch"]::after,
+#mf-settings .mf-pane .ext-pane :is(.dev-row, .ui-setting__control) > input[type="checkbox"]:not([role])::before,
+#mf-settings .mf-pane .ext-pane :is(.dev-row, .ui-setting__control) > input[type="checkbox"]:not([role])::after { content: none; display: none; }
+#mf-settings .mf-pane input[type="checkbox"][role="switch"]:checked,
+#mf-settings .mf-pane .ext-pane :is(.dev-row, .ui-setting__control) > input[type="checkbox"]:not([role]):checked {
+  border-color: var(--text-link);
+  background-color: var(--accent);
+  background-image: radial-gradient(circle closest-side, var(--on-accent) 0 82%, transparent 90%);
+  background-position: calc(100% - 1px) center;
+}
+[dir="rtl"] #mf-settings .mf-pane input[type="checkbox"][role="switch"],
+[dir="rtl"] #mf-settings .mf-pane .ext-pane :is(.dev-row, .ui-setting__control) > input[type="checkbox"]:not([role]) { background-position: calc(100% - 1px) center; }
+[dir="rtl"] #mf-settings .mf-pane input[type="checkbox"][role="switch"]:checked,
+[dir="rtl"] #mf-settings .mf-pane .ext-pane :is(.dev-row, .ui-setting__control) > input[type="checkbox"]:not([role]):checked { background-position: 1px center; }
+/* Disabled: the theme's pattern (dashed edge, disabled tier), and the value stays readable. */
+#mf-settings .mf-pane input[type="checkbox"][role="switch"]:disabled,
+#mf-settings .mf-pane .ext-pane :is(.dev-row, .ui-setting__control) > input[type="checkbox"]:not([role]):disabled {
+  cursor: not-allowed; border-style: dashed; border-color: var(--text-disabled); background-color: transparent;
+  background-image: radial-gradient(circle closest-side, var(--text-disabled) 0 82%, transparent 90%);
+}
+#mf-settings .mf-pane .dev-row:has(> input:disabled) { cursor: default; }
+
+/* Focus ring for every control drawn here. */
+#mf-settings .mf-pane input:is([type="checkbox"], [type="radio"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  #mf-settings .mf-pane input:is([type="checkbox"], [type="radio"]),
+  #mf-settings .mf-pane input:is([type="checkbox"], [type="radio"])::before,
+  #mf-settings .mf-pane details > summary::before { transition: none; }
+}
+
+/* ---- Checkbox and radio lists --------------------------------------------- */
+:where(#mf-settings .mf-pane) label.ui-check {
+  display: inline-grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: var(--space-2); row-gap: 2px;
+  align-items: start; color: var(--text-primary); font-size: var(--fs-sm); line-height: var(--lh-snug); cursor: pointer;
+}
+:where(#mf-settings .mf-pane) label.ui-check > input { margin-top: 1px; }
+:where(#mf-settings .mf-pane) label.ui-check > :not(input) { grid-column: 2; min-width: 0; }
+:where(#mf-settings .mf-pane) .ui-check__hint { display: block; margin: 0; padding: 0; color: var(--text-secondary); font-size: var(--fs-xs); }
+:where(#mf-settings .mf-pane) label.ui-check > .ui-check__hint { grid-column: 2; }
+:where(#mf-settings .mf-pane) label.ui-check:has(> input:disabled) { color: var(--text-disabled); cursor: not-allowed; }
+:where(#mf-settings .mf-pane) .set-checks { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin: 0; }
+:where(#mf-settings .mf-pane) .set-checks.set-checks--inline { flex-direction: row; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+:where(#mf-settings .mf-pane) .set-choices > label.ui-check { display: grid; padding: var(--space-3) var(--space-4); }
+:where(#mf-settings .mf-pane) .set-choices + .ui-settings { margin-top: var(--space-2); }
+/* A list that only wraps checkboxes is not a bulleted list. */
+:where(#mf-settings .mf-pane) ul:has(> li > :is(input[type="checkbox"], label > input[type="checkbox"])) {
+  list-style: none; margin: var(--space-2) 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2);
+}
+:where(#mf-settings .mf-pane) ul:has(> li > :is(input[type="checkbox"], label > input[type="checkbox"])) > li { list-style: none; }
+
+/* ---- Fields ---------------------------------------------------------------- */
+#mf-settings .mf-pane :is(select, .ui-select, .ui-input, .lang-select,
+  input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]) {
+  box-sizing: border-box; height: var(--control-h-md); max-width: 100%;
+  padding-block: 0; padding-inline: var(--space-3);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background-color: var(--surface-sunken); color: var(--text-primary);
+  font-family: inherit; font-size: var(--fs-sm); line-height: normal;
+}
+#mf-settings .mf-pane :is(select, .ui-select, .lang-select) { padding-inline-end: var(--space-1); cursor: pointer; }
+#mf-settings .mf-pane :is(select, .ui-select, .ui-input, .lang-select, input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]):hover { border-color: var(--text-tertiary); }
+#mf-settings .mf-pane :is(select, .ui-select, .ui-input, .lang-select, input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]):focus { border-color: var(--focus-ring); }
+#mf-settings .mf-pane :is(select, .ui-select, .ui-input, .lang-select, input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]):disabled {
+  border-style: dashed; border-color: var(--text-disabled); background-color: transparent; color: var(--text-disabled); cursor: not-allowed;
+}
+#mf-settings .mf-pane :is(.ui-input, input)::placeholder { color: var(--text-tertiary); opacity: 1; }
+#mf-settings .mf-pane :is(textarea, .ui-textarea) { max-width: 100%; box-sizing: border-box; font-size: var(--fs-sm); }
+
+/* ---- Buttons ------------------------------------------------------------------ */
+#mf-settings .mf-pane :is(.btn-primary, .btn-secondary, .ui-btn):not(.ui-btn--sm, .ui-btn--icon, .pin-toggle) {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  box-sizing: border-box; min-height: var(--control-h-md); padding: 0 var(--space-4);
+  border-radius: var(--radius-sm); font-family: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2;
+  white-space: nowrap; max-width: 100%;
+}
+#mf-settings .mf-pane .btn-secondary { border: 1px solid var(--border-strong); background: var(--surface-3); color: var(--text-primary); }
+#mf-settings .mf-pane .btn-secondary:hover:not(:disabled) { border-color: var(--accent); }
+#mf-settings .mf-pane .btn-primary { border: 1px solid transparent; }
+/* A link drawn as a button (Download my chats) reads as a button: no underline. */
+#mf-settings .mf-pane a:is(.btn-primary, .btn-secondary, .ui-btn) { text-decoration: none; }
+#mf-settings .mf-pane :is(.btn-primary, .btn-secondary, .ui-btn):disabled { cursor: not-allowed; }
+#mf-settings .mf-pane :is(.btn-primary, .btn-secondary, .ui-btn):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* Destructive: btn-secondary.danger (.danger-text means the same, see (c) above). */
+#mf-settings .mf-pane .btn-secondary:is(.danger, .danger-text) { color: var(--danger-text); }
+#mf-settings .mf-pane .btn-secondary:is(.danger, .danger-text):hover:not(:disabled) { border-color: var(--danger-border); background: var(--danger-subtle); }
+#mf-settings .mf-pane .btn-primary.danger { background: var(--danger); color: var(--on-danger); }
+#mf-settings .mf-pane .set-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-3) 0 0;
+}
+#mf-settings .mf-pane .set-actions > :is(.danger, .danger-text) { margin-inline-start: auto; }
+
+/* Account -> Sign-in is one card. Rows may be hidden in any order, so each row draws its own
+   divider and the card clips the first one. The prompt's buttons and the forms sit in the card. */
+#mf-settings .mf-pane .acct-signin-body { overflow: hidden; }
+#mf-settings .mf-pane .acct-signin-body > * { margin-top: -1px; border-top: 1px solid var(--divider); }
+#mf-settings .mf-pane .acct-signin-body > .acct-form { padding: var(--space-3) var(--space-4); }
+#mf-settings .mf-pane .acct-signin-body > .sec-account.dev-row-block > .dev-row-text { margin-bottom: var(--space-2); }
+#mf-settings .mf-pane .acct-prompt-actions { margin: 0; margin-inline-start: auto; }
+#mf-settings .mf-pane .acct-lock-row:has(> #bm-lock.hidden):has(#sec-note[hidden]) { display: none; }
+#mf-settings .mf-pane .acct-lock-row:has(> #bm-lock.hidden) .acct-lock-label { display: none; }
+#mf-settings .mf-pane .acct-lock-row > #bm-lock { margin-inline-start: auto; }
+
+/* ---- Result line, links ------------------------------------------------------ */
+:where(#mf-settings .mf-pane) .set-result {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  color: var(--text-secondary); font-size: var(--fs-sm); line-height: var(--lh-snug);
+}
+:where(#mf-settings .mf-pane) .set-result:empty { display: none; }
+:where(#mf-settings .mf-pane) .set-result[data-state="ok"] { color: var(--success-text); }
+:where(#mf-settings .mf-pane) .set-result[data-state="bad"] { color: var(--danger-text); }
+:where(#mf-settings .mf-pane) .set-result[data-state="ok"]::before,
+:where(#mf-settings .mf-pane) .set-result[data-state="bad"]::before {
+  content: ""; flex: none; width: .9em; height: .9em; background: currentColor;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+}
+:where(#mf-settings .mf-pane) .set-result[data-state="bad"]::before {
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
+}
+:where(#mf-settings .mf-pane) :is(a.set-link, a.help-more) {
+  color: var(--text-link); text-decoration: underline; text-underline-offset: 2px; font-size: inherit;
+}
+:where(#mf-settings .mf-pane) :is(a.set-link, a.help-more):hover { text-decoration-thickness: 2px; }
+
+/* ---- Page status band -------------------------------------------------------- */
+:where(#mf-settings .mf-pane) :is(.set-band, .voice-status) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3);
+  margin: var(--space-4) var(--space-4) 0; padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--surface-2); color: var(--text-primary); font-size: var(--fs-sm); line-height: var(--lh-snug);
+}
+:where(#mf-settings .mf-pane) :is(.set-band, .voice-status)[hidden] { display: none; }
+:where(#mf-settings .mf-pane) :is(.set-band, .voice-status)::before {
+  content: ""; flex: none; width: 1.1em; height: 1.1em; background: var(--info-text); border-radius: var(--radius-pill);
+}
+:where(#mf-settings .mf-pane) .set-band-text { flex: 1 1 14rem; min-width: 0; }
+:where(#mf-settings .mf-pane) .set-band > :is(button, a) { margin-inline-start: auto; }
+:where(#mf-settings .mf-pane) :is(.set-band[data-state="info"], .voice-status[data-state="missing"]) { border-color: var(--info-border); background: var(--info-subtle); }
+:where(#mf-settings .mf-pane) :is(.set-band[data-state="ok"], .voice-status[data-state="ok"]) { border-color: var(--success-border); background: var(--success-subtle); }
+:where(#mf-settings .mf-pane) :is(.set-band[data-state="ok"], .voice-status[data-state="ok"])::before {
+  background: var(--success-text); border-radius: 0; clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+}
+:where(#mf-settings .mf-pane) .set-band[data-state="warn"] { border-color: var(--warning-border); background: var(--warning-subtle); }
+:where(#mf-settings .mf-pane) .set-band[data-state="warn"]::before { background: var(--warning-text); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+:where(#mf-settings .mf-pane) :is(.set-band[data-state="bad"], .voice-status[data-state="broken"]) { border-color: var(--danger-border); background: var(--danger-subtle); }
+:where(#mf-settings .mf-pane) :is(.set-band[data-state="bad"], .voice-status[data-state="broken"])::before {
+  background: var(--danger-text); border-radius: 0;
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
+}
+
+/* ---- Tables ------------------------------------------------------------------- */
+:where(#mf-settings .mf-pane) .ui-table-wrap { max-width: 100%; overflow-x: auto; }
+:where(#mf-settings .mf-pane) .ui-table-wrap:not([data-narrow="cards"]) > .ui-table :is(th, td):first-child {
+  position: sticky; inset-inline-start: 0; z-index: 1; background: var(--surface-2);
+}
+:where(#mf-settings .mf-pane) .ui-table th[scope="row"] { color: var(--text-primary); font-size: var(--fs-sm); text-transform: none; letter-spacing: 0; white-space: normal; }
+
+/* The matrix (AI & Connections, "What is set up"): Job, Using now, one column per service, Other. */
+:where(#mf-settings .mf-pane) table.set-matrix { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+:where(#mf-settings .mf-pane) table.set-matrix :is(th, td) { padding: var(--space-2) var(--space-3); vertical-align: middle; }
+:where(#mf-settings .mf-pane) table.set-matrix td:has(> .set-mark) { text-align: center; }
+:where(#mf-settings .mf-pane) table.set-matrix .set-matrix-now { min-width: 12rem; }
+:where(#mf-settings .mf-pane) table.set-matrix .set-matrix-now > :is(select, .ui-select) { width: 100%; max-width: 18rem; }
+:where(#mf-settings .mf-pane) .set-mark {
+  display: inline-grid; place-items: center; box-sizing: border-box; width: 32px; height: 32px; padding: 0; margin: 0;
+  border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: var(--text-secondary); vertical-align: middle;
+}
+:where(#mf-settings .mf-pane) button.set-mark { cursor: pointer; }
+:where(#mf-settings .mf-pane) button.set-mark:hover { border-color: var(--border-strong); background: var(--surface-3); }
+:where(#mf-settings .mf-pane) button.set-mark:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+:where(#mf-settings .mf-pane) .set-mark::before {
+  content: ""; display: block; box-sizing: border-box; width: 14px; height: 14px; border-radius: var(--radius-pill);
+}
+/* Distinct SHAPES, not only colours; the word is a hidden span inside the mark. */
+:where(#mf-settings .mf-pane) .set-mark[data-mark="chosen"]::before { background: var(--success-text); width: 16px; height: 16px; }
+:where(#mf-settings .mf-pane) .set-mark[data-mark="ready"]::before { border: 2px solid var(--success-text); }
+:where(#mf-settings .mf-pane) .set-mark[data-mark="needs_key"]::before { border: 2px solid var(--warning-text); border-radius: 0; transform: rotate(45deg) scale(.85); }
+:where(#mf-settings .mf-pane) .set-mark[data-mark="needs_setup"]::before { border: 2px dashed var(--warning-text); border-radius: var(--radius-xs); }
+:where(#mf-settings .mf-pane) .set-mark[data-mark="problem"]::before { background: var(--danger-text); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+:where(#mf-settings .mf-pane) .set-mark[data-mark="unchecked"]::before { border: 2px dotted var(--text-secondary); }
+:where(#mf-settings .mf-pane) .set-matrix-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: var(--fs-xs);
+}
+:where(#mf-settings .mf-pane) .set-matrix-legend > * { display: inline-flex; align-items: center; gap: var(--space-1); }
+:where(#mf-settings .mf-pane) .set-matrix-legend .set-mark { width: 20px; height: 20px; }
+
+/* ---- Narrow: gutter 12px from 899px down ------------------------------------- */
+@media (max-width: 899px) {
+  :where(#mf-settings .mf-pane) > :is(p.set-intro, .dev-group, details.settings-sub, details.settings-adv, details.settings-notices, .set-band, .voice-status) { margin-inline: var(--space-3); }
+  #mf-settings .mf-pane > :is(div, form, ul):not(.dev-group, .set-band, .sys-cleanup) { margin-inline: var(--space-3); }
+  :where(#mf-settings .mf-pane) > .sys-cleanup > .dev-group { margin-inline: var(--space-3); }
+}
+
+/* ---- At 400 px (the Settings body is the container) ------------------------- */
+@container smodal (max-width: 599px) {
+  /* A row stacks: text, then the control at full width ... */
+  :where(#mf-settings .mf-pane) :is(.dev-group-body, .ui-settings) > :is(.dev-row, .ui-setting):not(.dev-row-block) {
+    flex-direction: column; align-items: stretch; gap: var(--space-2);
+  }
+  :where(#mf-settings .mf-pane) :is(.dev-row-text, .ui-setting__text) { flex: 0 0 auto; }
+  :where(#mf-settings .mf-pane) .ui-setting__control { flex: 0 0 auto; width: 100%; justify-content: flex-start; margin-inline-start: 0; }
+  :where(#mf-settings .mf-pane) .ui-setting__control > :is(select, textarea, .ui-input, .ui-select, .lang-select,
+    input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]) {
+    flex: 1 1 100%; width: 100%;
+  }
+  /* In a stacked .dev-row the field keeps its own height (a 100% basis would be a height there). */
+  :where(#mf-settings .mf-pane) .dev-row > :is(select, textarea, .ui-input, .ui-select, .lang-select,
+    input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]) {
+    flex: none; width: 100%;
+  }
+  :where(#mf-settings .mf-pane) .dev-row > :is(input, select, .lang-select, .btn-primary, .btn-secondary, .ui-btn, .pin-toggle):first-of-type { margin-inline-start: 0; }
+  :where(#mf-settings .mf-pane) .dev-row > :is(.btn-primary, .btn-secondary, .ui-btn) { width: 100%; }
+  /* ... except a switch or a lone checkbox: it stays at the end of the label line. */
+  :where(#mf-settings .mf-pane) :is(.dev-group-body, .ui-settings) > :is(
+    .ui-setting[data-kind="toggle"],
+    .ui-setting:has(> .ui-setting__control > input[type="checkbox"]:only-child),
+    .dev-row:has(> input[type="checkbox"])) {
+    flex-direction: row; flex-wrap: nowrap; align-items: center;
+  }
+  :where(#mf-settings .mf-pane) :is(.ui-setting[data-kind="toggle"], .ui-setting:has(> .ui-setting__control > input[type="checkbox"]:only-child)) > .ui-setting__control { width: auto; flex: none; margin-inline-start: auto; }
+  :where(#mf-settings .mf-pane) :is(.ui-setting[data-kind="toggle"], .ui-setting:has(> .ui-setting__control > input[type="checkbox"]:only-child), .dev-row:has(> input[type="checkbox"])) > :is(.dev-row-text, .ui-setting__text) { flex: 1 1 0; }
+  :where(#mf-settings .mf-pane) .dev-row:has(> input[type="checkbox"]) > :is(.pin-toggle, input[type="checkbox"]):first-of-type { margin-inline-start: auto; }
+  #mf-settings .mf-pane .acct-prompt-actions { margin-inline-start: 0; }
+  /* A row with a Pin: the Pin stays at the end of the label line, the field goes full width under it. */
+  :where(#mf-settings .mf-pane) :is(.dev-group-body, .ui-settings) > .dev-row:has(> .pin-toggle):not(.dev-row-block, :has(> input[type="checkbox"])) {
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+  }
+  :where(#mf-settings .mf-pane) .dev-row:has(> .pin-toggle) > .dev-row-text { flex: 1 1 0; }
+  /* A row whose only control is the Pin keeps it on the label line too. */
+  :where(#mf-settings .mf-pane) :is(.dev-group-body, .ui-settings) > .ui-setting:has(> .ui-setting__control > .pin-toggle:only-child) { flex-direction: row; flex-wrap: nowrap; align-items: center; }
+  :where(#mf-settings .mf-pane) .ui-setting:has(> .ui-setting__control > .pin-toggle:only-child) > .ui-setting__text { flex: 1 1 0; }
+  :where(#mf-settings .mf-pane) .ui-setting:has(> .ui-setting__control > .pin-toggle:only-child) > .ui-setting__control { width: auto; flex: none; margin-inline-start: auto; }
+  :where(#mf-settings .mf-pane) .dev-row:has(> .pin-toggle) > .pin-toggle { margin-inline-start: auto; }
+  /* Button rows wrap; a lone primary goes full width. */
+  :where(#mf-settings .mf-pane) .set-actions > .btn-primary:only-child { flex: 1 1 100%; }
+  /* Tables: cards per row where asked for (the matrix always). */
+  :where(#mf-settings .mf-pane) :is(.ui-table-wrap[data-narrow="cards"] > table, table[data-narrow="cards"], table.set-matrix) {
+    display: block; width: 100%;
+  }
+  :where(#mf-settings .mf-pane) :is(.ui-table-wrap[data-narrow="cards"] > table, table[data-narrow="cards"], table.set-matrix) :is(tbody, tr) { display: block; }
+  :where(#mf-settings .mf-pane) :is(.ui-table-wrap[data-narrow="cards"] > table, table[data-narrow="cards"], table.set-matrix) thead {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  :where(#mf-settings .mf-pane) :is(.ui-table-wrap[data-narrow="cards"] > table, table[data-narrow="cards"], table.set-matrix) tr {
+    margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2);
+  }
+  :where(#mf-settings .mf-pane) .ui-table-wrap[data-narrow="cards"] { border: 0; background: none; overflow: visible; }
+  :where(#mf-settings .mf-pane) :is(.ui-table-wrap[data-narrow="cards"] > table, table[data-narrow="cards"], table.set-matrix) :is(td, th) {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); flex-wrap: wrap;
+    padding: var(--space-1) 0; border: 0; text-align: start; position: static; background: none;
+  }
+  :where(#mf-settings .mf-pane) :is(.ui-table-wrap[data-narrow="cards"] > table, table[data-narrow="cards"], table.set-matrix) :is(td, th):first-child {
+    font-weight: var(--fw-semibold); color: var(--text-primary);
+  }
+  :where(#mf-settings .mf-pane) :is(.ui-table-wrap[data-narrow="cards"] > table, table[data-narrow="cards"], table.set-matrix) :is(td, th)[data-label]:not(:first-child)::before {
+    content: attr(data-label); color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-medium);
+  }
+  :where(#mf-settings .mf-pane) table.set-matrix td:empty { display: none; }
+}
+
+/* ---- Tap targets on touch screens --------------------------------------------- */
+@media (pointer: coarse) {
+  :where(#mf-settings .mf-pane) :is(.btn-primary, .btn-secondary, .ui-btn, button.set-mark, select, .ui-select, .ui-input, .lang-select,
+    input[type="text"], input[type="url"], input[type="password"], input[type="number"], input[type="email"], input[type="search"]) { min-height: 44px; }
+  :where(#mf-settings .mf-pane) label.ui-check { min-height: 44px; align-content: center; }
+  :where(#mf-settings .mf-pane) button.set-mark { min-width: 44px; }
+}
+
+/* ============================================================================
+   MailForge shell for the Settings standard (the part the host app's own CSS provides elsewhere)
+   ============================================================================ */
+#mf-settings {
+  --ico-chevron-right: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M9.5%206l6%206-6%206%22%2F%3E%3C%2Fsvg%3E");
+  --mf-gutter: var(--space-4);
+  display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--space-5); align-items: start;
+  width: 100%; max-width: 100%; box-sizing: border-box;
+}
+#mf-settings .mf-nav { position: sticky; top: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+#mf-settings .mf-sections, #mf-settings .mf-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+#mf-settings .mf-search { width: 100%; box-sizing: border-box; min-height: 44px; }
+#mf-settings .mf-section-link, #mf-settings .mf-result {
+  display: flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 0 var(--space-3);
+  border-radius: var(--radius-md); color: var(--text-primary); text-decoration: none;
+  font-size: var(--fs-sm); font-weight: var(--fw-semibold);
+}
+#mf-settings .mf-section-link:hover, #mf-settings .mf-result:hover { background: var(--surface-3); }
+#mf-settings .mf-section-link[aria-current="page"] { background: var(--surface-3); color: var(--text-link); }
+#mf-settings .mf-section-link:focus-visible, #mf-settings .mf-result:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+#mf-settings .mf-results { padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-2); }
+#mf-settings .mf-result { font-weight: var(--fw-regular); }
+#mf-settings .mf-result-none { padding: var(--space-2) var(--space-3); color: var(--text-secondary); font-size: var(--fs-sm); }
+#mf-settings .mf-pane { min-width: 0; }
+#mf-settings .mf-pane--wide > * { max-width: none; }
+#mf-settings .mf-pane-title {
+  margin: 0 var(--mf-gutter); padding: 0; color: var(--text-primary);
+  font-size: var(--fs-lg); font-weight: var(--fw-bold); line-height: var(--lh-snug);
+}
+#mf-settings .mf-back {
+  display: none; align-items: center; min-height: 44px; margin: 0 var(--mf-gutter); color: var(--text-link);
+  font-size: var(--fs-sm); text-decoration: none;
+}
+#mf-settings .mf-pane > .set-band { margin: var(--space-3) var(--mf-gutter) 0; }
+#mf-settings .mf-pane .set-note { margin-block: var(--space-2) 0; color: var(--text-secondary); font-size: var(--fs-xs); }
+#mf-settings .mf-pane .set-body { margin: 0; }
+#mf-settings .mf-pane .set-result[data-state="ok"] { animation: mf-set-flash 1.6s ease-out 1; }
+@keyframes mf-set-flash { from { opacity: 1; } 60% { opacity: 1; } to { opacity: .85; } }
+#mf-settings .set-flash { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-md); }
+#mf-settings .mf-pane .ui-setting[data-kind="block"] { display: block; }
+#mf-settings .mf-pane .ui-setting[data-kind="block"] .ui-setting__control { margin-top: var(--space-2); justify-content: stretch; }
+#mf-settings .mf-pane .ui-setting[data-kind="block"] textarea { width: 100%; flex: 1 1 100%; }
+#mf-settings .mf-pane .ui-setting__text .set-result:empty { display: none; }
+
+@media (max-width: 899px) { #mf-settings { --mf-gutter: var(--space-3); } }
+
+/* A phone: the section list is its own screen; a section is the next screen. */
+@media (max-width: 48rem) {
+  #mf-settings { display: block; }
+  #mf-settings.is-index .mf-pane { display: none; }
+  #mf-settings:not(.is-index) .mf-nav { display: none; }
+  #mf-settings .mf-back { display: inline-flex; }
+  #mf-settings .mf-nav { position: static; }
+}
+
+/* A sub-page hosts a page that was built before the standard: give it the pane's gutter. */
+#mf-settings .mf-pane--wide { padding-inline: var(--mf-gutter); box-sizing: border-box; }
+#mf-settings .mf-pane--wide > :not(.mf-back, .mf-pane-title) { margin-inline: 0; max-width: none; }
+#mf-settings .mf-pane--wide :is(.mf-back, .mf-pane-title) { margin-inline: 0; }

@@ -43,16 +43,16 @@ def render(site_id: str, settings: object, *, full: bool = False) -> None:
         ui.button(
             "Back to Knowledge",
             icon="arrow_back",
-            on_click=lambda: ui.navigate.to("/references"),
+            on_click=lambda: ui.navigate.to("/settings/drafting/knowledge"),
         ).props("flat no-caps")
         ui.space()
         ui.button(
             "Response handbook",
-            on_click=lambda: ui.navigate.to(f"/knowledge/{site}"),
+            on_click=lambda: ui.navigate.to(f"/settings/drafting/knowledge/{site}"),
         ).props("unelevated no-caps" if not full else "flat no-caps")
         ui.button(
             "Full site text",
-            on_click=lambda: ui.navigate.to(f"/knowledge/{site}?full=true"),
+            on_click=lambda: ui.navigate.to(f"/settings/drafting/knowledge/{site}?full=true"),
         ).props("unelevated no-caps" if full else "flat no-caps")
     ui.label(
         f"{site_name} {'full site text' if full else 'email response handbook'}"
