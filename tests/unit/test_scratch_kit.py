@@ -42,6 +42,23 @@ def test_smtp_sink_records(tmp_path):
     assert line["subject"] == "Hello" and "data" not in line and "pw" not in log.read_text(encoding="utf-8")
 
 
+def test_smtp_sink_logs_every_connection(tmp_path):
+    """A tester outside the process proves 'nothing connected' from this file."""
+    import socket
+
+    conns = tmp_path / "conns.log"
+    with SmtpSink(connections_log=conns) as sink:
+        assert conns.exists() and conns.read_text(encoding="utf-8") == ""
+        with socket.create_connection(("127.0.0.1", sink.port), timeout=5) as s:
+            s.recv(100)  # the greeting; no message follows
+        for _ in range(50):
+            if conns.read_text(encoding="utf-8"):
+                break
+            time.sleep(0.02)
+    lines = conns.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1 and json.loads(lines[0])["event"] == "connect"
+
+
 @pytest.fixture()
 def imap_tls(tmp_path):
     cert, key = make_self_signed(tmp_path / "tls")

@@ -423,6 +423,24 @@ class AgentsSettings(BaseModel):
         return data
 
 
+class ApiSettings(BaseModel):
+    """Table ``[api]``: the agent HTTP API at ``/api/v1`` (on the UI's port).
+
+    * ``allow_remote``: off (the default), the API answers only plain loopback
+      requests: ``Host`` must be ``127.0.0.1:<port>`` or ``localhost:<port>``,
+      the peer must be the machine itself, and a request that carries a
+      forwarding header (``Forwarded``, ``X-Forwarded-*``, ``X-Real-IP``,
+      a VPN serve proxy's identity headers) is refused, so a reverse proxy in
+      front of the UI does not expose the API. On, those three checks are
+      skipped; a valid agent key is still required, and browser requests
+      (``Origin`` or ``Sec-Fetch-Site``) are still refused.
+
+    No API route sends mail; there is no setting that changes that.
+    """
+
+    allow_remote: bool = False
+
+
 class TranslationSettings(BaseModel):
     """Automatic translation of incoming mail that is not in English.
 
@@ -492,6 +510,7 @@ class Settings(BaseSettings):
     style: StyleSettings = Field(default_factory=StyleSettings)
     compose: ComposeSettings = Field(default_factory=ComposeSettings)
     agents: AgentsSettings = Field(default_factory=AgentsSettings)
+    api: ApiSettings = Field(default_factory=ApiSettings)
     translation: TranslationSettings = Field(default_factory=TranslationSettings)
     tagging: TaggingSettings = Field(default_factory=TaggingSettings)
     category_rules: list[CategoryRule] = Field(default_factory=default_category_rules)

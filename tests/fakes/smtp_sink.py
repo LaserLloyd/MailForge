@@ -9,7 +9,7 @@ Plain text only (no STARTTLS): MailForge accepts a plaintext relay on loopback
 when the account has STARTTLS switched off. AUTH PLAIN and AUTH LOGIN are
 advertised and always succeed; the user name is recorded, the password never.
 Optionally appends one JSON line per message to ``log_path`` (headers and sizes
-only, no body).
+only, no body), and one line per TCP connection to ``connections_log``.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ class _Handler(socketserver.StreamRequestHandler):
         sink = self.server.owner
         conn = {"commands": 0, "auth_user": None, "messages": 0}
         sink.connections.append(conn)
+        sink._note_connection()
         mail_from, rcpt = None, []
         self._w("220 sink ESMTP ready")
         while True:
@@ -99,11 +100,16 @@ class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 
 class SmtpSink:
-    def __init__(self, port: int = 0, log_path=None):
+    def __init__(self, port: int = 0, log_path=None, connections_log=None):
         self.messages: list[dict] = []
         self.connections: list[dict] = []
         self._lock = threading.Lock()
         self._log = Path(log_path) if log_path else None
+        # One line per TCP connection (whether or not a message followed), so a
+        # tester outside this process can prove that nothing connected at all.
+        self._conn_log = Path(connections_log) if connections_log else None
+        if self._conn_log is not None:
+            self._conn_log.touch()
         self._srv = _Server(("127.0.0.1", port), _Handler)
         self._srv.owner = self
         self.port = self._srv.server_address[1]
@@ -122,6 +128,15 @@ class SmtpSink:
                 line["bytes"] = len(data)
                 with open(self._log, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(line) + "\n")
+
+    def _note_connection(self):
+        if self._conn_log is None:
+            return
+        from datetime import datetime, timezone
+
+        with self._lock, open(self._conn_log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"event": "connect",
+                                 "at": datetime.now(timezone.utc).isoformat()}) + "\n")
 
     def start(self):
         self._thread.start()

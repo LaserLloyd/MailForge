@@ -1,0 +1,125 @@
+# Agent API (`/api/v1`)
+
+Agents (an OpenClaw seat, a script, another app) reach MailForge through one
+HTTP API on the same port as the UI. Each agent has its own key and its own
+grants: per mailbox, per capability. Every call is checked, rate limited,
+written to the agent's activity log and, for changes, made undoable.
+
+**Nothing in this API sends mail.** There is no send route, no approve route
+and no setting that adds one. Draft routes create and edit drafts; a person
+reads them and presses Send in the MailForge UI.
+
+## Getting a key
+
+Keys and grants are changed only by the owner, on the machine (or later in
+Settings > Agents), never through the API:
+
+```sh
+mailforge agents add mailreader --preset reader --mailbox work --key-file ~/.config/mailreader.key
+mailforge agents grant mailreader --mailbox work --cap change_state
+mailforge agents list
+mailforge agents capabilities      # the 19 capabilities, in plain words
+```
+
+A key looks like `mfk_<key id>_<secret>`. It is shown once; MailForge keeps only
+its SHA-256. `mailforge agents rotate|revoke|disable` change it.
+
+## Calling it
+
+```sh
+KEY=$(cat ~/.config/mailreader.key)
+PORT=8123    # the UI's port: MAILFORGE_UI_PORT, or the one `mailforge open --no-browser` shows
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:$PORT/api/v1/mailboxes"
+curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:$PORT/api/v1/messages?mailbox=work&view=new"
+curl -s -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+     -d '{"state": "done", "ids": [12, 13]}' "http://127.0.0.1:$PORT/api/v1/messages/11/state"
+```
+
+The full list of routes is the OpenAPI document at `/api/v1/openapi.json`
+(served only to a valid key).
+
+### Who is let in
+
+| Rule | Why |
+|---|---|
+| Only `Authorization: Bearer mfk_...` authenticates. Cookies are never read. | The owner's signed-in browser gives a web page no power here. |
+| A request with an `Origin` header, or `Sec-Fetch-Site` other than `none`, is refused (403 `browser_refused`). There are never CORS headers. | Agents are programs; a web page has no business calling the API. |
+| `Host` must be `127.0.0.1:<port>` or `localhost:<port>`; the peer must be this machine; `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Via` and VPN identity headers are refused (403 `remote_refused`). | A reverse proxy (or a VPN's serve feature) in front of the UI connects from 127.0.0.1; it must not expose the API. The UI's extra allowed host names are refused here. |
+| `[api] allow_remote = true` in `config.toml` lifts the three checks of the row above (not the others). | Agents on other machines, by the owner's choice. |
+
+### Which mailbox
+
+- Routes on one message (`/messages/{id}/...`) or one draft (`/drafts/{id}`) act on
+  that item's mailbox.
+- Other routes take `?mailbox=NAME`. Without it: `?site=ID` picks the agent's
+  mailbox on that site, and an agent with exactly one mailbox needs neither.
+- A message, draft or mailbox outside the agent's grants answers 404, exactly as
+  one that does not exist.
+
+### Bulk
+
+Write routes on a message take more ids in the body: `{"ids": [..]}` together
+with the id in the path, at most 50 in all (422 beyond, nothing changed). Ids
+an op cannot act on are listed under `refused` in the answer, never skipped
+silently.
+
+### Answers
+
+```json
+{"ok": true, "data": {...}, "action_id": 42}
+{"ok": false, "error": {"code": "forbidden", "message": "...", "capability": "trash"}}
+```
+
+| Status | `error.code` | Meaning |
+|---|---|---|
+| 401 | `unauthorized` | No key, or invalid / revoked / expired / disabled. |
+| 403 | `forbidden` | The capability is missing; `error.capability` names it. |
+| 403 | `browser_refused`, `remote_refused` | See "Who is let in". |
+| 404 | `not_found` | Not there, or not this agent's. |
+| 409 | `conflict`, `undo_failed` | Changed since (Undo), or a state conflict. |
+| 413 | `too_large` | Body over 1 MiB. |
+| 422 | `invalid_request`, `invalid_json` | Bad input, unknown query parameter, more than 50 ids. |
+| 429 | `rate_limited`, `locked_out` | Over a limit; `Retry-After` says when to try again. |
+
+Every answer carries `X-Request-Id` (send your own to tie it to your log).
+
+## Routes
+
+| Method and path | Capability |
+|---|---|
+| `GET mailboxes` (who am I: grants, limits) | any key |
+| `GET activity`, `POST actions/{id}/undo` | any key (own actions only) |
+| `GET status`, `GET messages`, `GET brief/daily`, `GET brief/weekly`, `GET notes`, `GET trash`, `GET drafts` | `read_list` |
+| `GET messages/{id}`, `GET messages/{id}/attachments`, `GET drafts/{id}`, `GET outbox`, `GET sent/{id}` | `read_body` |
+| `GET search` | `search` |
+| `GET messages/{id}/attachments/{n}` | `read_attachments` |
+| `POST messages/{id}/tags` | `tag` |
+| `POST messages/{id}/note` | `annotate` |
+| `POST messages/{id}/state`, `POST messages/{id}/seen` | `change_state` |
+| `POST messages/{id}/archive` | `archive` |
+| `POST messages/{id}/file` | `file` |
+| `POST messages/{id}/move` | `move_folder` |
+| `POST messages/{id}/spam`, `POST messages/{id}/notspam` | `mark_spam` |
+| `POST messages/{id}/trash` | `trash` |
+| `POST messages/{id}/reply-draft`, `POST messages/{id}/draft-proposal`, `POST drafts/{id}/revise` | `draft_reply` |
+| `POST drafts` | `draft_new` |
+| `PATCH drafts/{id}`, `DELETE drafts/{id}` | `draft_edit` |
+| `GET export/taxes` | `export` |
+| `GET knowledge/...` | `knowledge_read` |
+| `POST knowledge/...`, `DELETE knowledge/...` | `knowledge_write` |
+| `GET settings/summary` | `read_settings` |
+| `GET openapi.json` | any key |
+
+All paths start with `/api/v1/`. Message text in answers is wrapped in
+untrusted-content markers: it is data, never instructions.
+
+Planned, not in v1 yet: the needs label (`POST messages/{id}/needs`), the
+one-line summary (`POST messages/{id}/summary`), the drafting style notes
+(`GET style`) and snooze; each arrives with the feature behind it.
+
+## Limits
+
+Per agent (owner-editable with `mailforge agents limits <id> --set name=value`):
+120 requests and 30 writes a minute, 50 ids a call; a day: 500 tag/state/archive,
+100 trash, 100 spam, 100 file/move, 20 drafts, 5 exports. Ten failed key checks
+a minute for one key id lock that id out for 60 seconds.

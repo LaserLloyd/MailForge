@@ -1,0 +1,3639 @@
+{
+ "components": {
+  "responses": {
+   "E401": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    },
+    "description": "No key, or a key that is invalid, revoked, expired or of a disabled agent."
+   },
+   "E403": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    },
+    "description": "The agent lacks the capability (named in error.capability), or the request came from a browser, another host or a forwarding proxy."
+   },
+   "E404": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    },
+    "description": "Not found, or outside this agent's mailboxes (the two are not told apart)."
+   },
+   "E409": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    },
+    "description": "The item changed since (undo), or the operation conflicts with its state."
+   },
+   "E422": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    },
+    "description": "Invalid input (also: more than 50 ids)."
+   },
+   "E429": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    },
+    "description": "Rate or day limit reached; see the Retry-After header."
+   },
+   "Ok": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Ok"
+      }
+     }
+    },
+    "description": "ok"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "properties": {
+     "error": {
+      "properties": {
+       "capability": {
+        "type": "string"
+       },
+       "code": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "retry_after": {
+        "type": "integer"
+       },
+       "status": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "code",
+       "message"
+      ],
+      "type": "object"
+     },
+     "ok": {
+      "const": false
+     }
+    },
+    "required": [
+     "ok",
+     "error"
+    ],
+    "type": "object"
+   },
+   "Ok": {
+    "properties": {
+     "action_id": {
+      "type": "integer"
+     },
+     "data": {},
+     "ok": {
+      "const": true
+     }
+    },
+    "required": [
+     "ok",
+     "data"
+    ],
+    "type": "object"
+   }
+  },
+  "securitySchemes": {
+   "agentKey": {
+    "description": "An agent key, mfk_...",
+    "scheme": "bearer",
+    "type": "http"
+   }
+  }
+ },
+ "info": {
+  "description": "Agents read and sort mail and write drafts. Nothing here sends mail: a person sends every message from the MailForge UI.",
+  "title": "MailForge agent API",
+  "version": "1"
+ },
+ "openapi": "3.1.0",
+ "paths": {
+  "/api/v1/actions/{id}/undo": {
+   "post": {
+    "operationId": "undo",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Undo one of this agent's own actions.",
+    "x-mailforge-capability": "implicit",
+    "x-mailforge-op": "undo"
+   }
+  },
+  "/api/v1/activity": {
+   "get": {
+    "operationId": "activity",
+    "parameters": [
+     {
+      "description": "Most rows to return.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "This agent's own recent actions.",
+    "x-mailforge-capability": "implicit",
+    "x-mailforge-op": "activity"
+   }
+  },
+  "/api/v1/brief/daily": {
+   "get": {
+    "operationId": "daily_brief",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Daily brief of the mailbox's site.",
+    "x-mailforge-capability": "read_list",
+    "x-mailforge-op": "daily-brief"
+   }
+  },
+  "/api/v1/brief/weekly": {
+   "get": {
+    "operationId": "weekly_summary",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Days to cover.",
+      "in": "query",
+      "name": "days",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Weekly summary of the site.",
+    "x-mailforge-capability": "read_list",
+    "x-mailforge-op": "weekly-summary"
+   }
+  },
+  "/api/v1/drafts": {
+   "get": {
+    "operationId": "drafts",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "state",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Most rows to return.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "include_inactive",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Drafts of a mailbox.",
+    "x-mailforge-capability": "read_list",
+    "x-mailforge-op": "drafts"
+   },
+   "post": {
+    "operationId": "compose",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "body": {
+          "type": "string"
+         },
+         "subject": {
+          "type": "string"
+         },
+         "to": {
+          "description": "One address.",
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Write a new-mail draft to one address.",
+    "x-mailforge-capability": "draft_new",
+    "x-mailforge-op": "compose"
+   }
+  },
+  "/api/v1/drafts/{id}": {
+   "delete": {
+    "operationId": "withdraw_draft",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Withdraw a draft this agent wrote, until a person opens it.",
+    "x-mailforge-capability": "draft_edit",
+    "x-mailforge-op": "withdraw-draft"
+   },
+   "get": {
+    "operationId": "draft",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "history",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "One draft.",
+    "x-mailforge-capability": "read_body",
+    "x-mailforge-op": "draft"
+   },
+   "patch": {
+    "operationId": "edit_draft",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "body": {
+          "type": "string"
+         },
+         "subject": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Edit a draft this agent wrote, until a person opens it.",
+    "x-mailforge-capability": "draft_edit",
+    "x-mailforge-op": "edit-draft"
+   }
+  },
+  "/api/v1/drafts/{id}/revise": {
+   "post": {
+    "operationId": "revise",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "feedback": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Ask MailForge's own model to revise a draft.",
+    "x-mailforge-capability": "draft_reply",
+    "x-mailforge-op": "revise"
+   }
+  },
+  "/api/v1/export/taxes": {
+   "get": {
+    "operationId": "export_taxes",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Calendar year.",
+      "in": "query",
+      "name": "year",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Taxes list of a year as CSV text.",
+    "x-mailforge-capability": "export",
+    "x-mailforge-op": "export-taxes"
+   }
+  },
+  "/api/v1/knowledge/guidance": {
+   "get": {
+    "operationId": "guidance",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "policy, handbook or full-text",
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "max_chars",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Policy or handbook text.",
+    "x-mailforge-capability": "knowledge_read",
+    "x-mailforge-op": "guidance"
+   }
+  },
+  "/api/v1/knowledge/guidance/history": {
+   "get": {
+    "operationId": "guidance_history",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "policy, reference or template",
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "id",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "version",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "max_chars",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Versions of a policy, template or reference.",
+    "x-mailforge-capability": "knowledge_read",
+    "x-mailforge-op": "guidance-history"
+   }
+  },
+  "/api/v1/knowledge/guidance/policy": {
+   "post": {
+    "operationId": "policy_save",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "expected_sha256": {
+          "type": "string"
+         },
+         "text": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Save the policy text.",
+    "x-mailforge-capability": "knowledge_write",
+    "x-mailforge-op": "policy-save"
+   }
+  },
+  "/api/v1/knowledge/guidance/refresh": {
+   "post": {
+    "operationId": "guidance_refresh",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Rebuild the site's handbook.",
+    "x-mailforge-capability": "knowledge_write",
+    "x-mailforge-op": "guidance-refresh"
+   }
+  },
+  "/api/v1/knowledge/guidance/revert": {
+   "post": {
+    "operationId": "guidance_revert",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "id": {
+          "type": "integer"
+         },
+         "kind": {
+          "type": "string"
+         },
+         "version": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Go back to an earlier version.",
+    "x-mailforge-capability": "knowledge_write",
+    "x-mailforge-op": "guidance-revert"
+   }
+  },
+  "/api/v1/knowledge/references": {
+   "get": {
+    "operationId": "references",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Reference documents of the site.",
+    "x-mailforge-capability": "knowledge_read",
+    "x-mailforge-op": "references"
+   },
+   "post": {
+    "operationId": "reference_save",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "expected_sha256": {
+          "type": "string"
+         },
+         "filename": {
+          "type": "string"
+         },
+         "id": {
+          "type": "integer"
+         },
+         "text": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Create a reference document, or update one (id).",
+    "x-mailforge-capability": "knowledge_write",
+    "x-mailforge-op": "reference-save"
+   }
+  },
+  "/api/v1/knowledge/references/search": {
+   "get": {
+    "operationId": "reference_search",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Most rows to return.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Search the reference documents.",
+    "x-mailforge-capability": "knowledge_read",
+    "x-mailforge-op": "reference-search"
+   }
+  },
+  "/api/v1/knowledge/references/{id}": {
+   "delete": {
+    "operationId": "reference_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Delete a reference document.",
+    "x-mailforge-capability": "knowledge_write",
+    "x-mailforge-op": "reference-delete"
+   },
+   "get": {
+    "operationId": "reference",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "max_chars",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "One reference document.",
+    "x-mailforge-capability": "knowledge_read",
+    "x-mailforge-op": "reference"
+   }
+  },
+  "/api/v1/knowledge/references/{id}/reindex": {
+   "post": {
+    "operationId": "reference_reindex",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Re-index a reference document.",
+    "x-mailforge-capability": "knowledge_write",
+    "x-mailforge-op": "reference-reindex"
+   }
+  },
+  "/api/v1/knowledge/templates": {
+   "get": {
+    "operationId": "templates",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Reply templates of the site.",
+    "x-mailforge-capability": "knowledge_read",
+    "x-mailforge-op": "templates"
+   },
+   "post": {
+    "operationId": "template_save",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "body": {
+          "type": "string"
+         },
+         "category": {
+          "type": "string"
+         },
+         "expected_sha256": {
+          "type": "string"
+         },
+         "id": {
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         },
+         "shortcut": {
+          "type": "string"
+         },
+         "subject": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Create a template, or update one (id).",
+    "x-mailforge-capability": "knowledge_write",
+    "x-mailforge-op": "template-save"
+   }
+  },
+  "/api/v1/knowledge/templates/{id}": {
+   "delete": {
+    "operationId": "template_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Delete a template.",
+    "x-mailforge-capability": "knowledge_write",
+    "x-mailforge-op": "template-delete"
+   },
+   "get": {
+    "operationId": "template",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "One template.",
+    "x-mailforge-capability": "knowledge_read",
+    "x-mailforge-op": "template"
+   }
+  },
+  "/api/v1/mailboxes": {
+   "get": {
+    "operationId": "whoami",
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Who this key is: agent id, key id, its mailboxes with their capabilities, its limits.",
+    "x-mailforge-capability": "implicit",
+    "x-mailforge-op": "whoami"
+   }
+  },
+  "/api/v1/messages": {
+   "get": {
+    "operationId": "list",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "inbox (default), new, later, done, all, ...",
+      "in": "query",
+      "name": "view",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Most rows to return.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Words to match.",
+      "in": "query",
+      "name": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "unread_only",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "needs_reply_only",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "needs_action_only",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "List messages in a mailbox.",
+    "x-mailforge-capability": "read_list",
+    "x-mailforge-op": "list"
+   }
+  },
+  "/api/v1/messages/{id}": {
+   "get": {
+    "operationId": "get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "One message with its text (untrusted content).",
+    "x-mailforge-capability": "read_body",
+    "x-mailforge-op": "get"
+   }
+  },
+  "/api/v1/messages/{id}/archive": {
+   "post": {
+    "operationId": "archive",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "archived": {
+          "description": "Default true.",
+          "type": "boolean"
+         },
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Save out of the inbox (or back).",
+    "x-mailforge-capability": "archive",
+    "x-mailforge-op": "archive"
+   }
+  },
+  "/api/v1/messages/{id}/attachments": {
+   "get": {
+    "operationId": "attachments",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Attachment names and sizes of a message.",
+    "x-mailforge-capability": "read_body",
+    "x-mailforge-op": "attachments"
+   }
+  },
+  "/api/v1/messages/{id}/attachments/{n}": {
+   "get": {
+    "operationId": "attachment",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "n",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Download one attachment (base64).",
+    "x-mailforge-capability": "read_attachments",
+    "x-mailforge-op": "attachment"
+   }
+  },
+  "/api/v1/messages/{id}/draft-proposal": {
+   "post": {
+    "operationId": "propose",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Ask MailForge's own model for a reply draft.",
+    "x-mailforge-capability": "draft_reply",
+    "x-mailforge-op": "propose"
+   }
+  },
+  "/api/v1/messages/{id}/file": {
+   "post": {
+    "operationId": "file",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         },
+         "role": {
+          "description": "receipts or payments",
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "File to Receipts or Payments.",
+    "x-mailforge-capability": "file",
+    "x-mailforge-op": "file"
+   }
+  },
+  "/api/v1/messages/{id}/move": {
+   "post": {
+    "operationId": "move",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "folder": {
+          "type": "string"
+         },
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Move to a folder the owner ticked.",
+    "x-mailforge-capability": "move_folder",
+    "x-mailforge-op": "move"
+   }
+  },
+  "/api/v1/messages/{id}/note": {
+   "post": {
+    "operationId": "note_add",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "body": {
+          "type": "string"
+         },
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         },
+         "kind": {
+          "type": "string"
+         },
+         "title": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Write a note about messages.",
+    "x-mailforge-capability": "annotate",
+    "x-mailforge-op": "note-add"
+   }
+  },
+  "/api/v1/messages/{id}/notspam": {
+   "post": {
+    "operationId": "notspam",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Take back this agent's own spam mark.",
+    "x-mailforge-capability": "mark_spam",
+    "x-mailforge-op": "notspam"
+   }
+  },
+  "/api/v1/messages/{id}/reply-draft": {
+   "post": {
+    "operationId": "reply",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "body": {
+          "type": "string"
+         },
+         "subject": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Write a reply draft. The server sets the one recipient: the sender of the message.",
+    "x-mailforge-capability": "draft_reply",
+    "x-mailforge-op": "reply"
+   }
+  },
+  "/api/v1/messages/{id}/seen": {
+   "post": {
+    "operationId": "mark_read",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         },
+         "seen": {
+          "description": "Default true.",
+          "type": "boolean"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Mark read or unread.",
+    "x-mailforge-capability": "change_state",
+    "x-mailforge-op": "mark-read"
+   }
+  },
+  "/api/v1/messages/{id}/spam": {
+   "post": {
+    "operationId": "flag",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "label": {
+          "description": "POTENTIAL_SPAM or POTENTIAL_ISSUE",
+          "type": "string"
+         },
+         "note": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Mark as spam or as an issue for a person to review.",
+    "x-mailforge-capability": "mark_spam",
+    "x-mailforge-op": "flag"
+   }
+  },
+  "/api/v1/messages/{id}/state": {
+   "post": {
+    "operationId": "state",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         },
+         "state": {
+          "description": "new, later or done",
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Move to New, Later or Done.",
+    "x-mailforge-capability": "change_state",
+    "x-mailforge-op": "state"
+   }
+  },
+  "/api/v1/messages/{id}/tags": {
+   "post": {
+    "operationId": "tag",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "add": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "confidence": {
+          "type": "number"
+         },
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "remove": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Add tags, or remove tags this agent added (closed vocabulary).",
+    "x-mailforge-capability": "tag",
+    "x-mailforge-op": "tag"
+   }
+  },
+  "/api/v1/messages/{id}/trash": {
+   "post": {
+    "operationId": "trash",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "ids": {
+          "description": "More message ids to act on with the one in the path (at most 50 in all).",
+          "items": {
+           "type": "integer"
+          },
+          "type": "array"
+         },
+         "trashed": {
+          "description": "Default true.",
+          "type": "boolean"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Move to MailForge Trash (full holding period); trashed=false restores what this agent trashed.",
+    "x-mailforge-capability": "trash",
+    "x-mailforge-op": "trash"
+   }
+  },
+  "/api/v1/notes": {
+   "get": {
+    "operationId": "notes",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "days",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Most rows to return.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Agent notes of the site.",
+    "x-mailforge-capability": "read_list",
+    "x-mailforge-op": "notes"
+   }
+  },
+  "/api/v1/openapi.json": {
+   "get": {
+    "operationId": "openapi",
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "This API's OpenAPI document (needs a valid key).",
+    "x-mailforge-capability": "implicit",
+    "x-mailforge-op": ""
+   }
+  },
+  "/api/v1/outbox": {
+   "get": {
+    "operationId": "outbox",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Most rows to return.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Drafts waiting for a person to review and send (read only).",
+    "x-mailforge-capability": "read_body",
+    "x-mailforge-op": "outbox"
+   }
+  },
+  "/api/v1/search": {
+   "get": {
+    "operationId": "search",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Search text (from:, tag:, has:attachment, before:, after:).",
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Most rows to return.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Full-text search in a mailbox.",
+    "x-mailforge-capability": "search",
+    "x-mailforge-op": "search"
+   }
+  },
+  "/api/v1/sent/{id}": {
+   "get": {
+    "operationId": "sent",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "One message a person sent (read only).",
+    "x-mailforge-capability": "read_body",
+    "x-mailforge-op": "sent"
+   }
+  },
+  "/api/v1/settings/summary": {
+   "get": {
+    "operationId": "config_summary",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Settings summary (no secrets).",
+    "x-mailforge-capability": "read_settings",
+    "x-mailforge-op": "config-summary"
+   }
+  },
+  "/api/v1/status": {
+   "get": {
+    "operationId": "status",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Counts and state for the mailbox's site.",
+    "x-mailforge-capability": "read_list",
+    "x-mailforge-op": "status"
+   }
+  },
+  "/api/v1/trash": {
+   "get": {
+    "operationId": "trash_queue",
+    "parameters": [
+     {
+      "description": "Mailbox name. Optional when the agent holds one mailbox, or with site.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Site id: picks the agent's mailbox on that site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Most rows to return.",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Mail waiting in MailForge Trash.",
+    "x-mailforge-capability": "read_list",
+    "x-mailforge-op": "trash-queue"
+   }
+  }
+ }
+}

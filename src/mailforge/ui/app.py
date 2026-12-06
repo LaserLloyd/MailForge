@@ -684,6 +684,10 @@ def build_app(
     _STORE = store
 
     _install_host_guard(_PORT)
+    from ..api import mount_api
+
+    # The agent API at /api/v1 (Bearer agent keys only; no route sends mail).
+    mount_api(nicegui_app, store, settings, _PORT)
     _install_theme_files()
     _register_health(store)
     pwa.register_routes(nicegui_app)

@@ -184,6 +184,8 @@ def cmd_run(args) -> int:
     (home / MARKER).write_text("scratch home; safe to delete\n", encoding="utf-8")
     os.environ["MAILFORGE_HOME"] = str(home)  # before mailforge is imported
     os.environ["MAILFORGE_NO_LISTENERS"] = "0"
+    if args.allowed_host:  # extra Host names the UI answers (a reverse-proxy shape)
+        os.environ["MAILFORGE_UI_ALLOWED_HOSTS"] = ",".join(args.allowed_host)
     sys.path.insert(0, str(REPO / "src"))
     sys.path.insert(0, str(REPO / "tests"))
 
@@ -221,7 +223,8 @@ def cmd_run(args) -> int:
     for folder, raw in fixture_messages():
         imap.add_message(folder, raw)
     imap.start()
-    sink = SmtpSink(log_path=home / "smtp-sink.jsonl").start()
+    sink = SmtpSink(log_path=home / "smtp-sink.jsonl",
+                    connections_log=home / "smtp-connections.log").start()
     model = _model_server()
     ui_port = args.ui_port or _free_port()
 
@@ -255,11 +258,14 @@ def cmd_run(args) -> int:
         "pid": os.getpid(), "home": str(home),
         "ui_url": f"http://127.0.0.1:{ui_port}", "ui_port": ui_port,
         "launcher_key_file": str(home / "data" / "private" / "ui_launcher_key"),
-        "api_base": f"http://127.0.0.1:{ui_port}/healthz",
+        "api_base": f"http://127.0.0.1:{ui_port}/api/v1",
+        "health_url": f"http://127.0.0.1:{ui_port}/healthz",
+        "allowed_hosts": list(args.allowed_host or []),
         "imap_host": "127.0.0.1", "imap_port": imap.port, "imap_tls": "implicit, self-signed",
         "imap_cert": str(cert), "mailbox_user": MAILBOX_USER, "mailbox_password": MAILBOX_PASSWORD,
         "smtp_host": "127.0.0.1", "smtp_port": sink.port, "smtp_starttls": False,
-        "sink_log": str(home / "smtp-sink.jsonl"), "imap_log": str(home / "imap-commands.log"),
+        "sink_log": str(home / "smtp-sink.jsonl"),
+        "sink_connections_log": str(home / "smtp-connections.log"), "imap_log": str(home / "imap-commands.log"),
         "model_url": model.url, "mailbox_added": bool(settings.imap_accounts),
     }
     (home / "scratch.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
@@ -290,11 +296,13 @@ def _summary(info: dict) -> str:
         f"  UI           {info['ui_url']}   (sign in: run  scripts/scratch-instance.py url "
         f"--home {info['home']})",
         f"  launcher key {info['launcher_key_file']}",
-        f"  API base     {info['api_base']}   (health; the UI is the app)",
+        f"  API base     {info['api_base']}   (agent keys: MAILFORGE_HOME={info['home']} "
+        "mailforge agents add ...)",
         f"  mailbox      {info['mailbox_user']} / {info['mailbox_password']}   "
         f"IMAP 127.0.0.1:{info['imap_port']} (TLS, self-signed)   "
         f"SMTP 127.0.0.1:{info['smtp_port']} (no TLS)",
         f"  sink log     {info['sink_log']}   (one JSON line per message 'sent')",
+        f"  sink conns   {info.get('sink_connections_log', '')}   (one line per SMTP connection)",
         f"  IMAP log     {info['imap_log']}",
         f"  service log  {info['home']}/instance.log",
         f"  home         {info['home']}   (stop: scripts/scratch-instance.py stop --home ...)",
@@ -322,6 +330,8 @@ def cmd_start(args) -> int:
         argv.append("--no-mailbox")
     if keep:
         argv.append("--keep")
+    for name in args.allowed_host or []:
+        argv += ["--allowed-host", name]
     # A clean environment for the service: nothing from a calling test run (NiceGUI
     # switches itself into test mode when it sees pytest's variables), and no home
     # of the caller's own.
@@ -394,6 +404,9 @@ def main(argv=None) -> int:
                     help="leave the mailbox out (add it in Settings: host/port/user below)")
     ap.add_argument("--keep", action="store_true",
                     help="start/run: reuse the existing scratch home instead of wiping it")
+    ap.add_argument("--allowed-host", action="append", default=[], metavar="HOST[:PORT]",
+                    help="start/run: an extra Host name the UI answers, as behind a reverse "
+                         "proxy (repeat); the agent API refuses it")
     args = ap.parse_args(argv)
     return {"start": cmd_start, "run": cmd_run, "stop": cmd_stop,
             "url": cmd_url, "status": cmd_status}[args.verb](args)
