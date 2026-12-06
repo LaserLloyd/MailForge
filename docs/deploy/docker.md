@@ -10,12 +10,12 @@ git clone https://github.com/LaserLloyd/MailForge.git && cd MailForge          #
 cp deploy/compose/.env.example deploy/compose/.env && chmod 0600 deploy/compose/.env
 $EDITOR deploy/compose/.env        # set MAILFORGE_KEYRING_PASSWORD_FILE (see "Credentials"; a quick test can set MAILFORGE_KEYRING_PASSWORD)
 docker compose -f deploy/compose/compose.yml up -d
-docker compose -f deploy/compose/compose.yml logs app | grep "MailForge UI"    # the one-shot login URL
+docker compose -f deploy/compose/compose.yml exec app mailforge open --no-browser   # prints the login URL (it is never written to the log)
 ```
 
-Open the printed `http://127.0.0.1:8090/?token=...` URL once; the token is
+Open the printed `http://127.0.0.1:8090/launch?k=...` URL; the key is
 swapped for a signed session cookie. If you changed `HOST_PORT`, use that port
-in the URL. Lost the URL (the token is single-use)?
+in the URL. Need a fresh link?
 
 ```bash
 docker compose -f deploy/compose/compose.yml exec app mailforge open --no-browser   # prints a fresh login URL
@@ -164,8 +164,8 @@ Without the CLI: an empty file `RESET_LOGIN` in the volume root (`/data/RESET_LO
 is consumed once at the next start, deleted before anything is reset, and wipes the credential store and
 rotates the UI keys (`unlock` / `ui` in the file limit it to one of the two). Create it with
 `$F exec app sh -c ': > /data/RESET_LOGIN' && $F restart app`, or on a stopped service with
-`$F run --rm app sh -c ': > /data/RESET_LOGIN'`. The container log shows one `RESET_LOGIN consumed` line and the new
-one-shot login URL. There is no environment-variable form on purpose: it would replay on every restart.
+`$F run --rm app sh -c ': > /data/RESET_LOGIN'`. The container log shows one `RESET_LOGIN consumed` line; get the new
+login URL with `mailforge open --no-browser`. There is no environment-variable form on purpose: it would replay on every restart.
 
 ## Health
 

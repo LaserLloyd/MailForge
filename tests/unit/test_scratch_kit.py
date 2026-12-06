@@ -122,6 +122,10 @@ def test_scratch_instance_starts(tmp_path):
         url = subprocess.run([*base, "url", "--home", str(home)], capture_output=True,
                              text=True, timeout=30).stdout.strip()
         assert url.startswith(info["ui_url"] + "/launch?k=")
+        # the service log never holds a sign-in token (defect 1 of 0.9.0.dev1)
+        log = (home / "instance.log").read_text(encoding="utf-8")
+        assert "token=" not in log and "?k=" not in log
+        assert "mailforge open" in log
     finally:
         stop = subprocess.run([*base, "stop", "--home", str(home)], capture_output=True,
                               text=True, timeout=30)

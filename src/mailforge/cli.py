@@ -547,8 +547,8 @@ def token_show() -> None:
     _announce()
     typer.echo(recovery.current_launch_url())
     typer.secho(
-        "Binds 127.0.0.1 only; the server retires the key after each login. In Docker the "
-        "one-shot login URL is in the container log.",
+        "Binds 127.0.0.1 only; the server retires the key after each login. In Docker run "
+        "this with 'docker compose exec app mailforge token show'.",
         err=True,
         fg="bright_black",
     )

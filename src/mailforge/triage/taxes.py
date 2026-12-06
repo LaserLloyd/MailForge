@@ -23,7 +23,19 @@ TAX_VIEW_TAGS = ("receipt", "payment", "tax", "statement", "invoice")
 COUNTED_TAGS = ("receipt", "payment")
 UNVERIFIED_NOTE = "Amounts are read from the mail text and are not verified."
 CSV_HEADER = ["date", "vendor", "amount", "currency", "tag", "confidence", "mailbox", "subject",
-              "message_id"]
+              "message_id", "status"]
+
+
+def row_status(tag: str) -> str:
+    """paid / unpaid / not a payment: what the CSV says about a row's money.
+
+    Only receipts and payments are added into the totals; a bill still to pay
+    ("invoice") is marked unpaid so a row outside the total is never mistaken for one
+    inside it; a tax form or statement restates money and is neither.
+    """
+    if tag in COUNTED_TAGS:
+        return "paid"
+    return "unpaid" if tag == "invoice" else "not a payment"
 
 
 @dataclass
@@ -127,7 +139,8 @@ def to_csv(year: TaxYear) -> str:
     w.writerow(CSV_HEADER)
     for r in year.rows:
         w.writerow([r.date, _safe_cell(r.vendor), r.amount, r.currency, r.tag,
-                    f"{r.confidence:.2f}", r.mailbox, _safe_cell(r.subject), r.message_id])
+                    f"{r.confidence:.2f}", r.mailbox, _safe_cell(r.subject), r.message_id,
+                    row_status(r.tag)])
     w.writerow([])
     w.writerow(["# " + UNVERIFIED_NOTE])
     for cur, total in sorted(year.totals.items()):

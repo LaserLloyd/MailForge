@@ -74,8 +74,8 @@ mailforge token rotate           # new launcher key + cookie secret; restart `ma
 ```
 
 `token show` prints a secret that logs a browser in: do not paste it anywhere shared.
-Everything binds `127.0.0.1` unless you set `MAILFORGE_UI_HOST`. The server also prints a one-shot
-`http://127.0.0.1:PORT/?token=...` URL at every start (in Docker: `docker compose logs app | grep "MailForge UI"`).
+Everything binds `127.0.0.1` unless you set `MAILFORGE_UI_HOST`. The server's log never contains a sign-in token: get a link with `mailforge open --no-browser`
+(in Docker: `docker compose exec app mailforge open --no-browser`).
 
 ### Sign in with a PIN or password
 
@@ -139,7 +139,7 @@ read -rs NEW_MAILBOX_PW      # hidden prompt: keeps it out of shell history
 printf '%s\n' "$NEW_MAILBOX_PW" | $F exec -T app mailforge users passwd <name> --password-stdin
 $F exec app mailforge token show                              # container-internal launcher URL (use the published port)
 $F exec app sh -c ': > /data/RESET_LOGIN' && $F restart app   # the sentinel form: credential store + UI keys
-$F logs app | grep -E "RESET_LOGIN|MailForge UI"              # what was done, and the new one-shot login URL
+$F logs app | grep RESET_LOGIN                                  # what was done; then `mailforge open --no-browser` for a new login URL
 ```
 
 The new store is created under whatever `MAILFORGE_KEYRING_PASSWORD` (or `_FILE`) is set when the

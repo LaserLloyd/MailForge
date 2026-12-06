@@ -1415,6 +1415,9 @@ def render(
                 new = fresh.get(mid) == "new"
                 dot.classes(replace="mf-dot" + ("" if new else " mf-dot--off"))
         with workspace:
+            # Rows that stay (the All view) must not stay ticked, and the bar
+            # must not keep saying "2 selected" after the action it was for.
+            _clear_selection()
             if leaving:
                 _dismiss_now(set(leaving), notice, action_id)
             else:
@@ -1460,6 +1463,9 @@ def render(
             else:
                 raise ValueError(f"unsupported bulk action: {action}")
             _audit_bulk(action, message_ids, changed)
+            # Done: the ticks and the "N selected" bar go now, in every view,
+            # not at the reload that follows a read/unread.
+            _clear_selection()
             if action in {"archive", "trash", "restore"}:
                 # The rows left this view: drop them now instead of reloading.
                 _dismiss(message_ids, notice)

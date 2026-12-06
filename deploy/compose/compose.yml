@@ -3,7 +3,7 @@
 #   cp deploy/compose/.env.example deploy/compose/.env && chmod 0600 deploy/compose/.env
 #   $EDITOR deploy/compose/.env                      # set MAILFORGE_KEYRING_PASSWORD_FILE (or, quick test, MAILFORGE_KEYRING_PASSWORD)
 #   docker compose -f deploy/compose/compose.yml up -d
-#   docker compose -f deploy/compose/compose.yml logs app | grep "MailForge UI"   # one-shot login URL
+#   docker compose -f deploy/compose/compose.yml exec app mailforge open --no-browser   # login URL
 #
 # First-time setup of a real mailbox (interactive; credentials go to the
 # encrypted store in the data volume, never into the image or the compose file):

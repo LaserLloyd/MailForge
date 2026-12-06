@@ -33,12 +33,15 @@ from . import pwa
 
 log = logging.getLogger(__name__)
 
-# (key, label, material icon, route) — order = sidebar order.
+# (key, label, material icon, route) — order = the DEFAULT sidebar order; the owner's
+# own order (ui/nav_order.py) wins. The mail pages use the keys new / later / done.
 NAV: list[tuple[str, str, str, str]] = [
-    ("mail", "Inbox", "inbox", "/"),
+    ("dashboard", "Dashboard", "dashboard", "/dashboard"),
+    ("new", "New", "mark_email_unread", "/mail?filter=new"),
+    ("later", "Later", "schedule", "/mail?filter=later"),
+    ("done", "Done", "task_alt", "/mail?filter=done"),
     ("saved", "Saved", "bookmark", "/mail?filter=archived"),
     ("taxes", "Taxes", "receipt_long", "/taxes"),
-    ("dashboard", "Dashboard", "dashboard", "/dashboard"),
     ("drafts", "AI Review", "auto_awesome", "/drafts"),
     ("spam", "Spam", "gpp_maybe", "/spam"),
     ("compose", "Compose", "edit", "/compose"),
@@ -167,6 +170,8 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
   padding: 0 12px;
 }
 .bb-nav-btn:hover { background: var(--surface-3); color: var(--text-primary); }
+.bb-nav-drop { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.bb-nav-arrange-btn { font-size: 12px; opacity: .8; }
 .bb-nav-btn--active {
   background: var(--accent-subtle);
   border-color: var(--accent);
@@ -943,6 +948,80 @@ def _sign_out() -> None:
     sign_out_current_browser()
 
 
+def _nav_menu(active: str, store: object | None) -> None:
+    """The menu in the owner's order, with drag and the no-drag "Arrange" mode."""
+    from . import nav_order as NO
+
+    by_key = {e[0]: e for e in NAV}
+    active = "new" if active in ("mail", "inbox") else active
+    state = {"arranging": False, "drag": None}
+
+    @ui.refreshable
+    def _menu() -> None:
+        keys = NO.load_order(store, NAV)
+
+        def _apply(new: list[str]) -> None:
+            NO.save_order(store, new)
+            _menu.refresh()
+
+        if state["arranging"]:
+            for i, key in enumerate(keys):
+                _k, label, icon, _route = by_key[key]
+                with ui.row().classes("w-full items-center no-wrap bb-nav-arrange").style(
+                    "gap: 2px"
+                ):
+                    ui.icon(icon).style("color: var(--text-secondary)")
+                    ui.label(label).classes("col").style("font-weight: 600")
+                    up = ui.button(
+                        icon="arrow_upward", on_click=lambda k=key: _apply(NO.move(keys, k, -1))
+                    ).props(f'flat round dense aria-label="Move {label} up"')
+                    down = ui.button(
+                        icon="arrow_downward", on_click=lambda k=key: _apply(NO.move(keys, k, 1))
+                    ).props(f'flat round dense aria-label="Move {label} down"')
+                    if i == 0:
+                        up.props("disable")
+                    if i == len(keys) - 1:
+                        down.props("disable")
+            with ui.row().classes("w-full no-wrap").style("gap: 6px; margin-top: 4px"):
+                ui.button(
+                    "Reset order", icon="restart_alt",
+                    on_click=lambda: (NO.reset_order(store), _menu.refresh()),
+                ).props("flat no-caps dense")
+                ui.button(
+                    "Done", icon="check",
+                    on_click=lambda: (state.update(arranging=False), _menu.refresh()),
+                ).props("unelevated no-caps dense color=primary")
+            return
+
+        def _drop(target: str) -> None:
+            dragged = state["drag"]
+            state["drag"] = None
+            if dragged:
+                _apply(NO.move_to(keys, dragged, target))
+
+        for key in keys:
+            _k, label, icon, route = by_key[key]
+            btn = (
+                ui.button(label, icon=icon, on_click=lambda r=route: ui.navigate.to(r))
+                .props("flat no-caps dense draggable=true")
+                .classes("bb-nav-btn")
+            )
+            if key == active:
+                btn.classes(add="bb-nav-btn--active")
+            btn.on("dragstart", lambda k=key: state.update(drag=k))
+            btn.on("dragover.prevent", js_handler="(e) => e.currentTarget.classList.add('bb-nav-drop')")
+            btn.on("dragleave", js_handler="(e) => e.currentTarget.classList.remove('bb-nav-drop')")
+            btn.on("drop.prevent", lambda k=key: _drop(k))
+        ui.button(
+            "Arrange menu", icon="swap_vert",
+            on_click=lambda: (state.update(arranging=True), _menu.refresh()),
+        ).props('flat no-caps dense aria-label="Arrange the menu: reorder items"').classes(
+            "bb-nav-btn bb-nav-arrange-btn"
+        )
+
+    _menu()
+
+
 @contextmanager
 def shell(
     active: str,
@@ -965,14 +1044,7 @@ def shell(
             ui.element("div").style(
                 "height:1px;width:100%;background:var(--border-strong)"
             )
-            for key, label, icon, route in NAV:
-                btn = (
-                    ui.button(label, icon=icon, on_click=lambda r=route: ui.navigate.to(r))
-                    .props("flat no-caps dense")
-                    .classes("bb-nav-btn")
-                )
-                if key == active:
-                    btn.classes(add="bb-nav-btn--active")
+            _nav_menu(active, store)
             ui.element("div").style(
                 "height:1px;width:100%;background:var(--border-strong);margin-top:6px"
             )

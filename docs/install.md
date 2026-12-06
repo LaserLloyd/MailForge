@@ -45,7 +45,7 @@ Then look around with fictional data (no mailbox, nothing sent), and set up your
 mailforge demo                 # throwaway demo UI; Ctrl+C removes it
 mailforge setup-wizard         # stores credentials in Windows Credential Manager
 mailforge llm-check            # is the LLM server reachable, are the model ids served?
-mailforge serve                # prints http://127.0.0.1:<port>/?token=... ; open it
+mailforge serve                # then, in another terminal: mailforge open
 ```
 
 | Pros | Cons |
@@ -69,7 +69,7 @@ $pw = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')     # a 
 (Get-Content deploy\compose\.env) -replace '^MAILFORGE_KEYRING_PASSWORD=.*', "MAILFORGE_KEYRING_PASSWORD=$pw" | Set-Content -Encoding ascii deploy\compose\.env   # quick test only; see docs/deploy/docker.md for the _FILE form
 docker compose -f deploy/compose/compose.yml up -d
 docker compose -f deploy/compose/compose.yml ps                                    # STATUS: healthy
-docker compose -f deploy/compose/compose.yml logs app | Select-String "MailForge UI"   # open the printed http://127.0.0.1:8090/?token=... URL
+docker compose -f deploy/compose/compose.yml exec app mailforge open --no-browser   # open the printed http://127.0.0.1:8090/launch?k=... URL
 ```
 
 `MAILFORGE_KEYRING_PASSWORD` (the quick-test variable above) unlocks the encrypted file that holds your mailbox passwords. It cannot be recovered: copy the value from
@@ -126,7 +126,7 @@ Then look around with fictional data (no mailbox, nothing sent), and set up your
 mailforge demo --no-browser    # throwaway demo UI; prints a login URL; Ctrl+C removes it
 mailforge setup-wizard         # stores credentials in your OS keyring
 mailforge llm-check            # is the LLM server reachable, are the model ids served?
-mailforge serve                # prints http://127.0.0.1:<port>/?token=... ; open it
+mailforge serve                # then, in another terminal: mailforge open
 ```
 
 On a desktop session the credentials go to the Secret Service keyring. On a headless server there is none, so MailForge falls back to an encrypted
@@ -177,7 +177,7 @@ cp deploy/compose/.env.example deploy/compose/.env && chmod 0600 deploy/compose/
 sed -i "s|^MAILFORGE_KEYRING_PASSWORD=.*|MAILFORGE_KEYRING_PASSWORD=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')|" deploy/compose/.env   # quick test only; see docs/deploy/docker.md for the _FILE form
 docker compose -f deploy/compose/compose.yml up -d
 docker compose -f deploy/compose/compose.yml ps                              # STATUS: healthy
-docker compose -f deploy/compose/compose.yml logs app | grep "MailForge UI"  # open the printed http://127.0.0.1:8090/?token=... URL
+docker compose -f deploy/compose/compose.yml exec app mailforge open --no-browser   # open the printed http://127.0.0.1:8090/launch?k=... URL
 ```
 
 `MAILFORGE_KEYRING_PASSWORD_FILE` (recommended: a Docker secret, see [`docs/deploy/docker.md`](deploy/docker.md#credentials)) or `MAILFORGE_KEYRING_PASSWORD` (quick test only) unlocks the encrypted file that holds your mailbox passwords. It cannot be recovered: copy the value into your password manager now. The plain variable is visible in `docker inspect` and `docker compose config`, which is why the file form is recommended. Then add your mailbox:
@@ -289,7 +289,7 @@ docker compose -f deploy/compose/compose.yml exec app mailforge health
 docker compose -f deploy/compose/compose.yml run --rm -p 127.0.0.1:8091:8091 -e MAILFORGE_UI_PORT=8091 app demo --no-browser    # demo, no mailbox
 ```
 
-Then open the `http://127.0.0.1:<port>/?token=…` URL it prints: the token is one-shot and upgrades to a signed session cookie. Review each draft and
+Then run `mailforge open`: it signs your browser in with a local key that upgrades to a signed session cookie. Review each draft and
 **Approve / Edit / Reject**. Only Approve (or Edit → Approve) sends.
 
 ### Optional capability tiers

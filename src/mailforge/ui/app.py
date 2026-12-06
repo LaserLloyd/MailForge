@@ -3,8 +3,9 @@
 Security properties (invariants §0.7 / §11 checklist):
   * Binds ``127.0.0.1`` only, on a RANDOM high port persisted on first run
     (``paths.runtime_file('ui_port')``) and reused thereafter.
-  * Prints the launch URL with a ONE-SHOT ``?token=...`` to stdout; the first
-    valid hit swaps it for a SIGNED session cookie (NiceGUI ``app.storage.user``
+  * Never prints or logs the sign-in token. ``mailforge open --no-browser`` (or
+    ``mailforge token show``) prints a sign-in URL to the terminal only; the first
+    valid hit swaps the key for a SIGNED session cookie (NiceGUI ``app.storage.user``
     backed by a generated ``storage_secret``). Later requests use the cookie.
   * Middleware REJECTS any request whose ``Host`` header != ``127.0.0.1:PORT``.
   * ``ui.run(..., show=False)``.
@@ -284,9 +285,8 @@ def _denied() -> None:
         ui.icon("lock", size="42px").style("color: var(--danger-text)")
         ui.label("Access denied").classes("text-h5").style("font-weight:700")
         ui.label(
-            "Open the URL printed to the console (it carries a one-shot launch "
-            "token), or use the app-drawer launcher. The token upgrades to a "
-            "signed session cookie on first use."
+            "Run 'mailforge open' (or use the app-drawer launcher) to sign in. "
+            "In Docker: 'docker compose exec app mailforge open --no-browser'."
         ).style("color: var(--text-secondary); max-width: 420px; text-align: center")
 
 
@@ -434,18 +434,26 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         message_id: str = "",
         account: str = "",
         q: str = "",
-        filter: str = "new",
+        filter: str = "",
         tag: str = "",
         page: str = "",
         sort: str = "",
         token: str | None = None,
     ) -> None:
-        # Home = what is New since you last looked (owner request): the mail
-        # list on its New tab. The old dashboard lives at /dashboard.
+        # The app opens on the FIRST item of the owner's menu order (Dashboard by
+        # default; see nav_order). A link with a view in it (a message, a search, a
+        # filter) is a deep link and shows that view as before.
         if not _gate(token):
             _denied()
             return
-        with theme.shell("mail", "Inbox", bridge, store, max_width=1500):
+        if not (message_id or account or q or filter or tag or page or sort):
+            from . import nav_order
+
+            landing = nav_order.landing_route(store, theme.NAV)
+            if landing != "/mail?filter=new":
+                ui.navigate.to(landing)
+                return
+        with theme.shell("new", "Inbox", bridge, store, max_width=1500):
             mail_page.render(
                 store, settings, bridge,
                 message_id=_int_or_none(message_id), account=account, q=q,
@@ -501,8 +509,9 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
             _denied()
             return
         saved = filter in {"archived", "saved"}
+        active = "saved" if saved else filter if filter in {"later", "done"} else "new"
         with theme.shell(
-            "saved" if saved else "mail", "Saved" if saved else "Inbox",
+            active, "Saved" if saved else "Inbox",
             bridge, store, max_width=1500,
         ):
             mail_page.render(
@@ -849,12 +858,21 @@ def run_ui(
 
     Binds ``127.0.0.1`` only (unless ``MAILFORGE_UI_HOST`` says otherwise, for
     containers), on the persisted random high port (or ``MAILFORGE_UI_PORT``),
-    prints the one-shot launch URL to stdout, and runs with ``show=False``.
+    says how to get a sign-in link (never the token itself), and runs with
+    ``show=False``.
     """
     host = host or ui_host()
     cfg = build_app(store, settings, bridge, host=host, port=port)
-    print(f"MailForge UI: {cfg['url']}", flush=True)
-    log.info("UI listening on %s:%s (token in URL above)", cfg["host"], cfg["port"])
+    # The sign-in token is a credential: it must not reach stdout or the journal.
+    # ``mailforge open --no-browser`` prints a fresh sign-in URL to a terminal only.
+    shown = f"http://{_display_host(host)}:{cfg['port']}/"
+    print(
+        f"MailForge UI is up at {shown}  "
+        "(sign-in link: run 'mailforge open --no-browser'; in Docker: "
+        "'docker compose exec app mailforge open --no-browser')",
+        flush=True,
+    )
+    log.info("UI listening on %s:%s", cfg["host"], cfg["port"])
     ui.run(
         host=host,
         port=cfg["port"],

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from nicegui import ui
 
 from ..mail.markdown import markdown_to_safe_html
@@ -18,8 +20,31 @@ def safe_markdown(
     )
 
 
+# ``[label](url)`` / ``![alt](url)`` as stored by the HTML converter. The address may
+# hold spaces (a sloppy href) and an optional "title"; it ends at the first ")".
+_MD_LINK = re.compile(r"!?\[([^\]\n]*)\]\(([^)\n]*)\)")
+_TITLE = re.compile(r"\s+\"[^\"]*\"\s*$")
+
+
+def plain_display(text: str) -> str:
+    """Text for the Plain view: ``[label](url)`` reads ``label (url)``.
+
+    The destination stays visible (the label alone can hide where a link goes)
+    and nothing is clickable here; Markdown punctuation never shows up.
+    """
+
+    def _one(m: re.Match[str]) -> str:
+        label = m.group(1).strip()
+        url = _TITLE.sub("", m.group(2)).strip().strip("<>").strip()
+        if not url:
+            return label
+        return url if not label or label == url else f"{label} ({url})"
+
+    return _MD_LINK.sub(_one, text or "")
+
+
 def plain_text(text: str, *, classes: str = "w-full") -> ui.label:
-    return ui.label(text or "").classes(classes).style(
+    return ui.label(plain_display(text)).classes(classes).style(
         "white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; "
         "line-height: 1.62; color: var(--text-primary)"
     )
