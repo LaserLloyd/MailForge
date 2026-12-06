@@ -47,6 +47,8 @@ The full list of routes is the OpenAPI document at `/api/v1/openapi.json`
 | `Host` must be `127.0.0.1:<port>` or `localhost:<port>`; the peer must be this machine; `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Via` and VPN identity headers are refused (403 `remote_refused`). | A reverse proxy (or a VPN's serve feature) in front of the UI connects from 127.0.0.1; it must not expose the API. The UI's extra allowed host names are refused here. |
 | `[api] allow_remote = true` in `config.toml` lifts the three checks of the row above (not the others). | Agents on other machines, by the owner's choice. |
 
+With `allow_remote` the key travels in clear text unless TLS is in front of the API (a reverse proxy or a VPN that encrypts the hop); the API itself speaks plain HTTP. Failed-key throttling then applies to remote callers too: failing keys are counted per key id and for the whole API and answer 429 `locked_out` for 60 s, while a valid key is always checked and passes.
+
 ### Which mailbox
 
 - Routes on one message (`/messages/{id}/...`) or one draft (`/drafts/{id}`) act on
