@@ -402,7 +402,7 @@ def test_draft_ready_target_and_counts(tmp_path):
     d = _with_draft(store, ids["ask_en"], "DRAFT")
     _with_draft(store, ids["ask_jp"], "SENT")
     _with_draft(store, ids["friend"], "BLOCKED")
-    assert mail_page.draft_open_target(store, ids["ask_en"]) == f"/detail/{d}"
+    assert mail_page.draft_open_target(store, ids["ask_en"]) == f"/mail/{ids['ask_en']}?draft=open"
     assert mail_page.draft_open_target(store, ids["ask_jp"]) is None
     assert mail_page.draft_open_target(store, ids["friend"]) is None
     assert mail_page.draft_open_target(store, ids["invoice"]) is None

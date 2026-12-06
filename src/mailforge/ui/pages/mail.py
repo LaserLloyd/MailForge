@@ -19,6 +19,8 @@ from .. import markdown as markdown_ui
 from .. import presend, theme
 from ...db.triage_store import DRAFT_READY_STATES
 from . import assistant
+from . import detail as detail_page
+from ...signatures import append_signature, signature_for
 
 log = logging.getLogger(__name__)
 
@@ -526,6 +528,7 @@ def _message_reader(
     on_dismiss: Callable[[list[int], str], None] | None = None,
     nav_buttons: dict[str, Any] | None = None,
     on_quick: Callable[[list[int], Any], None] | None = None,
+    open_draft: bool = False,
 ) -> None:
     """The reading pane. ``filters`` is the list view the user came from, so
     archive/trash/mark-unread return there instead of to the unfiltered
@@ -580,8 +583,12 @@ def _message_reader(
     def _current_body() -> str:
         return str(_value(working, "body", "") or "")
 
+    self_url = (
+        f"/mail/{int(message_id)}" if full_page else _message_url(int(message_id), **filters)
+    )
+
     def _apply_body(_body: str, draft_id: int) -> None:
-        ui.navigate.to(f"/detail/{draft_id}")
+        ui.navigate.to(self_url)
 
     ai_drawer = assistant.render_drawer(
         store,
@@ -936,20 +943,62 @@ def _message_reader(
 
     _attachments_card(store, message_id, bool(_value(msg, "has_attachments", 0)))
 
-    if working is not None:
-        with ui.card().classes("w-full bb-card").style("padding: 11px"):
-            with ui.row().classes("w-full items-center"):
-                ui.icon("edit_note", size="20px").style("color: var(--text-link)")
-                ui.label("A response draft already exists.").style("color: var(--text-secondary)")
-                ui.space()
-                theme.state_badge(str(_value(working, "state", "DRAFT")))
-                ui.button(
-                    "Review draft",
-                    on_click=lambda: ui.navigate.to(f"/detail/{int(_value(working, 'id'))}"),
-                ).props("flat dense no-caps color=primary")
+    editable_draft = (
+        working is not None
+        and str(_value(working, "state", "") or "").upper() in detail_page.EDITABLE
+    )
+    editor_box = ui.column().classes("w-full").style("gap: 8px").props("data-testid=reader-editor")
+
+    def _show_editor() -> None:
+        editor_box.clear()
+        with editor_box:
+            detail_page.render(
+                store, settings, int(_value(working, "id")), bridge,
+                embedded=True, back_url=self_url,
+            )
+
+    if editable_draft:
+        agent = presend.agent_label(_value(working, "author"))
+        mine = (not agent) or bool(_value(working, "human_opened_at", None))
+        if open_draft or mine:
+            _show_editor()
+        else:
+            # An agent's draft stays the agent's until the owner opens it: reading
+            # the mail alone does not stop the agent from improving the draft.
+            with editor_box, ui.card().classes("w-full bb-card").style("padding: 11px"):
+                with ui.row().classes("w-full items-center"):
+                    ui.icon("edit_note", size="20px").style("color: var(--text-link)")
+                    ui.label(f"Draft ready, written by {agent}.").style(
+                        "color: var(--text-secondary)"
+                    )
+                    ui.space()
+                    ui.button("Open draft", on_click=_show_editor).props(
+                        "unelevated dense no-caps color=primary data-testid=reader-open-draft"
+                    )
+    elif working is not None and str(_value(working, "state", "") or "").upper() == "SENT":
+        with ui.row().classes("w-full items-center").style("gap: 8px"):
+            ui.icon("check_circle", size="20px").style("color: var(--text-secondary)")
+            ui.label("You replied to this mail.").style("color: var(--text-secondary)")
+
+    def _reply() -> None:
+        if editable_draft:
+            _show_editor()
+            return
+        try:
+            did = start_reply_draft(store, settings, msg)
+        except Exception as e:  # noqa: BLE001
+            log.exception("could not start a reply")
+            ui.notify(f"Could not start a reply: {e}", type="negative")
+            return
+        if did is None:
+            ui.notify("This mail cannot be replied to from here.", type="warning")
+            return
+        ui.navigate.to(self_url)
 
     with ui.row().classes("w-full bb-sticky-actions bb-toolbar"):
-        if quarantined or screening_withheld:
+        if editable_draft:
+            ai_btn = None
+        elif quarantined or screening_withheld:
             ai_btn = ui.button("AI draft", icon="auto_awesome").props(
                 "outline no-caps color=primary disable"
             )
@@ -959,15 +1008,9 @@ def _message_reader(
             ui.button("AI draft", icon="auto_awesome", on_click=ai_drawer.show).props(
                 "outline no-caps color=primary"
             )
-        reply_btn = ui.button(
-            "Reply",
-            icon="reply",
-            on_click=lambda: ui.navigate.to(
-                reply_compose_url(
-                    reply_to, reply_subject, account=reply_account, reply_to=message_id
-                )
-            ),
-        ).props("unelevated no-caps color=primary")
+        reply_btn = ui.button("Reply", icon="reply", on_click=_reply).props(
+            "unelevated no-caps color=primary data-testid=reader-reply"
+        ).mark("reader-reply")
         template_btn = ui.button(
             "Reply with template",
             icon="content_copy",
@@ -1102,7 +1145,7 @@ def render(
 
     # ---- toolbar: compose, search, mailbox
     with ui.row().classes("w-full items-center bb-toolbar bb-mail-filters"):
-        ui.button("Compose", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
+        ui.button("New mail", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
             "unelevated no-caps color=primary"
         )
         search = (
@@ -2147,13 +2190,56 @@ def _empty_pane() -> None:
 
 
 def draft_open_target(store: Any, message_id: int) -> str | None:
-    """Where the "Draft ready" chip leads: the editor of the mail's ready draft,
-    or None (no ready draft): then the mail opens as usual."""
+    """Where the "Draft ready" chip leads: the mail's own page with its draft
+    open in the editor, or None (no ready draft): then the mail opens as usual."""
     try:
         draft = store.ready_draft_for(int(message_id))
     except Exception:  # noqa: BLE001
         return None
-    return f"/detail/{int(draft['id'])}" if draft is not None else None
+    return f"/mail/{int(message_id)}?draft=open" if draft is not None else None
+
+
+def start_reply_draft(store: Any, settings: object, msg: Any) -> int | None:
+    """The draft a person's Reply opens in the editor: the mail's open draft if it
+    has one, else a new one addressed to the sender, signed, with the mail quoted.
+
+    The draft belongs to the mail (so the send path checks the source mail,
+    threads the reply and binds the recipient) and has no author: it is the
+    owner's own text. Nothing is sent from here.
+    """
+    from .compose import quoted_reply_body
+
+    mid = int(_value(msg, "id"))
+    existing = store.latest_draft_for_message(mid)
+    if existing is not None and str(existing["state"] or "").upper() in detail_page.EDITABLE:
+        return int(existing["id"])
+    recipient = str(_value(msg, "from_addr") or "").strip()
+    if not recipient or "@" not in recipient:
+        return None
+    if bool(_value(msg, "quarantined", 0)) or not ai_may_read(
+        _value(msg, "screening_status", "UNSCREENED")
+    ):
+        return None
+    subject = theme.clean_subject(_value(msg, "subject"))
+    subject = subject if subject.lower().startswith("re:") else f"Re: {subject}"
+    account = store.account_username(_value(msg, "account_id")) or ""
+    body = quoted_reply_body(
+        str(_value(msg, "from_name") or recipient),
+        _value(msg, "received_at"),
+        str(_value(msg, "sanitized_text", "") or ""),
+    )
+    body = append_signature(body, signature_for(settings, account) if account else "")
+    return int(
+        store.create_draft(
+            message_id=mid,
+            thread_id=str(_value(msg, "thread_id") or f"reply:{mid}"),
+            recipient=recipient,
+            subject=subject,
+            body=body,
+            state="DRAFT",
+            sender_addr=account or None,
+        )
+    )
 
 
 def render_detail(
@@ -2161,5 +2247,9 @@ def render_detail(
     settings: object,
     message_id: int,
     bridge: object | None = None,
+    *,
+    open_draft: bool = False,
 ) -> None:
-    _message_reader(store, settings, message_id, bridge, full_page=True)
+    _message_reader(
+        store, settings, message_id, bridge, full_page=True, open_draft=open_draft
+    )

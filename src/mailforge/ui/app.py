@@ -558,13 +558,10 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         if not _gate(token):
             _denied()
             return
-        if draft == "open":  # the "Draft ready" chip: straight into the draft when there is one
-            target = mail_page.draft_open_target(store, message_id)
-            if target:
-                ui.navigate.to(target)
-                return
         with theme.shell("mail", "Message", bridge, store, max_width=1120):
-            mail_page.render_detail(store, settings, message_id, bridge)
+            mail_page.render_detail(
+                store, settings, message_id, bridge, open_draft=(draft == "open")
+            )
 
     @ui.page("/outbox")
     def _outbox(view: str = "all", page: str = "", token: str | None = None) -> None:

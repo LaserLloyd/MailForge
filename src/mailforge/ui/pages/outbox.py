@@ -395,7 +395,7 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
             if state == "STAGED":
                 ui.label(
                     "Nothing has been transmitted. To send it, open the draft and use "
-                    "Approve & Send there — the same approval you use today."
+                    "Send... there: the same confirm you use today."
                 ).style("font-size: 12.5px; color: var(--warning-text)")
                 draft_id = _value(row, "draft_id")
                 if draft_id is not None:

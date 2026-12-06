@@ -77,7 +77,7 @@ async def test_draft_ready_chip_opens_editor(tmp_path):
                  if isinstance(e, ui.link) and "mf-chip--draft" in e.classes]
         assert len(ready) == 1  # only the mail with a ready draft
         assert ready[0]._props["href"] == f"/mail/{ids['ask_en']}?draft=open"
-    assert mail_page.draft_open_target(store, ids["ask_en"]) == f"/detail/{draft}"  # and that link lands in the editor
+    assert mail_page.draft_open_target(store, ids["ask_en"]) == f"/mail/{ids['ask_en']}?draft=open"  # and that link lands in the editor
     store.close()
 
 

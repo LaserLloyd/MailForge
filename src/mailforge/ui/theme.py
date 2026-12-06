@@ -1086,7 +1086,7 @@ def shell(
         )
         ui.label(title).classes("text-h6").style("font-weight:700")
         ui.space()
-        ui.label("human approval — nothing sends without you").classes(
+        ui.label("human approval: nothing sends without you").classes(
             "text-caption bb-header-note"
         ).style("color: var(--text-secondary)")
         _outbox_widget(store)

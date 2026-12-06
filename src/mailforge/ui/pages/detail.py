@@ -243,8 +243,8 @@ def _do_send(
     )
 
 
-def _bubble_meta(text: str) -> None:
-    ui.label(text).style("font-size: 11.5px; color: var(--text-tertiary)")
+def _bubble_meta(text: str) -> Any:
+    return ui.label(text).style("font-size: 11.5px; color: var(--text-tertiary)")
 
 
 def _restore_retryable_after_send_failure(
@@ -282,10 +282,15 @@ def approve_and_transmit(
     recipient: str,
     flags: dict[str, Any],
     overridden: list[presend.Check],
+    expect_hash: str | None = None,
 ) -> int | None:
     """Approve and send one draft. Everything in here happens BEFORE or DURING
     the transmit, so any failure means "not sent" and the draft may go back to
-    Pending. Marking it SENT is :func:`mark_sent`, which runs after, apart."""
+    Pending. Marking it SENT is :func:`mark_sent`, which runs after, apart.
+
+    ``expect_hash`` = the fingerprint of the text the Send confirm showed: the
+    text sent must be exactly it."""
+    presend.check_body_hash(body, expect_hash)
     draft_id = int(draft["id"])
     with _inflight_lock:
         if draft_id in _inflight:
@@ -413,8 +418,15 @@ def render(
     settings: object,
     draft_id: int,
     bridge: object | None = None,
+    *,
+    embedded: bool = False,
+    back_url: str = "/drafts",
 ) -> None:
-    """Render the detail/approval page for one draft (spec §5, §9)."""
+    """Render the draft editor (spec §5, §9).
+
+    ``embedded`` = inside the reader of the mail it answers: the original mail,
+    the title row and the thread list are the reader's own, so only the editor
+    is drawn. ``back_url`` is where a send, a discard or Back leads."""
     draft = None
     try:
         draft = store.get_draft(int(draft_id))  # type: ignore[attr-defined]
@@ -425,9 +437,7 @@ def render(
         with ui.column().classes("w-full items-center q-pa-xl").style("gap: 8px"):
             ui.icon("search_off", size="40px").style("color: var(--text-tertiary)")
             ui.label(f"Draft {draft_id} not found.").classes("text-h6")
-            ui.button("Back to AI Review", on_click=lambda: ui.navigate.to("/drafts")).props(
-                "flat"
-            )
+            ui.button("Back", on_click=lambda: ui.navigate.to(back_url)).props("flat")
         return
 
     # The owner has the draft open in the editor: no agent may change it from now on.
@@ -443,23 +453,27 @@ def render(
         is_external = True
 
     # Mutable per-render state.
+    author_name = presend.agent_label(_value(draft, "author"))
     state: dict[str, Any] = {
         "body": draft["body"] or "",
         "draft_state": str(draft["state"] or "").upper(),
+        "loaded": str(draft["body"] or "").strip(),
+        "orig_edited": bool(int(_value(draft, "human_edited", 0) or 0)),
     }
 
     # --- header row -----------------------------------------------------------
-    with ui.row().classes("w-full items-center bb-toolbar").style("gap: 10px"):
-        ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to("/drafts")).props(
-            "flat round dense"
-        ).classes("bb-nav-btn")
-        theme.subject_label(
-            draft["subject"], full=True,
-            style="font-size: 1.25rem; font-weight: 700; line-height: 1.4",
-        )
-        theme.state_badge(draft["state"] or "")
-        ui.space()
-        _bubble_meta(f"draft #{draft['id']}")
+    if not embedded:
+        with ui.row().classes("w-full items-center bb-toolbar").style("gap: 10px"):
+            ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to(back_url)).props(
+                "flat round dense"
+            ).classes("bb-nav-btn")
+            theme.subject_label(
+                draft["subject"], full=True,
+                style="font-size: 1.25rem; font-weight: 700; line-height: 1.4",
+            )
+            theme.state_badge(draft["state"] or "")
+            ui.space()
+            _bubble_meta(f"draft #{draft['id']}")
 
     # --- original email (inbound bubble) --------------------------------------
     orig = None
@@ -495,52 +509,55 @@ def render(
     def _has_text(text: str) -> bool:
         return bool(swap_signature(str(text or ""), reply_sig, "").strip())
 
-    with ui.row().classes("w-full no-wrap").style("gap: 10px"):
-        ui.icon("mail", size="26px").style("color: var(--text-secondary); margin-top: 6px")
-        with ui.column().classes("col").style("gap: 4px; min-width: 0"):
-            if orig is not None:
-                _bubble_meta(
-                    f"{orig['from_name'] or ''} <{orig['from_addr'] or ''}>"
-                    f"  ·  {orig['received_at'] or ''}"
-                )
-                with ui.element("div").classes("bb-bubble bb-bubble--bot w-full"):
-                    ui.label(
-                        "Embedded links are disabled. For account or security actions, "
-                        "open the provider's known site directly."
-                    ).style("font-size: 11px; color: var(--text-tertiary)")
-                    links_ui.body_with_links(
-                        store,
-                        int(orig["id"]),
-                        orig["sanitized_text"] or "",
-                        screening_status=orig["screening_status"],
-                        quarantined=orig["quarantined"],
-                        render_plain=lambda: markdown_ui.plain_text(
-                            orig["sanitized_text"] or ""
-                        ),
+    if not embedded:
+        with ui.row().classes("w-full no-wrap").style("gap: 10px"):
+            ui.icon("mail", size="26px").style("color: var(--text-secondary); margin-top: 6px")
+            with ui.column().classes("col").style("gap: 4px; min-width: 0"):
+                if orig is not None:
+                    _bubble_meta(
+                        f"{orig['from_name'] or ''} <{orig['from_addr'] or ''}>"
+                        f"  ·  {orig['received_at'] or ''}"
                     )
-            else:
-                with ui.element("div").classes("bb-bubble bb-bubble--bot w-full"):
-                    ui.label("Original message unavailable.").style(
-                        "color: var(--text-secondary)"
-                    )
+                    with ui.element("div").classes("bb-bubble bb-bubble--bot w-full"):
+                        ui.label(
+                            "Embedded links are disabled. For account or security actions, "
+                            "open the provider's known site directly."
+                        ).style("font-size: 11px; color: var(--text-tertiary)")
+                        links_ui.body_with_links(
+                            store,
+                            int(orig["id"]),
+                            orig["sanitized_text"] or "",
+                            screening_status=orig["screening_status"],
+                            quarantined=orig["quarantined"],
+                            render_plain=lambda: markdown_ui.plain_text(
+                                orig["sanitized_text"] or ""
+                            ),
+                        )
+                else:
+                    with ui.element("div").classes("bb-bubble bb-bubble--bot w-full"):
+                        ui.label("Original message unavailable.").style(
+                            "color: var(--text-secondary)"
+                        )
+
 
     # --- provenance (collapsed) ------------------------------------------------
     try:
         thread = store.thread_messages(draft["thread_id"])  # type: ignore[attr-defined]
     except Exception:
         thread = []
-    with ui.expansion(
-        f"Provenance — agent saw {len(thread)} email(s) in this thread", icon="visibility"
-    ).classes("w-full bb-card"):
-        if thread:
-            for m in thread:
-                marker = "  ← this email" if m["id"] == message_id else ""
-                ui.label(
-                    f"{m['received_at'] or '?'}  ·  {m['from_addr'] or '?'}  ·  "
-                    f"{m['subject'] or ''}{marker}"
-                ).classes("bb-mono").style("font-size: 12.5px")
-        else:
-            ui.label("No thread history recorded.").style("color: var(--text-secondary)")
+    if not embedded:
+        with ui.expansion(
+            f"Provenance: agent saw {len(thread)} email(s) in this thread", icon="visibility"
+        ).classes("w-full bb-card"):
+            if thread:
+                for m in thread:
+                    marker = "  ← this email" if m["id"] == message_id else ""
+                    ui.label(
+                        f"{m['received_at'] or '?'}  ·  {m['from_addr'] or '?'}  ·  "
+                        f"{m['subject'] or ''}{marker}"
+                    ).classes("bb-mono").style("font-size: 12.5px")
+            else:
+                ui.label("No thread history recorded.").style("color: var(--text-secondary)")
 
     # --- guardrail flags ---------------------------------------------------------
     flags_raw = draft["guardrail_flags"]
@@ -549,7 +566,7 @@ def render(
     except Exception:
         flags = {"_raw": flags_raw}
     fired = _any_guard_fired(flags)
-    title = "Guardrail flags" + (" — ATTENTION" if fired else " — all clear")
+    title = "Guardrail flags" + (": needs attention" if fired else ": all clear")
     with ui.expansion(title, icon="shield", value=fired).classes("w-full bb-card"):
         if flags:
             ui.code(json.dumps(flags, indent=2, default=str)).classes("w-full")
@@ -595,7 +612,12 @@ def render(
     # --- drafted reply (outbound bubble, editable) -------------------------------
     with ui.row().classes("w-full no-wrap justify-end").style("gap: 10px"):
         with ui.column().classes("col items-end").style("gap: 4px; min-width: 0"):
-            _bubble_meta("drafted reply — edit freely; edits are re-guardrailed")
+            _bubble_meta("drafted reply: edit freely; edits are checked again")
+            if author_name:
+                _bubble_meta(
+                    f"Written by {author_name}"
+                    + ("" if not state["orig_edited"] else ", edited by you")
+                ).props("data-testid=editor-author")
             with ui.element("div").classes("bb-bubble bb-bubble--user w-full"):
                 with ui.tabs(value="write").props("dense no-caps") as draft_tabs:
                     ui.tab("write", label="Write")
@@ -722,7 +744,7 @@ def render(
         if not report.passed:
             _audit(store, "guardrail", "block", draft["id"], {"reasons": report.reasons})
             with guard_box:
-                ui.label("Guardrails blocked this version — not sent.").style(
+                ui.label("The checks blocked this version. Nothing was sent.").style(
                     "color: var(--danger-text); font-weight: 700"
                 )
                 for reason in report.reasons:
@@ -748,7 +770,7 @@ def render(
             _refuse_if_stale(EDITABLE)
             return
         state["draft_state"] = new_state
-        ui.notify("Draft saved; guardrails passed. Nothing was sent.", type="positive")
+        ui.notify("Draft saved; checks passed. Nothing was sent.", type="positive")
         _sync_buttons()
 
     def _participants() -> set[str]:
@@ -770,6 +792,21 @@ def render(
         body = str(state["body"] or "").strip()
         people = _participants()
         seen: dict[str, Any] = {"flags": {}}
+        edited = state["orig_edited"] or body != state["loaded"]
+        if edited and body != state["loaded"] and author_name:
+            try:  # remember that a person changed an agent's text
+                store.mark_draft_human_edited(int(draft["id"]))  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                log.exception("could not record the owner's edit")
+        info = presend.make_confirm_info(
+            store,
+            recipients=recipient,
+            subject=str(draft["subject"] or ""),
+            body=body,
+            participants=people,
+            author=_value(draft, "author"),
+            edited_by_you=edited,
+        )
 
         def _collect() -> list[presend.Check]:
             ev = presend.evaluate(
@@ -794,6 +831,7 @@ def render(
             return await run.io_bound(
                 approve_and_transmit,
                 store, settings, draft, body, recipient, seen["flags"], overridden,
+                info.body_hash,
             )
 
         def _persist(_record_id: Any) -> None:
@@ -806,6 +844,8 @@ def render(
 
         result = await presend.confirm(
             title="Send this reply?",
+            info=info,
+            body_now=lambda: str(state["body"] or "").strip(),
             facts=[
                 ("From", source_identity),
                 ("To", recipient),
@@ -829,7 +869,7 @@ def render(
         if result.sent and not presend.stay_on_page(result):
             # Let the "sent" toast be read; a navigate right away wipes it.
             presend.safe_ui(
-                client, ui.timer, 2.6, lambda: ui.navigate.to("/drafts"), once=True
+                client, ui.timer, 2.6, lambda: ui.navigate.to(back_url), once=True
             )
         else:
             # Failed, or sent with a warning that must stay on screen (the
@@ -845,8 +885,8 @@ def render(
                 return
             _audit(store, "user", "block", draft["id"], {"action": "reject"})
             state["draft_state"] = "REJECTED"
-            ui.notify("Rejected (audit only).", type="info")
-            ui.timer(1.2, lambda: ui.navigate.to("/drafts"), once=True)
+            ui.notify("Draft discarded.", type="info")
+            ui.timer(1.2, lambda: ui.navigate.to(back_url), once=True)
         except Exception as e:
             log.exception("reject failed")
             ui.notify(f"Reject failed: {e}", type="negative")
@@ -854,25 +894,25 @@ def render(
     # --- action bar -----------------------------------------------------------------
     if state["draft_state"] == "DEFERRED_NO_LLM":
         ui.label(
-            "AI drafting was deferred and this body is empty. Use AI Revise or write and Save "
-            "Changes before approval; an empty draft can never send."
+            "AI drafting was deferred and this body is empty. Use Redraft or write and save "
+            "the draft first; an empty draft can never send."
         ).style("font-size: 12px; color: var(--warning-text)")
 
     with ui.row().classes(
-        "w-full justify-end q-mt-sm bb-toolbar bb-sticky-actions"
+        "w-full justify-end q-mt-sm bb-toolbar" + ("" if embedded else " bb-sticky-actions")
     ).style("gap: 10px"):
         if ai_drawer is not None:
-            ui.button("AI Revise", icon="auto_awesome", on_click=ai_drawer.show).props(
+            ui.button("Redraft", icon="auto_awesome", on_click=ai_drawer.show).props(
                 "outline no-caps color=primary"
             )
-        reject_btn = ui.button("Reject", icon="close", on_click=_reject).props(
-            "outline color=negative"
+        reject_btn = ui.button("Discard draft", icon="close", on_click=_reject).props(
+            "outline no-caps color=negative data-testid=editor-discard"
         )
-        save_btn = ui.button("Save Changes", icon="shield", on_click=_save_changes).props(
-            "outline no-caps color=primary"
+        save_btn = ui.button("Save draft", icon="shield", on_click=_save_changes).props(
+            "outline no-caps color=primary data-testid=editor-save"
         )
         approve_btn = ui.button(
-            "Approve & Send", icon="send", on_click=_approve_and_send
-        ).props("unelevated no-caps color=positive")
+            "Send...", icon="send", on_click=_approve_and_send
+        ).props("unelevated no-caps color=positive data-testid=editor-send")
 
     _sync_buttons()

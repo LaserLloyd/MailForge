@@ -244,8 +244,11 @@ def send_manual(
     in_reply_to: str | None,
     flags: dict[str, Any],
     overridden: list[presend.Check],
+    expect_hash: str | None = None,
 ) -> int | None:
-    """Everything up to and including the transmit; any failure means not sent."""
+    """Everything up to and including the transmit; any failure means not sent.
+    ``expect_hash`` = fingerprint of the text the Send confirm showed."""
+    presend.check_body_hash(body, expect_hash)
     with _inflight_lock:
         if draft_id in _inflight:
             raise RuntimeError("This email is already being sent, so nothing was sent twice.")
@@ -334,7 +337,7 @@ def render(
     """
     usernames = _account_usernames(settings)
     if not usernames:
-        ui.label("No mailbox configured — finish setup first.").style("color: var(--danger-text)")
+        ui.label("No mailbox configured. Finish setup first.").style("color: var(--danger-text)")
         return
 
     replied: Any = None
@@ -429,7 +432,7 @@ def render(
         ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to("/mail")).props(
             "flat round dense"
         )
-        ui.label("Compose" if state["id"] is None else "Edit saved draft").style(
+        ui.label("New mail" if state["id"] is None else "Edit saved draft").style(
             "font-weight: 800; font-size: 18px"
         )
         if state["id"] is not None:
@@ -628,6 +631,13 @@ def render(
             client = ui.context.client  # captured before any await: the page may be gone later
             frm, to_addr, subject_v, body_v = _values()
             seen: dict[str, Any] = {"flags": {}}
+            info = presend.make_confirm_info(
+                store,
+                recipients=to_addr,
+                subject=subject_v,
+                body=body_v,
+                participants=[str(_value(replied, "from_addr", "") or "")] if replied is not None else (),
+            )
 
             def _collect() -> list[presend.Check]:
                 ev = evaluate_compose(
@@ -643,6 +653,7 @@ def render(
                 return await run.io_bound(
                     send_manual, store, settings, state["id"], frm, to_addr, subject_v,
                     body_v, state.get("in_reply_to"), seen["flags"], overridden,
+                    info.body_hash,
                 )
 
             def _persist(_record_id: Any) -> None:
@@ -657,6 +668,8 @@ def render(
 
             result = await presend.confirm(
                 title="Send this email?",
+                info=info,
+                body_now=lambda: str(body_in.value or "").strip(),
                 facts=[
                     ("From", frm),
                     ("To", to_addr or "(nobody yet)"),
@@ -683,8 +696,8 @@ def render(
             ui.button("Save Draft", icon="save", on_click=_save).props(
                 "outline no-caps color=primary"
             )
-            ui.button("Send", icon="send", on_click=_confirm).props(
-                "unelevated no-caps color=primary"
+            ui.button("Send...", icon="send", on_click=_confirm).props(
+                "unelevated no-caps color=primary data-testid=editor-send"
             )
 
     @ui.refreshable

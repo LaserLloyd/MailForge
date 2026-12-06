@@ -646,6 +646,126 @@ def notify_result(client: Any, result: SendResult, *, sent_text: str, failed_pre
 
 
 # --------------------------------------------------------------------------- #
+# What the Send confirm shows (pure, no UI)
+# --------------------------------------------------------------------------- #
+PREVIEW_LINES = 6
+PREVIEW_CHARS = 500
+
+
+def body_digest(body: str) -> str:
+    """Fingerprint of the exact text. The confirm shows it, and the send path
+    refuses to transmit text whose fingerprint differs (no swap after review)."""
+    import hashlib
+
+    return hashlib.sha256(str(body or "").encode("utf-8")).hexdigest()
+
+
+def preview_text(body: str, lines: int = PREVIEW_LINES, chars: int = PREVIEW_CHARS) -> str:
+    """The first lines of the body, for the confirm (cut with an ellipsis)."""
+    text = str(body or "").strip()
+    head = "\n".join(text.splitlines()[:lines])
+    cut = len(head) < len(text) or len(head) > chars
+    return head[:chars].rstrip() + (" ..." if cut else "")
+
+
+def agent_label(author: str | None) -> str:
+    """``agent:mailreader`` -> ``mailreader``; a human draft -> ``""``."""
+    a = str(author or "").strip()
+    return a.split(":", 1)[1].strip() if a.startswith("agent:") and ":" in a else (
+        a if a and a != "human" else ""
+    )
+
+
+def first_time_recipients(
+    store: Any, addrs: Iterable[str], participants: Iterable[str] = ()
+) -> list[str]:
+    """Addresses never written to before: no SENT record to them and not someone
+    who wrote in this thread (the same test as the ``first_contact`` check)."""
+    people = {p.lower() for p in participants}
+    out: list[str] = []
+    for a in addrs:
+        if a.lower() in people:
+            continue
+        try:
+            known = bool(store.has_sent_to(a))
+        except Exception:  # noqa: BLE001
+            known = False
+        if not known:
+            out.append(a)
+    return out
+
+
+@dataclass(frozen=True)
+class ConfirmInfo:
+    """Everything the Send confirm shows about the message, fixed when it opens."""
+
+    recipients: tuple[str, ...]
+    first_time: frozenset[str]
+    subject: str
+    body: str
+    body_hash: str
+    preview: str
+    agent: str = ""  # who wrote the draft, "" for the owner
+    edited_by_you: bool = True
+    needs_read_tick: bool = False
+
+
+def make_confirm_info(
+    store: Any,
+    *,
+    recipients: str,
+    subject: str,
+    body: str,
+    participants: Iterable[str] = (),
+    author: str | None = None,
+    edited_by_you: bool = True,
+) -> ConfirmInfo:
+    addrs = split_recipients(recipients)
+    first = first_time_recipients(store, addrs, participants)
+    agent = agent_label(author)
+    return ConfirmInfo(
+        recipients=tuple(addrs),
+        first_time=frozenset(a.lower() for a in first),
+        subject=subject,
+        body=body,
+        body_hash=body_digest(body),
+        preview=preview_text(body),
+        agent=agent,
+        edited_by_you=bool(edited_by_you),
+        # An agent's text to someone the owner never wrote to is the way a
+        # message could carry data out unread: it needs one more tick.
+        needs_read_tick=bool(agent and first),
+    )
+
+
+def send_enabled(
+    info: ConfirmInfo | None,
+    checks: Iterable[Check],
+    *,
+    ack: bool,
+    read_tick: bool,
+    sending: bool = False,
+) -> bool:
+    """Whether "Send now" may be pressed (the dialog and its tests share this)."""
+    checks = list(checks)
+    if sending or hard_failures(checks):
+        return False
+    if warnings(checks) and not ack:
+        return False
+    if info is not None and info.needs_read_tick and not read_tick:
+        return False
+    return True
+
+
+def check_body_hash(body: str, expected: str | None) -> None:
+    """Raise when the text about to go out is not the text the owner confirmed."""
+    if expected is not None and body_digest(body) != expected:
+        raise PermissionError(
+            "Send blocked: the text changed after you confirmed it. Nothing was sent."
+        )
+
+
+# --------------------------------------------------------------------------- #
 # The dialog
 # --------------------------------------------------------------------------- #
 async def confirm(
@@ -658,6 +778,8 @@ async def confirm(
     on_failed: Callable[[Exception], None] | None = None,
     store: Any = None,
     flight_key: str | None = None,
+    info: ConfirmInfo | None = None,
+    body_now: Callable[[], str] | None = None,
 ) -> SendResult | None:
     """Show the checks, let the owner decide, and send. ``None`` = not sent
     (cancelled, or the checks changed and the owner must look again).
@@ -677,6 +799,7 @@ async def confirm(
             client, title=title, facts=facts, collect=collect, transmit=transmit,
             persist=persist, on_failed=on_failed, store=store,
             flight_keys=[f"page:{page_id}"] + ([flight_key] if flight_key else []),
+            info=info, body_now=body_now,
         )
     finally:
         end_dialog(page_id)
@@ -693,6 +816,8 @@ async def _confirm_dialog(
     on_failed: Callable[[Exception], None] | None,
     store: Any,
     flight_keys: list[str],
+    info: ConfirmInfo | None = None,
+    body_now: Callable[[], str] | None = None,
 ) -> SendResult | None:
     loop = asyncio.get_running_loop()
     done: asyncio.Future = loop.create_future()
@@ -707,8 +832,28 @@ async def _confirm_dialog(
         "gap: 10px; width: min(580px, 92vw); max-width: 92vw"
     ):
         ui.label(title).style("font-weight: 800; font-size: 16px")
+        if info is not None and info.agent:
+            with ui.column().classes("w-full").style(
+                "gap: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, #f3f3f3)"
+            ).props("data-testid=presend-agent"):
+                ui.label(f"Written by {info.agent}").style("font-size: 13.5px; font-weight: 700")
+                if not info.edited_by_you:
+                    ui.label("Not edited by you.").style(
+                        "font-size: 12.5px; color: var(--text-secondary)"
+                    )
         with ui.column().classes("w-full").style("gap: 2px"):
             for caption, text in facts:
+                if caption == "To" and info is not None and info.recipients:
+                    for addr in info.recipients:
+                        with ui.row().classes("items-center no-wrap").style("gap: 8px"):
+                            ui.label(f"To: {addr}").style(
+                                "font-size: 16px; font-weight: 800; overflow-wrap: anywhere"
+                            ).props("data-testid=presend-recipient")
+                            if addr.lower() in info.first_time:
+                                ui.badge("first time", color="warning").props(
+                                    "data-testid=presend-first-time"
+                                )
+                    continue
                 if caption == "To":  # the recipient is the one fact to get right
                     ui.label(f"To: {text}").style(
                         "font-size: 16px; font-weight: 800; overflow-wrap: anywhere"
@@ -717,15 +862,24 @@ async def _confirm_dialog(
                 ui.label(f"{caption}: {text}").style(
                     "font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere"
                 )
+        if info is not None:
+            ui.label(info.preview or "(empty)").style(
+                "white-space: pre-wrap; font-size: 13px; padding: 8px 10px; width: 100%; "
+                "border-left: 3px solid var(--border, #bbb); overflow-wrap: anywhere"
+            ).props(f"data-testid=presend-body data-body-hash={info.body_hash}")
         box = ui.column().classes("w-full").style("gap: 6px").props("data-testid=presend-checks")
         ack = ui.checkbox("I've read these warnings").props("data-testid=presend-ack")
+        read_tick = ui.checkbox("I have read this draft").props("data-testid=presend-read-tick")
+        read_tick.set_visibility(bool(info is not None and info.needs_read_tick))
         with ui.row().classes("w-full justify-end").style("gap: 8px"):
-            back_btn = ui.button("Cancel", on_click=lambda: _finish(None)).props(
-                "flat no-caps data-testid=presend-back"
-            )
-            send_btn = ui.button("Send", icon="send", on_click=lambda: _on_send()).props(
-                "unelevated no-caps color=primary data-testid=presend-send"
-            )
+            back_btn = ui.button(
+                "Back to editing" if info is not None else "Cancel",
+                on_click=lambda: _finish(None),
+            ).props("flat no-caps data-testid=presend-back")
+            send_btn = ui.button(
+                "Send now" if info is not None else "Send", icon="send",
+                on_click=lambda: _on_send(),
+            ).props("unelevated no-caps color=primary data-testid=presend-send")
 
     def _render() -> None:
         checks: list[Check] = st["checks"]
@@ -790,15 +944,22 @@ async def _confirm_dialog(
         checking = st["phase"] == "checking"
         ack.set_visibility(bool(soft) and not hard and not checking)
         send_btn.set_visibility(not hard and not checking)
-        send_btn.set_text(
-            "Sending…" if sending else ("Send anyway" if soft else "Send")
+        base = "Send now" if info is not None else "Send"
+        send_btn.set_text("Sending…" if sending else (f"{base} anyway" if soft else base))
+        send_btn.set_enabled(
+            send_enabled(info, checks, ack=bool(ack.value), read_tick=bool(read_tick.value),
+                         sending=sending)
         )
-        send_btn.set_enabled(not sending and (not soft or bool(ack.value)))
-        back_btn.set_text("Cancel" if (not soft and not hard) else "Go back and edit")
+        if info is not None:
+            back_btn.set_text("Back to editing")
+        else:
+            back_btn.set_text("Cancel" if (not soft and not hard) else "Go back and edit")
         back_btn.set_enabled(not sending)
         ack.set_enabled(not sending)
+        read_tick.set_enabled(not sending)
 
     ack.on_value_change(lambda _e: _render())
+    read_tick.on_value_change(lambda _e: _render())
 
     async def _on_send() -> None:
         if st["phase"] != "review":
@@ -815,6 +976,14 @@ async def _confirm_dialog(
                 _render()
 
     async def _send_once() -> None:
+        if info is not None and body_now is not None and body_digest(body_now()) != info.body_hash:
+            st.update(notice="The text changed since this window opened. Nothing was sent. "
+                      "Go back to editing and press Send again.")
+            return
+        if info is not None and not send_enabled(
+            info, st["checks"], ack=bool(ack.value), read_tick=bool(read_tick.value)
+        ):
+            return
         try:
             fresh = await run.io_bound(collect)
         except Exception as e:  # noqa: BLE001
@@ -831,6 +1000,8 @@ async def _confirm_dialog(
             return
         soft = warnings(fresh)
         if hard_failures(fresh) or (soft and not ack.value):
+            return
+        if info is not None and info.needs_read_tick and not read_tick.value:
             return
         if not claim_flight(flight_keys):
             st.update(notice="This is already being sent. Nothing was sent twice.")
