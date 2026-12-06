@@ -336,6 +336,7 @@ async def test_reply_disabled_with_reason_on_withheld_mail(tmp_path):
         btn = user.find(marker="reader-reply").elements.pop()
         assert "disable" in btn._props
         await user.should_see("Use New mail")
+        assert any("Use New mail" in t for t in _labels(user))
     store.close()
 
 
@@ -381,4 +382,67 @@ async def test_first_contact_note_shown_for_a_stranger(tmp_path):
         await user.open("/")
         await user.should_see("Send...")
         assert any("haven't emailed this address" in t for t in _labels(user))
+    store.close()
+
+
+async def test_saving_an_agent_draft_records_the_owners_edit(tmp_path):
+    store, mid, did = _setup(tmp_path, author="agent:mailreader")
+    settings = Settings(imap_accounts=[])
+
+    def root():
+        mail_page.render_detail(store, settings, mid, None, open_draft=True)
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        from nicegui import events
+
+        area = next(e for e in user.find(kind=ui.textarea).elements
+                    if any(l.type == "update:modelValue" for l in e._event_listeners.values()))
+        for lst in list(area._event_listeners.values()):
+            if lst.type == "update:modelValue":
+                events.handle_event(lst.handler, events.GenericEventArguments(
+                    sender=area, client=area.client, args="Sure, Friday works. And a change."))
+        await asyncio.sleep(0.3)
+        user.find(kind=ui.button, content="Save draft").click()
+        await asyncio.sleep(0.6)
+        assert store.get_draft(did)["body"].endswith("And a change.")
+        assert int(store.get_draft(did)["human_edited"]) == 1
+    store.close()
+
+
+async def test_next_new_mail_after_an_agent_send_is_the_owners_own(tmp_path, monkeypatch):
+    store, _ = build_store(tmp_path / "n.db", MAILS + EN_JA)
+    settings = _full_settings()
+    ctx = Ctx(store=store, settings=settings, agent_id="mailreader", key_id="k", mailbox="main",
+              site="main", account_username="me@example.com")
+    out = ops._compose(ctx, {"to": "stranger@new.example", "subject": "Hello",
+                             "body": "Hi, could you send the file? Thanks."})
+    sent: list = []
+    monkeypatch.setattr(compose, "_do_send", lambda *a, **k: sent.append(a[5]) or 1)
+
+    def root():
+        compose.render(store, settings, draft_id=out["draft_id"])
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        user.find(kind=ui.button, content="Send...").click()
+        await user.should_see("I have read this draft")
+        user.find(kind=ui.checkbox, content="I've read these warnings").click()
+        user.find(kind=ui.checkbox, content="I have read this draft").click()
+        await asyncio.sleep(0.2)
+        user.find(kind=ui.button, content="Send now").click()
+        for _ in range(40):
+            await asyncio.sleep(0.1)
+            if sent:
+                break
+        assert len(sent) == 1
+        await asyncio.sleep(0.5)
+        user.find(kind=ui.input, content="To").type("other@new.example")
+        user.find(kind=ui.input, content="Subject").type("Mine")
+        user.find(kind=ui.textarea).type("My own words to a stranger.")
+        await asyncio.sleep(0.3)
+        user.find(kind=ui.button, content="Send...").click()
+        await user.should_see("Send now")
+        await user.should_not_see("Written by mailreader")
+        await user.should_not_see("I have read this draft")
     store.close()

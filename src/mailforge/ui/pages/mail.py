@@ -1028,9 +1028,12 @@ def _message_reader(
         if quarantined or screening_withheld:
             reply_btn.props("disable")
             template_btn.props("disable")
-            with reply_btn:
-                ui.tooltip("Unavailable until quarantine/screening review is cleared. "
-                           "Use New mail to write to this address.").props("data-testid=reply-why")
+            ui.label(
+                "Reply is off until quarantine/screening review is cleared. "
+                "Use New mail to write to this address."
+            ).style("font-size: 12px; color: var(--text-secondary); align-self: center").props(
+                "data-testid=reply-why"
+            )
         if screening_status not in {"POTENTIAL_SPAM", "POTENTIAL_ISSUE"}:
             ui.button("Flag for review", icon="flag", on_click=review_dialog.open).props(
                 "flat no-caps"

@@ -458,8 +458,9 @@ def render(
         )
         if state["id"] is not None:
             theme.badge(f"DRAFT #{state['id']}", "accent")
+        author_lbl = None
         if presend.agent_label(state["author"]):
-            ui.label(f"Written by {presend.agent_label(state['author'])}").style(
+            author_lbl = ui.label(f"Written by {presend.agent_label(state['author'])}").style(
                 "font-size: 12.5px; font-weight: 700; color: var(--text-secondary)"
             ).props("data-testid=compose-author")
 
@@ -703,11 +704,14 @@ def render(
 
             def _persist(_record_id: Any) -> None:
                 sent_id = state["id"]
-                state.update({"id": None, "to": "", "subject": "", "body": ""})
+                state.update({"id": None, "to": "", "subject": "", "body": "",
+                              "author": None, "loaded": "", "edited": True})
                 mark_manual_sent(store, int(sent_id))
 
             def _reset_form() -> None:
                 to_in.value = subj_in.value = body_in.value = ""
+                if author_lbl is not None:
+                    author_lbl.set_visibility(False)
                 _saved_drafts.refresh()
                 _sent_history.refresh()
 

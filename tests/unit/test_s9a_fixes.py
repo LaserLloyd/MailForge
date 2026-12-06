@@ -68,14 +68,21 @@ def _fake_revise(monkeypatch, store):
     monkeypatch.setattr(ops.bc, "_async_action", fake)
 
 
-def test_revise_sets_author_on_an_unattributed_draft(mail, monkeypatch):
+def test_revise_labels_but_does_not_own_a_mailforge_draft(mail, monkeypatch):
     store, mid, did = mail
     assert not store.get_draft(did)["author"]
     _fake_revise(monkeypatch, store)
-    ops._revise(_ctx(store), {"draft_id": did, "feedback": "shorter"})
+    ctx = _ctx(store)
+    ops._revise(ctx, {"draft_id": did, "feedback": "shorter"})
     row = store.get_draft(did)
-    assert row["author"] == "agent:mailreader"
+    assert not row["author"]  # still MailForge's draft
     assert presend.agent_label(presend.draft_author(row)) == "mailreader"
+    # no edit or withdraw power was gained over it
+    with pytest.raises(ops.OpInputError):
+        ops._edit_draft(ctx, {"draft_id": did, "body": "mine now"})
+    with pytest.raises(ops.OpInputError):
+        ops._withdraw(ctx, {"draft_id": did})
+    assert store.get_draft(did)["state"] != "REJECTED"
 
 
 def test_draft_author_falls_back_to_flags(mail):

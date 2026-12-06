@@ -787,6 +787,12 @@ def render(
             _refuse_if_stale(EDITABLE)
             return
         state["draft_state"] = new_state
+        if author_name and str(state["body"] or "").strip() != state["loaded"]:
+            try:  # a person changed an agent's text
+                store.mark_draft_human_edited(int(draft["id"]))  # type: ignore[attr-defined]
+                state["orig_edited"] = True
+            except Exception:  # noqa: BLE001
+                log.exception("could not record the owner's edit")
         ui.notify("Draft saved; checks passed. Nothing was sent.", type="positive")
         _sync_buttons()
 
