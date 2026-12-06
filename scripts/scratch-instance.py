@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""A throwaway MailForge with a fake mailbox, for builders and testers.
+
+One command starts a complete, isolated instance:
+
+    uv run python scripts/scratch-instance.py start
+
+It runs the real service against a scratch home (never your own data) with:
+
+  * a fake IMAP server (implicit TLS on loopback, self-signed certificate that
+    this process trusts) holding a small synthetic mailbox, and
+  * a recording SMTP sink (nothing is delivered anywhere), and
+  * a fake model server answering the chat and model-list calls.
+
+The mailbox is already added (name ``scratch``). Nothing leaves the machine and
+no credential is real. Other verbs:
+
+    run     the same, in the foreground (Ctrl-C stops it)
+    stop    stop the instance started from --home
+    url     print the sign-in URL (a fresh one each time; it signs a browser in)
+    status  show what is running
+
+``--home DIR`` defaults to /var/tmp/mf-scratch. ``start`` wipes that home first
+(only a directory under /var/tmp, or one this script made, is ever wiped).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+DEFAULT_HOME = "/var/tmp/mf-scratch"
+MARKER = ".mailforge-scratch"
+MAILBOX_NAME = "scratch"
+MAILBOX_USER = "scratch@example.test"
+MAILBOX_PASSWORD = "scratch-password"  # scrub-check: allow (fake, local-only fixture)
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _home(arg: str) -> Path:
+    return Path(os.path.expanduser(arg)).resolve()
+
+
+def _state(home: Path) -> dict:
+    try:
+        return json.loads((home / "scratch.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _alive(pid: int | None) -> bool:
+    if not pid:
+        return False
+    try:
+        cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    return b"scratch-instance" in cmd
+
+
+def _may_wipe(home: Path) -> bool:
+    """Only a directory this script made, or a fresh /var/tmp/mf-* one, is ever deleted."""
+    if not home.exists() or (home / MARKER).exists():
+        return True
+    return str(home).startswith("/var/tmp/mf-") and not any(home.iterdir())
+
+
+# --- the fixture mailbox -----------------------------------------------------
+
+def fixture_messages(now: datetime | None = None) -> list[tuple[str, bytes]]:
+    """(folder, raw message) pairs: synthetic senders only, dates relative to now."""
+    sys.path.insert(0, str(REPO / "tests"))
+    from fakes.imap_fake import raw_mail
+
+    now = now or datetime.now(timezone.utc)
+    news_html = (REPO / "tests/fixtures/mail_html/newsletter.html").read_text(encoding="utf-8")
+
+    def d(days=0, minutes=0):
+        return now - timedelta(days=days, minutes=minutes)
+
+    me = MAILBOX_USER
+    out = [
+        ("INBOX", raw_mail(
+            subject="Weekly gardening tips", sender="Garden News <news@garden.example>", to=me,
+            html=news_html, html_only=True, msgid="<news-1@scratch.test>", date=d(2),
+            extra_headers=[("List-Unsubscribe", "<https://news.example.test/unsub>")])),
+        ("INBOX", raw_mail(
+            subject="Your order has shipped", sender="Shop <orders@shop.example>", to=me,
+            html=('<p>Your order shipped.</p><p>Track it here: <a href="https://shop.example.test/'
+                  'track/1 2">tracking page</a></p>'),
+            html_only=True, msgid="<ship-1@scratch.test>", date=d(0, 90))),
+        ("INBOX", raw_mail(
+            subject="Invoice INV-9", sender="Studio <accounts@studio.example>", to=me,
+            body="Please find invoice INV-9 attached.\nAmount due: $300.00\nDue date: 2027-01-15",
+            attachments=("INV-9.pdf",), msgid="<inv-9@scratch.test>", date=d(1))),
+        ("INBOX", raw_mail(
+            subject="Invoice INV-12", sender="Print Shop <billing@printshop.example>", to=me,
+            body="Invoice INV-12 for your order.\nAmount due: $120.00\nDue date: 2027-01-31",
+            attachments=("INV-12.pdf",), msgid="<inv-12@scratch.test>", date=d(3))),
+        ("INBOX", raw_mail(
+            subject="Your receipt #1234", sender="Example Coffee <receipts@coffee.example>",
+            to=me, body="Thanks for visiting.\nTotal: $12.50", msgid="<rcpt-1@scratch.test>",
+            date=d(3, 5))),
+        ("INBOX", raw_mail(
+            subject="Order confirmation H-77", sender="Hosting Co <billing@hosting.example>",
+            to=me, body="Your server plan is active.\nTotal charged: $30.00",
+            msgid="<rcpt-2@scratch.test>", date=d(40))),
+        ("INBOX", raw_mail(
+            subject="Your 2026 Form 1099-NEC", sender="Payer <tax@payer.example>", to=me,
+            body="Your tax form is ready to download.", msgid="<tax-1@scratch.test>",
+            date=d(20))),
+        ("INBOX", raw_mail(
+            subject="Lunch on Friday?", sender="Sam <sam@friend.example>", to=me,
+            body="Hi! Want to grab lunch near the station?", msgid="<friend-1@scratch.test>",
+            date=d(0, 30))),
+        ("INBOX", raw_mail(
+            subject="50% off receipt printers", sender="Deals <promo@deals.example>", to=me,
+            body="Shop now, limited time.", msgid="<promo-1@scratch.test>", date=d(1, 10),
+            extra_headers=[("List-Unsubscribe", "<https://deals.example.test/unsub>")])),
+        ("Sent", raw_mail(
+            subject="Re: Project plan", sender=me, to="sam@friend.example",
+            body="Sounds good, see you then.", msgid="<sent-1@scratch.test>", date=d(5))),
+    ]
+    return out
+
+
+# --- the instance ------------------------------------------------------------
+
+# One canned JSON object that satisfies every structured task (classify, draft,
+# recipient check); each task reads the keys it needs and ignores the rest.
+_MODEL_REPLY = json.dumps({
+    "category": "FYI", "priority": 1, "rationale": "scratch model: fixed answer",
+    "recipient": "sam@friend.example", "subject": "Re: scratch", "body": "Scratch draft.",
+    "email_address": "sam@friend.example", "sender_trusted": True})
+
+
+def _model_server():
+    sys.path.insert(0, str(REPO / "tests"))
+    from _fakesf import FakeStudioForge
+
+    sf = FakeStudioForge()
+    sf.route("GET", "/v1/models", 200, {"object": "list", "data": [{"id": "scratch-model"}]})
+    sf.route("POST", "/v1/chat/completions", 200, {
+        "id": "scratch", "object": "chat.completion", "model": "scratch-model",
+        "choices": [{"index": 0, "finish_reason": "stop", "message": {
+            "role": "assistant", "content": _MODEL_REPLY}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+    sf.route("POST", "/v1/embeddings", 200, {
+        "object": "list", "model": "scratch-model",
+        "data": [{"object": "embedding", "index": 0, "embedding": [0.0] * 768}]})
+    sf.__enter__()
+    return sf
+
+
+def cmd_run(args) -> int:
+    home = _home(args.home)
+    if home.exists() and not _may_wipe(home):
+        print(f"refusing to use {home}: not a scratch directory", file=sys.stderr)
+        return 2
+    home.mkdir(parents=True, exist_ok=True)
+    for sub in ("config", "data", "tls"):  # every run starts from the same fixture
+        shutil.rmtree(home / sub, ignore_errors=True)
+    (home / MARKER).write_text("scratch home; safe to delete\n", encoding="utf-8")
+    os.environ["MAILFORGE_HOME"] = str(home)  # before mailforge is imported
+    os.environ["MAILFORGE_NO_LISTENERS"] = "0"
+    sys.path.insert(0, str(REPO / "src"))
+    sys.path.insert(0, str(REPO / "tests"))
+
+    from fakes.imap_fake import FakeImap, make_self_signed
+    from fakes.smtp_sink import SmtpSink
+
+    cert, key = make_self_signed(home / "tls")
+    os.environ["SSL_CERT_FILE"] = str(cert)  # the real TLS check passes, for this process only
+
+    import keyring
+    import keyring.backend
+
+    class _Memory(keyring.backend.KeyringBackend):
+        priority = 1
+
+        def __init__(self):
+            self._d: dict = {}
+
+        def get_password(self, service, username):
+            return self._d.get((service, username))
+
+        def set_password(self, service, username, password):
+            self._d[(service, username)] = password
+
+        def delete_password(self, service, username):
+            self._d.pop((service, username), None)
+
+    keyring.set_keyring(_Memory())
+    from mailforge import secrets as secrets_mod
+
+    secrets_mod._fallback_configured = True
+
+    imap = FakeImap({MAILBOX_USER: MAILBOX_PASSWORD}, certfile=cert, keyfile=key)
+    imap.log_to(home / "imap-commands.log")
+    for folder, raw in fixture_messages():
+        imap.add_message(folder, raw)
+    imap.start()
+    sink = SmtpSink(log_path=home / "smtp-sink.jsonl").start()
+    model = _model_server()
+    ui_port = args.ui_port or _free_port()
+
+    from mailforge import accounts
+    from mailforge.config import load_settings
+
+    settings = load_settings()
+    settings.llm.lm_studio_host = f"127.0.0.1:{model._srv.server_address[1]}"
+    settings.llm.chat_model = "scratch-model"
+    settings.llm.embedding_model = "scratch-model"
+    if not args.no_mailbox and not settings.imap_accounts:
+        site = next(iter(settings.sites))
+        accounts.add_account(
+            settings, name=MAILBOX_NAME, username=MAILBOX_USER, site_id=site,
+            imap_host="127.0.0.1", imap_port=imap.port, imap_secret=MAILBOX_PASSWORD,
+            auth_method="password", smtp_host="127.0.0.1", smtp_port=sink.port,
+            smtp_starttls=False)
+    settings.save()
+
+    info = {
+        "pid": os.getpid(), "home": str(home),
+        "ui_url": f"http://127.0.0.1:{ui_port}", "ui_port": ui_port,
+        "launcher_key_file": str(home / "data" / "ui_launcher_key"),
+        "api_base": f"http://127.0.0.1:{ui_port}/healthz",
+        "imap_host": "127.0.0.1", "imap_port": imap.port, "imap_tls": "implicit, self-signed",
+        "imap_cert": str(cert), "mailbox_user": MAILBOX_USER, "mailbox_password": MAILBOX_PASSWORD,
+        "smtp_host": "127.0.0.1", "smtp_port": sink.port, "smtp_starttls": False,
+        "sink_log": str(home / "smtp-sink.jsonl"), "imap_log": str(home / "imap-commands.log"),
+        "model_url": model.url, "mailbox_added": bool(settings.imap_accounts),
+    }
+    (home / "scratch.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
+    print(_summary(info), flush=True)
+
+    def _stop(_s, _f):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _stop)
+    from mailforge.runtime import run_serve
+
+    try:
+        run_serve(start_ui=True, ui_port=ui_port)
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        for fn in (imap.stop, sink.stop, lambda: model.__exit__(None, None, None)):
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                pass
+    return 0
+
+
+def _summary(info: dict) -> str:
+    return "\n".join([
+        "MailForge scratch instance",
+        f"  UI           {info['ui_url']}   (sign in: run  scripts/scratch-instance.py url "
+        f"--home {info['home']})",
+        f"  launcher key {info['launcher_key_file']}",
+        f"  API base     {info['api_base']}   (health; the UI is the app)",
+        f"  mailbox      {info['mailbox_user']} / {info['mailbox_password']}   "
+        f"IMAP 127.0.0.1:{info['imap_port']} (TLS, self-signed)   "
+        f"SMTP 127.0.0.1:{info['smtp_port']} (no TLS)",
+        f"  sink log     {info['sink_log']}   (one JSON line per message 'sent')",
+        f"  IMAP log     {info['imap_log']}",
+        f"  service log  {info['home']}/instance.log",
+        f"  home         {info['home']}   (stop: scripts/scratch-instance.py stop --home ...)",
+    ])
+
+
+def cmd_start(args) -> int:
+    home = _home(args.home)
+    st = _state(home)
+    if _alive(st.get("pid")):
+        print(f"already running (pid {st['pid']}); stop it first", file=sys.stderr)
+        return 1
+    if home.exists() and not _may_wipe(home):
+        print(f"refusing to wipe {home}: not a scratch directory", file=sys.stderr)
+        return 2
+    if home.exists():
+        shutil.rmtree(home)
+    home.mkdir(parents=True)
+    (home / MARKER).write_text("scratch home; safe to delete\n", encoding="utf-8")
+    argv = [sys.executable, str(Path(__file__).resolve()), "run", "--home", str(home)]
+    if args.ui_port:
+        argv += ["--ui-port", str(args.ui_port)]
+    if args.no_mailbox:
+        argv.append("--no-mailbox")
+    # A clean environment for the service: nothing from a calling test run (NiceGUI
+    # switches itself into test mode when it sees pytest's variables), and no home
+    # of the caller's own.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("NICEGUI_", "PYTEST_", "MAILFORGE_"))}
+    with open(home / "instance.log", "ab") as log:
+        proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=env,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        st = _state(home)
+        if st.get("ui_url"):
+            try:
+                with urllib.request.urlopen(st["ui_url"] + "/healthz", timeout=2):
+                    pass
+            except urllib.error.HTTPError:
+                pass  # /healthz answers 503 until the mailbox has been checked: it is up
+            except OSError:
+                time.sleep(0.4)
+                continue
+            print(_summary(st))
+            return 0
+        if proc.poll() is not None:
+            break
+        time.sleep(0.4)
+    print(f"did not start; see {home}/instance.log", file=sys.stderr)
+    return 1
+
+
+def cmd_stop(args) -> int:
+    home = _home(args.home)
+    st = _state(home)
+    pid = st.get("pid")
+    if not _alive(pid):
+        print("not running")
+        return 0
+    os.kill(pid, signal.SIGTERM)
+    for _ in range(100):
+        if not _alive(pid):
+            print("stopped")
+            return 0
+        time.sleep(0.1)
+    print(f"pid {pid} did not exit; it is a scratch process, stop it by pid", file=sys.stderr)
+    return 1
+
+
+def cmd_url(args) -> int:
+    home = _home(args.home)
+    st = _state(home)
+    if not st:
+        print("no scratch instance in that home", file=sys.stderr)
+        return 1
+    key = Path(st["launcher_key_file"]).read_text(encoding="utf-8").strip()
+    print(f"{st['ui_url']}/launch?k={key}")
+    return 0
+
+
+def cmd_status(args) -> int:
+    st = _state(_home(args.home))
+    print(json.dumps({**st, "running": _alive(st.get("pid"))}, indent=2) if st else "none")
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("verb", choices=["start", "run", "stop", "url", "status"])
+    ap.add_argument("--home", default=DEFAULT_HOME)
+    ap.add_argument("--ui-port", type=int, default=0)
+    ap.add_argument("--no-mailbox", action="store_true",
+                    help="leave the mailbox out (add it in Settings: host/port/user below)")
+    args = ap.parse_args(argv)
+    return {"start": cmd_start, "run": cmd_run, "stop": cmd_stop,
+            "url": cmd_url, "status": cmd_status}[args.verb](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
