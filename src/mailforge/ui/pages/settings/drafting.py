@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any
 
 from nicegui import ui
 
+from ....drafting import notes as dnotes
+from ....drafting import offers as doffers
 from ... import settings_kit as kit
+from .agents import _confirm, ago
 from ._ctx import Ctx
+
+log = logging.getLogger(__name__)
 
 TITLE = "Drafting"
 ICON = "edit_note"
@@ -46,6 +53,8 @@ def render(ctx: Ctx) -> None:
                                  value=kit.csv_text(getattr(style, "context_doc_paths", [])),
                                  on_save=setter("context_doc_paths", kit.parse_csv))
 
+    _learned(ctx)
+
     with kit.section("Templates and knowledge", "Reusable replies, and the documents a draft can quote.",
                      id="drafting-library"):
         with kit.card():
@@ -80,3 +89,222 @@ def _int(value: str | None) -> int | None:
         return int(value) if value not in (None, "") else None
     except ValueError:
         return None
+
+
+# ---------------------------------------------------------------------- what drafting has learned
+SCOPE_TITLES = {
+    "recipient": ("For one person", "Used only when you reply to that address."),
+    "domain": ("For one company or site", "Used for everyone at that web domain."),
+    "kind": ("For a kind of mail", "Used for mail that needs the same thing from you, such as a reply to a person."),
+    "global": ("For everyone", "Used in every draft."),
+}
+KIND_WORDS = {"reply": "needs a reply", "pay": "needs a payment", "file": "to file", "fyi": "for your information",
+              "junk": "junk"}
+CLASS_WORDS = {"person": "from a person", "company": "from a company", "authority": "from an authority"}
+SCOPE_ORDER = ("recipient", "domain", "kind", "global")
+RULE_WORDS = {"greeting": "your greeting", "signoff": "your sign-off", "cut": "sentences you cut",
+              "added": "sentences you add", "length": "how long your replies are",
+              "plain": "your tone", "language": "your language"}
+
+
+def _kind_text(key: str) -> str:
+    label, _, cls = key.partition(":")
+    return f"Mail that {KIND_WORDS.get(label, label)}, {CLASS_WORDS.get(cls, cls)}".strip(", ")
+
+
+def _where(row: Any) -> str:
+    if row["scope"] == "global":
+        return "everyone"
+    if row["scope"] == "kind":
+        return _kind_text(str(row["scope_key"]))
+    return str(row["scope_key"])
+
+
+def _learned(ctx: Ctx) -> None:
+    store, settings = ctx.store, ctx.settings
+    with kit.section("What drafting has learned",
+                     "Notes about how you word replies, worked out on this computer from the replies you "
+                     "change before sending. They go into the next draft. You can turn off, change or delete "
+                     "any of them.", id="drafting-learned"):
+        on = dnotes.learning_enabled(settings)
+        if not on:
+            kit.band("warn", "Learning is off: nothing is being noted and the notes below are not used.",
+                     id="drafting-learned-off")
+            with kit.card():
+                with kit.row("Turn learning on", "It is one switch, in the AI settings.", id="drafting-learned-link"):
+                    ui.link("Open AI settings", "/settings/ai#ai-learning").classes("btn-secondary")
+
+        @ui.refreshable
+        def listing() -> None:
+            counts = store.learning_counts()
+            rows = list(store.style_notes_all())
+            if not rows:
+                kit.empty("Nothing learned yet",
+                          "When you change a draft before sending it, MailForge notices what you changed. "
+                          "After a couple of edits to the same person, a note shows up here.")
+            else:
+                for scope in SCOPE_ORDER:
+                    group = [r for r in rows if r["scope"] == scope]
+                    if not group:
+                        continue
+                    title, hint = SCOPE_TITLES[scope]
+                    with kit.more("sub", f"{title} ({len(group)})", hint, open=True, id=f"drafting-notes-{scope}"):
+                        with kit.card():
+                            for r in group:
+                                _note_row(ctx, r, listing.refresh)
+            with kit.card():
+                with kit.row("Add a note", "Your own note about how you write. It is used as it is.",
+                             id="drafting-learned-add"):
+                    kit.button("Add a note", "secondary", on_click=lambda: _add_note_dialog(ctx, listing.refresh))
+                with kit.row("Forget everything",
+                             f"Deletes {_n(counts['notes'], 'note')} and {_n(counts['pairs'], 'stored edit')}. "
+                             "Nothing else changes.", id="drafting-learned-forget") as p:
+                    kit.button("Forget everything", "danger", on_click=lambda: _confirm(
+                        "Forget everything drafting has learned?",
+                        "All notes and the stored edits are deleted from this computer. This cannot be undone.",
+                        "Forget everything", lambda: _forget(store, listing.refresh)))
+
+        listing()
+
+
+def _n(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def _forget(store: Any, refresh: Any) -> None:
+    store.learning_forget_everything()
+    refresh()
+
+
+def _note_row(ctx: Ctx, r: Any, refresh: Any) -> None:
+    store = ctx.store
+    nid = int(r["id"])
+    bits = [_where(r)]
+    ev = int(r["evidence"] or 0)
+    if r["source"] == "user" and not r["rule"]:
+        bits.append("written by you")
+    else:
+        bits.append(f"from {ev} edit{'s' if ev != 1 else ''}" if ev else "from your edits")
+        if r["source"] == "user":
+            bits.append("worded by you")
+    if int(r["pinned"]):
+        bits.append("pinned")
+    badges = () if int(r["enabled"]) else (("idle", "Off"),)
+    with kit.row(str(r["text"]), " · ".join(bits), id=f"note-{nid}", badges=badges, block=True):
+        with kit.actions():
+            pair_ids = [int(i) for i in json.loads(r["pair_ids"] or "[]")]
+            if pair_ids:
+                kit.button("Edits", "secondary", on_click=lambda: _edits_dialog(ctx, pair_ids, refresh))
+            kit.button("Edit", "secondary", on_click=lambda: _edit_dialog(ctx, nid, refresh))
+            kit.button("Unpin" if int(r["pinned"]) else "Pin", "secondary",
+                       on_click=lambda: (store.style_note_set_flag(nid, "pinned", not int(r["pinned"])), refresh()))
+            kit.button("Turn on" if not int(r["enabled"]) else "Turn off", "secondary",
+                       on_click=lambda: (store.style_note_set_flag(nid, "enabled", not int(r["enabled"])), refresh()))
+            kit.button("Delete", "danger", on_click=lambda: (store.style_note_delete(nid), refresh()))
+
+
+def _dialog_card() -> Any:
+    return ui.card().classes("bb-card").style("width: min(520px, 94vw); padding: 18px")
+
+
+def _edit_dialog(ctx: Ctx, nid: int, refresh: Any) -> None:
+    store = ctx.store
+    row = store.style_note(nid)
+    if row is None:
+        return
+    with ui.dialog() as dialog, _dialog_card():
+        ui.label("Change this note").classes("text-subtitle1 text-weight-bold")
+        form = kit.Form(f"noteedit{nid}")
+        form.text("text", "Note", "One line, up to 140 characters. No web addresses, email addresses or numbers.",
+                  value=str(row["text"]))
+        res = kit.result(id=f"noteedit{nid}-result")
+
+        async def save() -> None:
+            text = dnotes.clean_note(str((await form.values()).get("text") or ""))
+            if text is None:
+                kit.say(res, "Not saved: use one line of at most 140 characters, with no web address, "
+                             "email address or long number.", False)
+                return
+            store.style_note_set_text(nid, text)
+            dialog.close()
+            dialog.delete()
+            refresh()
+
+        with ui.row().classes("justify-end w-full q-gutter-sm"):
+            ui.button("Cancel", on_click=lambda: (dialog.close(), dialog.delete())).props("flat no-caps")
+            ui.button("Save", on_click=save).props("no-caps color=primary")
+    dialog.open()
+
+
+def _add_note_dialog(ctx: Ctx, refresh: Any) -> None:
+    store = ctx.store
+    with ui.dialog() as dialog, _dialog_card():
+        ui.label("Add a note").classes("text-subtitle1 text-weight-bold")
+        form = kit.Form("noteadd")
+        form.text("text", "Note", "For example: Keep it short and friendly.", value="")
+        form.text("who", "Only for this address (optional)", "Leave empty to use it in every draft.", value="")
+        res = kit.result(id="noteadd-result")
+
+        async def save() -> None:
+            vals = await form.values()
+            text = dnotes.clean_note(str(vals.get("text") or ""))
+            who = str(vals.get("who") or "").strip().lower()
+            if text is None:
+                kit.say(res, "Not saved: use one line of at most 140 characters, with no web address, "
+                             "email address or long number.", False)
+                return
+            if who and ("@" not in who or " " in who):
+                kit.say(res, "Not saved: that is not an email address.", False)
+                return
+            store.style_note_insert(scope="recipient" if who else "global", scope_key=who, rule="", sig="",
+                                    text=text, source="user", evidence=0, pair_ids=[])
+            dialog.close()
+            dialog.delete()
+            refresh()
+
+        with ui.row().classes("justify-end w-full q-gutter-sm"):
+            ui.button("Cancel", on_click=lambda: (dialog.close(), dialog.delete())).props("flat no-caps")
+            ui.button("Add note", on_click=save).props("no-caps color=primary")
+    dialog.open()
+
+
+def _edits_dialog(ctx: Ctx, pair_ids: list[int], refresh: Any) -> None:
+    """What changed in the edits behind a note (sentences only; never a whole mail)."""
+    store = ctx.store
+    with ui.dialog() as dialog, _dialog_card():
+        ui.label("The edits behind this note").classes("text-subtitle1 text-weight-bold")
+        ui.label("Only what you changed is shown. Turn an edit off to stop learning from it.").style(
+            "font-size: 12.5px")
+        for pid in pair_ids[-6:]:
+            pair = store.learning_pair(pid)
+            if pair is None:
+                continue
+            try:
+                f = json.loads(pair["diff_json"] or "{}")
+            except ValueError:
+                f = {}
+            with ui.element("div").classes("ui-setting").style("display:block"):
+                ui.label(f"Reply to {pair['recipient']}, {ago(pair['sent_at'])}").style("font-weight: 600")
+                lines = []
+                go, gs = f.get("greeting") or [None, None]
+                if go != gs:
+                    lines.append(f"Greeting: {go or '(none)'} -> {gs or '(none)'}")
+                so, ss = f.get("signoff") or [None, None]
+                if so != ss:
+                    lines.append(f"Sign-off: {so or '(none)'} -> {ss or '(none)'}")
+                lines += [f"Removed: {x}" for x in (f.get("cut") or [])[:3]]
+                lines += [f"Added: {x}" for x in (f.get("added") or [])[:3]]
+                for line in lines or ["Wording changed."]:
+                    ui.label(line).style("font-size: 12.5px")
+
+                def off(_e: Any = None, pid: int = pid, who: dict = pair) -> None:
+                    store.learning_exclude_pair(pid, True)
+                    doffers.refresh_after_change(store, who)
+                    dialog.close()
+                    dialog.delete()
+                    refresh()
+
+                ui.button("Do not learn from this edit", on_click=off).props("outline no-caps size=sm")
+        with ui.row().classes("justify-end w-full"):
+            ui.button("Close", on_click=lambda: (dialog.close(), dialog.delete())).props("flat no-caps")
+    dialog.open()

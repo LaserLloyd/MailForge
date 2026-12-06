@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .agents_store import AgentsStoreMixin
+from .learning_store import LearningStoreMixin
 from .triage_store import TriageStoreMixin
 from ..security.inbound_screening import (
     AI_READABLE_STATUSES,
@@ -122,7 +123,7 @@ _HUMAN_SPAM_SQL = (
 )
 
 
-class Store(TriageStoreMixin, AgentsStoreMixin):
+class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
     def __init__(self, db_path: str | Path):
         self.db_path = Path(os.path.expanduser(os.path.expandvars(str(db_path)))).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -178,6 +179,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
         self._seed_response_templates()
         self._init_triage_schema()
         self._init_agents_schema()
+        self._init_learning_schema()
         if self.vec_enabled:
             self.conn.execute(
                 f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_embeddings "

@@ -113,6 +113,27 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   the agent-notes log.
 - **Models** — LLM server health and served models, with recovery guidance.
 
+## Learning from your edits
+
+When a reply was drafted for you (by the model, an agent or a template) and you send it
+changed, MailForge keeps the pair locally and works out short style notes by plain rules,
+with no model call: your greeting and sign-off, sentences you cut or add, how long you write,
+exclamation marks and emoji, your language. Two edits to one person make a note about that
+person; a habit across two people at one domain, three edits across people in one kind of mail
+or everywhere make a broader note. Up to 600 characters of the notes that apply (narrowest
+first), and your last two replies to that person, go into the next draft prompt.
+
+- **Visible and yours.** Settings > Drafting > *What drafting has learned* lists every note
+  with how many edits it came from; each can be changed, pinned, turned off or deleted (a
+  deleted note does not come back), an edit can be excluded, and *Forget everything* removes
+  all notes and stored edits. The editor shows "Using N notes for this recipient".
+- **Private.** Everything stays in the local database. A note never contains a web address,
+  email address, phone number or account-like number, and nothing is learned from mail that
+  is quarantined or held by screening.
+- **One switch.** `[ai.features] learning` (Settings > AI). Off means nothing is stored and
+  nothing is used. The step runs only after a send has gone out and can never block, delay
+  or change a send: a failure is logged and ignored.
+
 ---
 
 ## Architecture

@@ -25,6 +25,7 @@ from .agent.graph import AgentGraph
 from .agent.revisions import revise_draft
 from .config import load_settings
 from .db.store import ACTIVE_DRAFT_SQL, open_store, validate_site_id
+from .drafting.offers import record_offer
 from .llm.bridge import LMStudioBridge
 from .security.inbound_screening import ai_may_read
 from .signatures import append_signature, signature_for
@@ -438,6 +439,7 @@ def _compose_draft(data: dict[str, Any], site: str, store: Any, settings: Any) -
         actor="agent", event="tool_call", subject_table="drafts", subject_id=draft_id,
         detail={"tool": "compose_draft", "recipient": to, "author": author},
     )
+    record_offer(store, settings, draft_id=draft_id, source=f"agent:{author}", body=body)
     return {
         "draft_id": draft_id,
         "state": "DRAFT",
@@ -681,6 +683,7 @@ def _reply_draft(data: dict[str, Any], site: str, store: Any, settings: Any) -> 
         detail={"tool": "reply_draft", "message_id": message_id, "recipient": recipient,
                 "author": author},
     )
+    record_offer(store, settings, draft_id=draft_id, source=f"agent:{author}", body=body)
     draft = store.get_draft(draft_id)
     return {
         "draft_id": draft_id,
@@ -779,6 +782,7 @@ def _edit_draft(data: dict[str, Any], site: str, store: Any, settings: Any) -> d
         actor="agent", event="tool_call", subject_table="drafts", subject_id=draft_id,
         detail={"tool": "edit_draft", "author": author},
     )
+    record_offer(store, settings, draft_id=draft_id, source=f"agent:{author}", body=body)
     return {
         "draft_id": draft_id,
         "state": new_state,

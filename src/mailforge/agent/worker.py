@@ -69,8 +69,11 @@ async def draft_reply(
     style,
     site_id: str = "",
     site_rule: str | None = None,
+    style_block: str = "",
 ) -> ProposedDraft:
-    """Draft a reply body. Recipient is BOUND by the caller (§0.4); we pass it
+    """Draft a reply body. ``style_block`` = the owner's learned style notes and own earlier
+    replies (already framed as data, see ``drafting.notes.prompt_block``); empty when learning is off.
+    Recipient is BOUND by the caller (§0.4); we pass it
     in so the model writes an appropriate salutation, but the graph overrides
     any recipient the model might emit."""
     system = load("system_worker")
@@ -83,6 +86,7 @@ async def draft_reply(
         .replace("{{TONE}}", getattr(style, "tone", "professional"))
         .replace("{{SIGNATURE}}", getattr(style, "signature", "") or "")
         .replace("{{SITE_RULE}}", _site_rule(site_id, site_rule))
+        .replace("{{STYLE_NOTES}}", style_block or "(none learned yet)")
     )
     schema = json_schema_for(ProposedDraft)
     # Drafting is the "heavy" task: prefer the OpenClaw heavy-lift model when

@@ -381,6 +381,35 @@ def mark_sent(store: object, draft_id: int, body: str, recipient: str) -> None:
         log.exception("could not mark the replied-to message read")
 
 
+def _learned_notes_line(store: object, settings: object, draft: Any, recipient: str) -> None:
+    """"Using 3 notes for this recipient", linking to where they can be changed. Quiet when
+    learning is off or nothing applies; never raises."""
+    try:
+        from ...drafting import notes
+        from ...drafting.offers import kind_of
+
+        if not notes.learning_enabled(settings):
+            return
+        n = len(notes.applicable_notes(store, recipient, kind_of(store, _value(draft, "message_id"), recipient)))
+        if n:
+            ui.link(
+                f"Using {n} note{'s' if n != 1 else ''} for this recipient", "/settings/drafting#drafting-learned"
+            ).style("font-size: 11.5px").props("data-testid=learned-notes")
+    except Exception:  # noqa: BLE001
+        log.debug("could not count learned notes", exc_info=True)
+
+
+def learn_from_send(store: object, settings: object, draft_id: int, body: str) -> None:
+    """After a delivered send: learn from how the offered text was edited. Can never fail the
+    send (the mail is already out): :func:`capture_sent` swallows and logs its own errors."""
+    try:
+        from ...drafting.offers import capture_sent
+
+        capture_sent(store, settings, draft_id=draft_id, sent_body=body)
+    except Exception:  # noqa: BLE001
+        log.exception("learning from a sent reply failed")
+
+
 def restore_after_failed_send(
     store: object, draft_id: int, body: str, flags: dict[str, Any], error: Exception
 ) -> bool:
@@ -635,6 +664,7 @@ def render(
                     f"Written by {author_name}"
                     + ("" if not state["orig_edited"] else ", edited by you")
                 ).props("data-testid=editor-author")
+            _learned_notes_line(store, settings, draft, recipient)
             with ui.element("div").classes("bb-bubble bb-bubble--user w-full"):
                 with ui.tabs(value="write").props("dense no-caps") as draft_tabs:
                     ui.tab("write", label="Write")
@@ -861,6 +891,7 @@ def render(
         def _persist(_record_id: Any) -> None:
             mark_sent(store, int(draft["id"]), body, recipient)
             state["draft_state"] = "SENT"
+            learn_from_send(store, settings, int(draft["id"]), body)
 
         def _failed(error: Exception) -> None:
             if restore_after_failed_send(store, int(draft["id"]), body, seen["flags"], error):

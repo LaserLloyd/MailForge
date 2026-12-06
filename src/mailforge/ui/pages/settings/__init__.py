@@ -113,6 +113,7 @@ INDEX: list[tuple[str, str, str, str]] = [
     ("drafting", "drafting-signature", "Shared signature", "sign-off footer"),
     ("drafting", "drafting-style-paths", "Style-guide files", "style guide documents"),
     ("drafting", "drafting-context-paths", "Context files", "documents background"),
+    ("drafting", "drafting-learned", "What drafting has learned", "learning notes style edits forget sign-off greeting"),
     ("drafting", "drafting-templates", "Response templates", "saved replies canned"),
     ("drafting", "drafting-knowledge", "Knowledge", "handbook references documents"),
     ("agents", "agents-list", "Your agents", "assistant program bot key seat api permissions"),

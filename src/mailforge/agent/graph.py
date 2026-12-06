@@ -162,6 +162,21 @@ class AgentGraph:
         except (TypeError, ValueError, AttributeError):
             return 0
 
+    def _style_block(self, message_id: int, recipient: str) -> str:
+        """Learned style notes for this recipient, framed as data ("" when learning is off)."""
+        from ..drafting import notes
+        from ..drafting.offers import kind_of
+
+        ctx = notes.draft_context(self.store, self.settings, recipient=recipient,
+                                  kind=kind_of(self.store, message_id, recipient))
+        return notes.prompt_block(ctx)
+
+    def _record_offer(self, draft_id: int | None, body: str) -> None:
+        from ..drafting.offers import record_offer
+
+        record_offer(self.store, self.settings, draft_id=draft_id, source="model", body=body,
+                     backend=str(getattr(getattr(self.settings, "ai", None), "backend", "") or ""))
+
     def _mailbox_signature(self, message_id: int) -> str:
         """Signature of the mailbox that received the message (else the shared one)."""
         username = ""
@@ -397,6 +412,7 @@ class AgentGraph:
             return self._defer_for_cap(message_id, msg, thread_id, injection_risk)
         try:
             mailbox_sig = self._mailbox_signature(message_id)
+            style_block = self._style_block(message_id, recipient)
             proposed = await worker.draft_reply(
                 self.bridge,
                 spotlighted,
@@ -405,6 +421,7 @@ class AgentGraph:
                 self.settings.style.model_copy(update={"signature": mailbox_sig}),
                 site_id=site_id,
                 site_rule=self.settings.site_guidance(site_id),
+                style_block=style_block,
             )
             body = (proposed.body or "").strip()
             if body:
@@ -474,6 +491,7 @@ class AgentGraph:
                 subject_table="drafts", subject_id=did,
             )
             log.info("Draft %s enqueued PENDING for message %s.", did, message_id)
+            self._record_offer(did, body)
             return did
 
         did = tools.propose_draft(
@@ -482,4 +500,5 @@ class AgentGraph:
         )
         self.audit.block({"reasons": report.reasons}, subject_table="drafts", subject_id=did)
         log.warning("Draft %s BLOCKED for message %s: %s", did, message_id, report.reasons)
+        self._record_offer(did, body)
         return did

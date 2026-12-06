@@ -142,6 +142,11 @@ async def revise_draft(
         model_used=getattr(bridge, "model_id", settings.llm.chat_model),
         role="assistant",
     )
+    from ..drafting.offers import record_offer
+
+    record_offer(store, settings, draft_id=int(draft_id), source="model", body=body,
+                 backend=str(getattr(getattr(settings, "ai", None), "backend", "") or ""),
+                 model=str(getattr(bridge, "model_id", "") or ""))
     return {
         "draft_id": int(draft_id),
         "state": state,

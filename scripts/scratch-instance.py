@@ -20,6 +20,11 @@ no credential is real. Other verbs:
     url     print the sign-in URL (a fresh one each time; it signs a browser in)
     status  show what is running
 
+For the learning-from-edits walk: ``SCRATCH_EXTRA_FRIEND_MAILS=4`` adds four more mails from the
+same sender; creating the file ``<home>/answer-respond`` makes the fake model classify mail as
+needing a reply (so ``POST /api/v1/messages/<id>/draft-proposal`` writes a model draft); a draft
+prompt that carries style notes gets a draft that uses a sign-off note and echoes the notes.
+
 ``--home DIR`` defaults to /var/tmp/mf-scratch. ``start`` wipes that home first
 (only a directory under /var/tmp, or one this script made, is ever wiped). Add
 ``--keep`` to ``start``/``run`` to reuse an existing scratch home instead: the settings,
@@ -137,6 +142,11 @@ def fixture_messages(now: datetime | None = None) -> list[tuple[str, bytes]]:
             subject="50% off receipt printers", sender="Deals <promo@deals.example>", to=me,
             body="Shop now, limited time.", msgid="<promo-1@scratch.test>", date=d(1, 10),
             extra_headers=[("List-Unsubscribe", "<https://deals.example.test/unsub>")])),
+        *[("INBOX", raw_mail(
+            subject=f"Friday plans, part {n}", sender="Sam <sam@friend.example>", to=me,
+            body=f"Hi! Could you tell me what time works for you? (question {n})",
+            msgid=f"<friend-extra-{n}@scratch.test>", date=d(0, 40 + n)))
+          for n in range(2, 2 + int(os.environ.get("SCRATCH_EXTRA_FRIEND_MAILS", "0") or 0))],
         ("Sent", raw_mail(
             subject="Re: Project plan", sender=me, to="sam@friend.example",
             body="Sounds good, see you then.", msgid="<sent-1@scratch.test>", date=d(5))),
@@ -152,6 +162,19 @@ _MODEL_REPLY = json.dumps({
     "category": "FYI", "priority": 1, "rationale": "scratch model: fixed answer",
     "recipient": "sam@friend.example", "subject": "Re: scratch", "body": "Scratch draft.",
     "email_address": "sam@friend.example", "sender_trusted": True})
+
+
+def _draft_with_notes(prompt: str) -> str:
+    """The fake model's draft: it uses a sign-off note when the prompt carries one, and echoes
+    the style notes it was given on a line of their own, so a tester can see what reached it."""
+    import re
+
+    block = re.search(r"<OWNER_STYLE_NOTES>\n(.*?)\n</OWNER_STYLE_NOTES>", prompt, re.S)
+    notes = block.group(1) if block else ""
+    signoff = re.search(r'Sign off with "(.*?)" \(', notes)
+    closing = signoff.group(1).replace(" / ", "\n") if signoff else "Best regards,\nScratch model"
+    echo = ("\n\nStyle notes seen: " + " | ".join(ln[2:] for ln in notes.splitlines())) if notes else ""
+    return f"Hi Sam,\n\nScratch draft, thanks for asking.{echo}\n\n{closing}"
 
 
 def _model_server():
@@ -253,7 +276,13 @@ def cmd_run(args) -> int:
             if d["task"] == "needs":
                 return {"items": [{"id": i, "label": "reply", "confidence": 0.7, "reason": "scratch model"}
                                   for i in d["ids"]]}
-            return json.loads(_MODEL_REPLY)
+            reply = json.loads(_MODEL_REPLY)
+            if (home / "answer-respond").exists():  # a tester touches this file: mail now counts as needing a reply
+                reply["category"] = "RESPOND"
+            asked = str((body.get("messages") or [{}])[-1].get("content", ""))
+            if "Draft a reply to the email below" in asked:
+                reply["body"] = _draft_with_notes(asked)
+            return reply
 
         ai_fake = FakeAI().__enter__()
         ai_fake.answer_with(_respond, home / "model-requests.jsonl")

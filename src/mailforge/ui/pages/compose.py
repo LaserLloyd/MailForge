@@ -707,6 +707,9 @@ def render(
                 state.update({"id": None, "to": "", "subject": "", "body": "",
                               "author": None, "loaded": "", "edited": True})
                 mark_manual_sent(store, int(sent_id))
+                from .detail import learn_from_send
+
+                learn_from_send(store, settings, int(sent_id), body_v)
 
             def _reset_form() -> None:
                 to_in.value = subj_in.value = body_in.value = ""
