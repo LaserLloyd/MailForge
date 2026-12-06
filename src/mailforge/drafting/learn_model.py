@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -56,20 +57,52 @@ def _features(row: dict[str, Any]) -> dict[str, Any]:
     return f if isinstance(f, dict) else {}
 
 
-def hunks(features: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """What one edit removed and added: a changed greeting and sign-off, then the sentences cut and added."""
+_WORD = re.compile(r"[^\W\d_][\w'’-]*")
+_PRONOUN_I = re.compile(r"I(?:['’](?:m|ll|d|ve))?$")
+
+
+def may_hold_a_name(text: str) -> bool:
+    """True when a piece of a sentence might carry a person's or company's name, which a remote model
+    must never see (the mask does not know names without Presidio). Any capitalised word that does not
+    open a sentence counts, and so does text in a script without capitals, which cannot be told apart."""
+    t = str(text or "")
+    for m in _WORD.finditer(t):
+        w = m.group(0)
+        if ord(w[0]) > 0x24F and not w[0].isupper():
+            return True  # no letter case to go by (CJK, Arabic, ...): withhold
+        if not w[0].isupper() or _PRONOUN_I.match(w):
+            continue
+        before = t[:m.start()].rstrip()
+        if before and before[-1] not in ".!?":
+            return True
+    return False
+
+
+def hunks(features: dict[str, Any], remote: bool = False) -> tuple[list[str], list[str]]:
+    """What one edit removed and added: a changed greeting and sign-off, then the sentences cut and added.
+
+    For a remote backend a sign-off keeps only its first line (the closing words, not the signature
+    under them) and a sentence that might hold a name is withheld whole."""
     removed: list[str] = []
     added: list[str] = []
     for key in ("greeting", "signoff"):
         pair = features.get(key) or [None, None]
-        if len(pair) == 2 and pair[0] != pair[1]:
+        if len(pair) != 2:
+            continue
+        if remote and key == "signoff":
+            pair = [str(x).split(" / ")[0] if x else x for x in pair]
+            pair = [None if x and may_hold_a_name(x) else x for x in pair]  # a closing line can be a whole sentence
+        if pair[0] != pair[1]:
             if pair[0]:
                 removed.append(str(pair[0]))
             if pair[1]:
                 added.append(str(pair[1]))
-    removed += [str(s) for s in (features.get("cut") or [])[:HUNKS]]
-    added += [str(s) for s in (features.get("added") or [])[:HUNKS]]
-    return removed, added
+    cut = [str(s) for s in (features.get("cut") or [])]
+    add = [str(s) for s in (features.get("added") or [])]
+    if remote:
+        cut = [s for s in cut if not may_hold_a_name(s)]
+        add = [s for s in add if not may_hold_a_name(s)]
+    return removed + cut[:HUNKS], added + add[:HUNKS]
 
 
 def _mask(text: str, remote: bool) -> str:
@@ -94,7 +127,7 @@ def build_payload(rows: list[dict[str, Any]], *, remote: bool) -> tuple[dict[str
         if len(pairs) >= BATCH:
             break
         f = _features(r)
-        removed, added = hunks(f)
+        removed, added = hunks(f, remote)
         if not (removed or added) or f.get("same"):
             continue
         words = f.get("words") or []

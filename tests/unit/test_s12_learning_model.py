@@ -242,6 +242,44 @@ def test_one_batched_request_carries_only_removed_and_added_pieces(store):
     assert "Cheers" in user and "Best^regards" in user  # the changed sign-off, nothing else of the mail
 
 
+NAMES = ["\n\nThanks, Maria Gonzalez, for the call.", "\n\nGreetings from Hans Mueller of Acme.",
+         "\n\nPlease ask Dr. Chen about it.", "\n\nI met John at the Berlin office.",
+         "\n\nこちらは田中さんの件です。"]
+
+
+def _sent_text(store, s, chain=None, level="hosted"):
+    for i, extra in enumerate(NAMES * 2):
+        _pair(store, s, to=("sam@friend.example", "kim@other.example")[i % 2], extra=extra)
+    with FakeAI() as ai:
+        ai.answer_with(lambda body: {"notes": []})
+        chain = _chain(ai.url, level=level, remote=level != "local")
+        res = run(learn_model.run_learning_pass(store, s, chain))
+        assert res.status == "done"
+        return ai.requests[0]["body"]["messages"][-1]["content"]
+
+
+def test_a_remote_model_never_sees_a_name_inside_a_hunk(store):
+    text = _sent_text(store, _settings(), level="hosted")
+    for name in ("Maria", "Gonzalez", "Hans", "Mueller", "Acme", "Chen", "John", "Berlin", "田中"):
+        assert name not in text, name
+
+
+def test_a_sign_off_signature_does_not_reach_a_remote_model(store):
+    s = _settings()
+    for i in range(10):
+        _pair(store, s, to=("sam@friend.example", "kim@other.example")[i % 2], signoff="Cheers,\nJo Quillfeather")
+    with FakeAI() as ai:
+        ai.answer_with(lambda body: {"notes": []})
+        run(learn_model.run_learning_pass(store, s, _chain(ai.url)))
+        text = ai.requests[0]["body"]["messages"][-1]["content"]
+    assert "Quillfeather" not in text and "Cheers" in text
+
+
+def test_a_local_model_may_still_see_the_wording(store):
+    text = _sent_text(store, _settings(), level="local")
+    assert "Maria" in text
+
+
 def test_not_asked_until_enough_edits_or_a_day_has_passed(store):
     s = _settings()
     with FakeAI() as ai:
