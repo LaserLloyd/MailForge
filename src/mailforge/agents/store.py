@@ -23,7 +23,31 @@ FORBIDDEN_FOLDER_WORDS = frozenset({
     "trash", "junk", "spam", "bulk", "deleted", "deleted items", "deleted messages",
     "bin", "papierkorb", "corbeille", "papelera", "cestino", "prullenbak",
     "ゴミ箱", "迷惑メール", "削除済みアイテム", "junk e-mail", "junk email",
+    # localized Trash / Junk names the common providers use
+    "junk-e-mail", "junk-email", "junk mail", "gelöschte elemente", "gelöschte objekte", "gelöschte nachrichten", "gelöscht",
+    "elementos eliminados", "elementos borrados", "papelera de reciclaje", "correo no deseado",
+    "courrier indésirable", "indésirables", "éléments supprimés", "messages supprimés",
+    "lixeira", "itens excluídos", "itens apagados", "lixo eletrônico", "lixo",
+    "kosz", "elementy usunięte", "wiadomości-śmieci",
+    "posta eliminata", "posta indesiderata", "elementi eliminati",
+    "verwijderde items", "ongewenste e-mail", "ongewenst",
+    "корзина", "спам", "удалённые", "удаленные", "wastebasket", "rubbish",
+    # Sent and Drafts are the owner's own record, not a place to file into
+    "sent", "sent items", "sent mail", "sent messages", "drafts", "outbox",
+    "gesendet", "gesendete elemente", "entwürfe", "brouillons", "envoyés", "éléments envoyés",
+    "enviados", "borradores", "rascunhos", "bozze", "inviati",
 })
+
+#: IMAP special-use attributes (RFC 6154) that make a folder off limits.
+FORBIDDEN_SPECIAL_USE = frozenset({"\\trash", "\\junk", "\\drafts", "\\sent"})
+
+
+def folder_word_forbidden(name: str) -> bool:
+    """True when the folder's last path part (or whole name) is a Trash / Junk /
+    Sent / Drafts word in any common language."""
+    folder = str(name or "").strip()
+    last = re.split(r"[/.]", folder)[-1].strip().lower()
+    return last in FORBIDDEN_FOLDER_WORDS or folder.lower() in FORBIDDEN_FOLDER_WORDS
 
 
 def now_iso() -> str:
@@ -108,15 +132,14 @@ def set_agent_limit(store: Any, agent_id: str, name: str, value: int | None) -> 
 
 
 # ---------------------------------------------------------------- grants
-def _check_folder(name: str) -> str:
+def _check_folder(name: str, special_use: Iterable[str] = ()) -> str:
     folder = str(name or "").strip()
     if not folder or len(folder) > 200 or any(ord(c) < 32 for c in folder):
         raise AgentError("a folder name is one line of 1-200 characters")
-    last = re.split(r"[/.]", folder)[-1].strip().lower()
-    if last in FORBIDDEN_FOLDER_WORDS or folder.lower() in FORBIDDEN_FOLDER_WORDS \
-            or folder.upper() == "INBOX":
+    if folder_word_forbidden(folder) or folder.upper() == "INBOX" \
+            or folder in set(special_use):
         raise AgentError(f"{folder!r} cannot be a move target for an agent "
-                         "(Trash, Junk, Spam and the inbox are never allowed)")
+                         "(Trash, Junk, Spam, Sent, Drafts and the inbox are never allowed)")
     return folder
 
 
@@ -131,16 +154,17 @@ def folder_allowed(name: str) -> bool:
 def grant(
     store: Any, agent_id: str, mailbox: str, capabilities: Iterable[Capability | str],
     *, known_mailboxes: Iterable[str], granted_by: str = "owner",
-    folders: Iterable[str] | None = None,
+    folders: Iterable[str] | None = None, special_use: Iterable[str] = (),
 ) -> list[str]:
-    """Add grants. ``known_mailboxes``: the configured mailbox names (a grant
+    """Add grants. ``special_use``: folder names the server flags \\Trash, \\Junk,
+    \\Drafts or \\Sent (never a move target, whatever they are called). ``known_mailboxes``: the configured mailbox names (a grant
     names exactly one existing mailbox; there is no wildcard)."""
     if get_agent(store, agent_id) is None:
         raise AgentError(f"no agent {agent_id}")
     if mailbox not in set(known_mailboxes):
         raise AgentError(f"no mailbox named {mailbox!r}")
     caps = [parse(c) for c in capabilities]
-    folder_list = [_check_folder(f) for f in (folders or [])]
+    folder_list = [_check_folder(f, special_use) for f in (folders or [])]
     if folder_list and Capability.MOVE_FOLDER not in caps:
         raise AgentError("--folder only applies with the move_folder capability")
     if Capability.MOVE_FOLDER in caps and not folder_list:

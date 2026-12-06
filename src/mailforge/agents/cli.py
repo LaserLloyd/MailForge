@@ -154,8 +154,16 @@ def grant(
     caps = list(PRESETS[cap]) if cap in PRESETS else _caps(cap)
     with _open() as (store, settings):
         try:
+            special: set[str] = set()
+            if folder:
+                from ..mail.folders import special_use_names
+
+                acct = next((a for a in settings.imap_accounts if a.name == mailbox), None)
+                if acct is not None:
+                    special = special_use_names(acct)
             added = astore.grant(store, agent_id, mailbox, caps,
-                                 known_mailboxes=_mailboxes(settings), folders=folder)
+                                 known_mailboxes=_mailboxes(settings), folders=folder,
+                                 special_use=special)
         except (astore.AgentError, ValueError) as e:
             _fail(str(e))
         typer.echo(f"{agent_id} on {mailbox}: granted {', '.join(added)}")

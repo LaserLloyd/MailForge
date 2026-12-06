@@ -142,3 +142,44 @@ def test_m4_rule_tag_replaces_agent_tag_at_higher_confidence(tmp_path):
         t = {x["tag"]: x for x in store.tags_for([mid])[mid]}
         assert t["receipt"]["source"] == "rule"
         assert [r.id for r in tax_year(store, 2026).rows] == [mid]
+
+
+# ---------------------------------------------------------------- L1
+@pytest.mark.parametrize("name", [
+    "Gelöschte Elemente", "Junk-E-Mail", "Elementos eliminados", "Courrier indésirable",
+    "Lixeira", "Kosz", "Papierkorb", "Spam", "Indésirables", "INBOX.Gelöschte Objekte",
+    "Elementos borrados", "Posta eliminata", "Verwijderde items", "Sent", "Drafts",
+])
+def test_l1_localized_special_names_are_not_move_targets(name):
+    from mailforge.agents.store import folder_allowed
+    assert not folder_allowed(name)
+
+
+def test_l1_special_use_flags_refuse_grant_and_move(tmp_path):
+    from _fake_imap import FakeServer, raw_mail
+
+    from mailforge.agents import store as astore
+    from mailforge.config import IMAPAccount
+    from mailforge.mail import folders as F
+
+    srv = FakeServer(folders=("INBOX", "Projects", "Cestino2", "Ordner-X"))
+    srv.special["Cestino2"] = ("\\Trash",)
+    srv.special["Ordner-X"] = ("\\Junk",)
+    acct = IMAPAccount(name="sales", host="imap.example", username="u", auth_method="password")
+    blocked = F.special_use_names(acct, opener=lambda _a: srv.mailbox())
+    assert blocked == {"Cestino2", "Ordner-X"}
+    with open_store(tmp_path / "l1.db") as store:
+        astore.add_agent(store, "bot")
+        with pytest.raises(astore.AgentError):
+            astore.grant(store, "bot", "sales", ["move_folder"], known_mailboxes=["sales"],
+                         folders=["Cestino2"], special_use=blocked)
+        astore.grant(store, "bot", "sales", ["move_folder"], known_mailboxes=["sales"],
+                     folders=["Projects"], special_use=blocked)
+    # at move time too (a folder flagged after the grant, or a grant made offline)
+    mb = srv.mailbox()
+    assert F.role_folder(mb, "folder:Projects", None) == "Projects"
+    with pytest.raises(F.MoveRefused):
+        F.role_folder(mb, "folder:Cestino2", None)
+    with pytest.raises(F.MoveRefused):
+        F.role_folder(mb, "folder:Gelöschte Elemente", None)
+    assert F.role_folder(mb, "folder:INBOX", None) == "INBOX"

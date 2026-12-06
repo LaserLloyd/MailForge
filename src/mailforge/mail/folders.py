@@ -97,6 +97,25 @@ def ensure_folder(mailbox: MailBox, wanted: str) -> str:
     return name
 
 
+def _special_use_blocked(folders: list[Any]) -> set[str]:
+    from ..agents.store import FORBIDDEN_SPECIAL_USE
+
+    return {
+        str(f.name) for f in folders
+        if {str(x).lower() for x in (getattr(f, "flags", None) or ())} & FORBIDDEN_SPECIAL_USE
+    }
+
+
+def special_use_names(account: Any, *, opener: Callable[[Any], Any] | None = None) -> set[str]:
+    """Folder names the server flags Trash / Junk / Drafts / Sent. Best effort:
+    an unreachable server gives an empty set (the move itself checks again)."""
+    try:
+        with (opener(account) if opener else _open(account)) as mailbox:
+            return _special_use_blocked(_folders(mailbox))
+    except (*IMAP_ERRORS, OSError):
+        return set()
+
+
 def role_folder(mailbox: MailBox, role: str, settings: Any) -> str:
     """Destination folder for a move role (``receipts``/``payments``/``inbox``),
     or ``folder:<name>`` for one existing folder by name (an agent's move to a
@@ -107,6 +126,13 @@ def role_folder(mailbox: MailBox, role: str, settings: Any) -> str:
         name = role[len("folder:"):]
         if not name:
             raise MoveRefused("no folder named")
+        from ..agents.store import folder_word_forbidden
+
+        if name.upper() != "INBOX":
+            if folder_word_forbidden(name):
+                raise MoveRefused(f"{name!r} is a Trash, Junk, Sent or Drafts folder")
+            if name in _special_use_blocked(_folders(mailbox)):
+                raise MoveRefused(f"{name!r} is flagged Trash, Junk, Sent or Drafts by the server")
         return name
     tagging = getattr(settings, "tagging", None)
     wanted = getattr(tagging, ROLE_SETTING[role], role.title()) if tagging else role.title()

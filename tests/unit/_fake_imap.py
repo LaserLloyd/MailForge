@@ -55,6 +55,7 @@ class FakeServer:
         self.caps = caps
         self.calls: list[tuple] = []
         self.flags: dict[tuple[str, int], set[str]] = {}
+        self.special: dict[str, tuple] = {}  # folder name -> IMAP special-use flags
 
     def add(self, folder, raw):
         uid = self.next_uid[folder]
@@ -109,7 +110,7 @@ class FakeMailbox:
 
         class _FM:
             def list(self_inner, *a, **k):
-                return [_Folder(n, server.delim) for n in server.boxes]
+                return [_Folder(n, server.delim, server.special.get(n, ())) for n in server.boxes]
 
             def set(self_inner, name, readonly=False):
                 server.calls.append(("SELECT", name, readonly))
