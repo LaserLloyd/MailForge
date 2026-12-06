@@ -214,7 +214,8 @@ async def _async_action(action: str, site: str, data: dict[str, Any], store: Any
             if reason:
                 raise BridgeInputError(reason)
         return await revise_draft(
-            store, settings, bridge, draft_id, feedback, site_id=site
+            store, settings, bridge, draft_id, feedback, site_id=site,
+            revised_by=str(data.get("author") or "") or None,
         )
     if action == "reference-search":
         query = str(data.get("query") or "").strip()

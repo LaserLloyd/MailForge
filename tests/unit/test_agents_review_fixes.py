@@ -251,3 +251,51 @@ def test_l3_gate_and_cli_do_not_chmod_a_foreign_folder(tmp_path, monkeypatch):
         e = refused(store, s, key, "list", "sales", {})
         assert isinstance(e, GateError) and e.code == "unsafe_data_dir"
     assert stat.S_IMODE(os.stat(home).st_mode) == 0o755
+
+
+# ---------------------------------------------------------------- L4
+def _revise_setup(store, monkeypatch, *, on_model=None):
+    import asyncio
+    import types
+
+    from test_draft_guard_fixes import BODY, _inbound, _settings, _UpBridge
+
+    from mailforge.agent import revisions
+    from mailforge.agent.revisions import revise_draft
+
+    mid = _inbound(store)
+    did = store.create_draft(mid, "t1", "customer@example.test", "Re: Question", BODY, "PENDING",
+                             {"agent_written": True, "author": "bot"})
+
+    async def revise_reply(*_a, **_k):
+        if on_model:
+            on_model(did)
+        return types.SimpleNamespace(body=BODY + "\n\nP.S. shorter.", subject="Re: Question")
+
+    async def retrieve(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(revisions.worker, "revise_reply", revise_reply)
+    import mailforge.rag.retriever as retr
+    monkeypatch.setattr(retr, "retrieve", retrieve)
+
+    def run(**kw):
+        return asyncio.run(revise_draft(store, _settings(), _UpBridge(), did, "shorter",
+                                        site_id="main", **kw))
+    return did, run
+
+
+def test_l4_agent_revision_is_marked(tmp_path, monkeypatch):
+    with open_store(tmp_path / "l4a.db") as store:
+        did, run = _revise_setup(store, monkeypatch)
+        run(revised_by="bot")
+        flags = json.loads(store.get_draft(did)["guardrail_flags"])
+        assert flags["revised_by"] == "bot" and flags["author"] == "bot"
+
+
+def test_l4_opened_while_model_thinks_discards_agent_revision(tmp_path, monkeypatch):
+    with open_store(tmp_path / "l4b.db") as store:
+        did, run = _revise_setup(store, monkeypatch, on_model=store.mark_draft_human_opened)
+        with pytest.raises(ValueError, match="changed"):
+            run(revised_by="bot")
+        assert "P.S." not in store.get_draft(did)["body"]

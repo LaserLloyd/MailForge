@@ -32,7 +32,11 @@ async def revise_draft(
     feedback: str,
     *,
     site_id: str,
+    revised_by: str | None = None,
 ) -> dict[str, Any]:
+    """``revised_by`` set = an agent or bridge caller is rewriting the draft: the
+    rewrite is marked (``guardrail_flags.revised_by``) and is discarded when the
+    owner opened or edited the draft while the model was working."""
     draft = store.get_draft_for_site(int(draft_id), site_id)
     if draft is None:
         raise ValueError("draft not found for site")
@@ -121,11 +125,14 @@ async def revise_draft(
         for key in ("agent_written", "author"):
             if key in old_flags:
                 flags[key] = old_flags[key]
+    if revised_by:
+        flags["revised_by"] = str(revised_by)[:80]
     # Compare-and-swap: the owner may have sent, rejected or edited this draft
     # while the model was thinking. Never resurrect or clobber it.
     if not store.update_draft_state(
         draft_id, state, expect_states=_REVISABLE, body=body, subject=subject,
         guardrail_flags=flags, expect_body=draft["body"] or "",
+        expect_unopened=bool(revised_by),
     ):
         raise ValueError("the draft changed while the model was revising it; revision discarded")
     store.create_ai_revision(

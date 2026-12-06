@@ -2117,9 +2117,11 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
         *,
         expect_states: Iterable[str] | None,
         expect_body: str | None = None,
+        expect_unopened: bool = False,
         **f: Any,
     ) -> bool:
-        """Set a draft's state and fields.
+        """Set a draft's state and fields. ``expect_unopened``: write only while
+        the owner has neither opened nor edited the draft (an agent's write).
 
         ``expect_states`` is required so no writer can forget the guard; pass
         ``None`` explicitly for an unconditional write. With a list this is a
@@ -2153,6 +2155,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin):
                 return False
             where += f" AND state IN ({','.join('?' * len(exp))})"
             vals.extend(exp)
+        if expect_unopened:
+            where += " AND human_opened_at IS NULL AND COALESCE(human_edited,0)=0"
         if expect_body is not None:  # a newer edit of the text wins
             where += " AND COALESCE(body,'')=?"
             vals.append(expect_body)
