@@ -228,8 +228,10 @@ def _resolve_mailbox(store: Any, settings: Any, spec: registry.RouteSpec, key: s
         return ""
     item = spec.target in ("message", "draft")
     if hint:
-        if item and site and _site_of(settings, hint) != site:
-            return ""  # the item must be on the named site: answered as not found
+        if site and _site_of(settings, hint) != site:
+            if item:
+                return ""  # the item must be on the named site: answered as not found
+            raise GateError(404, "not_found", "not found")  # the named mailbox is on another site
         return hint
     ident = authenticate(store, key, peer=peer)
     if item:

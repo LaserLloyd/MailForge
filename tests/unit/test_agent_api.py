@@ -314,6 +314,20 @@ def test_mailbox_is_resolved_or_asked_for(env):
     assert "secret" not in json.dumps(data) and two not in json.dumps(data)
 
 
+def test_site_applies_when_a_mailbox_is_named(env):
+    store, s = env
+    inbound(store, "sales", uid=1)
+    inbound(store, "shop", uid=1)
+    key = agent(store, "two", {"sales": ["read_list"], "shop": ["read_list"]})
+    c = api_client(store, s)
+    r = c.get("/api/v1/messages?mailbox=shop&site=main", headers=bearer(key))
+    assert r.status_code in (404, 422), r.text
+    r = c.get("/api/v1/messages?mailbox=shop&site=shop", headers=bearer(key))
+    assert r.status_code == 200 and r.json()["data"]["mailbox"] == "shop"
+    r = c.get("/api/v1/messages?mailbox=sales&site=main", headers=bearer(key))
+    assert r.status_code == 200 and r.json()["data"]["mailbox"] == "sales"
+
+
 def test_draft_routes_never_take_a_recipient(env):
     store, s = env
     mid = inbound(store, sender="customer@example.test")

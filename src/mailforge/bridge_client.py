@@ -38,9 +38,8 @@ _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 HOW_TO_GET_A_KEY = (
     "No agent key. The bridge calls the MailForge API as an agent and needs that agent's key: "
-    f"set {KEY_ENV}=<key> or pass --key-file <file>. The owner makes one on the machine "
-    "with: mailforge agents add <name> --preset reader --mailbox <mailbox> --key-file <file> "
-    "(see docs/api.md)."
+    f"set {KEY_ENV}=<key> or pass --key-file <file>. Keys are not made by agents: ask the owner "
+    "to connect this agent in MailForge Settings (or with mailforge agents add on the PC)."
 )
 
 
@@ -172,9 +171,12 @@ def request_for(op: str, site: str, payload: dict[str, Any]) -> Call:
     if isinstance(sending, str) and sending.strip() and "mailbox" not in p:
         p["mailbox"] = sending.strip()  # the mailbox the draft is written in
     query: dict[str, str] = {}
+    in_payload = p.pop("site", None)  # the --site flag wins; a different one is refused
+    if in_payload not in (None, "") and str(in_payload).strip().lower() != str(site).strip().lower():
+        raise ClientError("invalid_request", "the payload names a different site than --site")
     if spec.target != "agent":
         for name in ("mailbox", "site"):
-            value = p.pop(name, None) if name == "mailbox" else (p.pop("site", None) or site)
+            value = p.pop(name, None) if name == "mailbox" else site
             if value:
                 query[name] = _text(name, value)
     else:

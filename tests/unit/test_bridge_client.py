@@ -49,6 +49,14 @@ PAYLOADS: dict[str, dict] = {
 }
 
 
+def test_site_flag_wins_and_a_payload_site_that_differs_is_refused():
+    c = bcl.request_for("list", "main", {"site": "main"})
+    assert c.query["site"] == "main"
+    with pytest.raises(bcl.ClientError) as e:
+        bcl.request_for("list", "main", {"site": "shop"})
+    assert e.value.code == "invalid_request"
+
+
 def test_the_bridge_has_exactly_the_40_ops_this_table_knows():
     assert set(PAYLOADS) == set(bridge_cli.OPS) and len(PAYLOADS) == 40
 
@@ -103,7 +111,7 @@ def test_no_key_refuses_with_how_to_make_one(monkeypatch, capsys):
     assert bridge_cli.run_bridge("status", "main", None, "http://127.0.0.1:9") == 2
     out = json.loads(capsys.readouterr().out)
     assert out["error"]["code"] == "no_key"
-    assert "mailforge agents add" in out["error"]["message"] and "--key-file" in out["error"]["message"]
+    assert "ask the owner" in out["error"]["message"] and "--preset" not in out["error"]["message"]
 
 
 def test_key_file_rules(tmp_path):
