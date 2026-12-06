@@ -262,3 +262,25 @@ def test_file_changed_since_the_plan_aborts(tmp_path, monkeypatch):
     rc, out = migrate(cfg)
     assert rc == 1 and "changed while" in out and "NOT changed" in out
     assert cfg.read_text(encoding="utf-8").endswith("# edited meanwhile\n") and "[ai]" not in cfg.read_text(encoding="utf-8")
+
+
+def _migrate_text(tmp_path, text):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(text, encoding="utf-8")
+    cfg.chmod(0o600)
+    return cfg, *migrate(cfg)
+
+
+def test_dead_key_in_a_quoted_form_is_dropped_and_reported_truthfully(tmp_path):
+    cfg, rc, out = _migrate_text(tmp_path, '[openclaw]\nenabled = true\n"agent_send_enabled" = true\nagent_send_per_hour = 5\n')
+    assert rc == 0, out
+    new = tomllib.loads(cfg.read_text(encoding="utf-8"))
+    assert "openclaw" not in new and new["agents"] == {"enabled": True}
+    assert "dropped agents.agent_send_enabled" in out.replace("  ", " ") or "agents.agent_send_enabled" in out
+
+
+def test_dead_key_that_cannot_be_removed_is_refused_not_called_dropped(tmp_path):
+    text = '[openclaw]\nenabled = true\nagent_send_enabled = """\ntrue\n"""\n'
+    cfg, rc, out = _migrate_text(tmp_path, text)
+    # a layout migrate cannot edit safely: nothing changes, nothing is reported as dropped
+    assert rc == 1 and "dropped" not in out and cfg.read_text(encoding="utf-8") == text

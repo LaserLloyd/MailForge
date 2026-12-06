@@ -82,7 +82,7 @@ def _drop_dead_keys(lines: list[str]) -> list[str]:
     dropped: list[str] = []
     current: str | None = None
     out: list[str] = []
-    key_re = re.compile(r"^\s*(" + "|".join(REMOVED_AGENT_KEYS) + r")\s*=")
+    key_re = re.compile(r"^\s*[\"']?(" + "|".join(REMOVED_AGENT_KEYS) + r")[\"']?\s*=")
     for line in lines:
         info = _table_name(line)
         if info is not None:
@@ -144,22 +144,24 @@ def plan_migration(text: str) -> Plan:
         notes.append(Note("[openclaw]", "kept", "both [agents] and [openclaw] exist: [agents] is used, [openclaw] left as it is"))
     dead: list[str] = []
     agents_tbl = data.get("agents") if "agents" in data else data.get("openclaw")
-    if isinstance(agents_tbl, dict):
-        for key, value in agents_tbl.items():
-            if key in REMOVED_AGENT_KEYS and (renamed or "agents" in data):
-                notes.append(Note(f"agents.{key}", "dropped", "agents never send mail; the key was dead"))
-            else:
-                extra = " (the heavy-lift route; unrelated to the AI level)" if key.startswith("heavy_lift") else ""
-                notes.append(Note(f"agents.{key}", "kept", extra.strip()))
-    if "agents" in data or renamed:
+    editable = renamed or "agents" in data
+    if editable:
         dead_found, lines = _drop_dead_keys(lines)  # type: ignore[misc]
         dead = list(dead_found)
-        dead_in_data = [k for k in REMOVED_AGENT_KEYS if isinstance(data.get("agents"), dict) and k in data["agents"]]
-        if set(dead_in_data) - set(dead):
+        # the table that is (or becomes) [agents] is the one to check, whichever name it has now
+        present = [k for k in REMOVED_AGENT_KEYS if isinstance(agents_tbl, dict) and k in agents_tbl]
+        if set(present) - set(dead):
             raise MigrationError(
                 "a dead agent-send key is written in a layout migrate cannot edit safely "
                 "(inline table or multi-line value); remove it by hand. Nothing changed."
             )
+    if isinstance(agents_tbl, dict):
+        for key in agents_tbl:
+            if key in dead:
+                notes.append(Note(f"agents.{key}", "dropped", "agents never send mail; the key was dead"))
+            else:
+                extra = " (the heavy-lift route; unrelated to the AI level)" if key.startswith("heavy_lift") else ""
+                notes.append(Note(f"agents.{key}", "kept", extra.strip()))
 
     # 2. [ai].
     ai: dict[str, Any] | None = None
