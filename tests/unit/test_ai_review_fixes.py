@@ -57,27 +57,29 @@ def home(tmp_path, monkeypatch):
 
 # 1 ------------------------------------------------------------------------
 def test_settings_page_save_keeps_ai_table_in_step(home):
+    from mailforge.ai import choice as ch
     from mailforge.llm.bridge import LMStudioBridge
-    from mailforge.ui.pages.settings.ai import apply_backend_choice
 
     s = Settings()
     assert s.ai is not None and s.ai.backend == "hosted"
     assert LMStudioBridge.from_settings(s).primary == "api"
-    # the owner turns the hosted provider off on the page
-    apply_backend_choice(s, primary="local", preset="custom", url="", model="", fallback=False)
+    # the owner turns the hosted provider off on the page (Local model, no fallback)
+    ch.apply(s, ch.candidate(s, ch.Choice(level="local", local_url="http://localhost:1234/v1", local_model="m")))
     s.save(home)
     again = Settings()  # a restart
     assert again.llm.primary == "local"
     assert again.ai.backend == "local" and again.ai.fallback == "none"
     b = LMStudioBridge.from_settings(again)
     assert b.primary == "local" and not b.use_cloud and b.cloud_base_url == ""
-    # and back on: the hosted values reach [ai] too
-    apply_backend_choice(again, primary="api", preset="deepseek", url="https://api.deepseek.com/v1",
-                         model="deepseek-v4-flash", fallback=True)
+    # and back on: the hosted values reach [ai] and [llm] too
+    ch.apply(again, ch.candidate(again, ch.Choice(
+        level="hosted", fallback="local", hosted="deepseek", hosted_url="https://api.deepseek.com/v1",
+        hosted_model="deepseek-v4-flash")))
     again.save(home)
     third = Settings()
     assert third.ai.backend == "hosted" and third.ai.fallback == "local"
     assert third.ai.hosted.base_url == "https://api.deepseek.com/v1" and third.ai.hosted.model == "deepseek-v4-flash"
+    assert third.llm.primary == "api" and third.llm.api_model == "deepseek-v4-flash"
 
 
 # 2 ------------------------------------------------------------------------

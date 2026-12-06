@@ -4,14 +4,13 @@ the degradation order: backend, then fallback, then the no-AI path."""
 from __future__ import annotations
 
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, Callable
 
 from ..config import AiSettings
-from ..llm.providers import PRESETS, resolve_api_key, validate_remote_url
+from ..llm.providers import PRESETS, resolve_api_key, resolve_platform_key, validate_remote_url
 from .anthropic_compat import AnthropicCompatBackend
 from .base import Backend, TaskResult
 from .legacy import map_legacy
@@ -97,7 +96,7 @@ def default_key_for(level: str, ai: AiSettings) -> str:
     if level == "hosted":
         return resolve_api_key(SimpleNamespace(cloud_key_env=ai.hosted.key_env))
     if level == "platform":
-        return (os.environ.get(ai.platform.key_env) or "").strip() if ai.platform.key_env else ""
+        return resolve_platform_key(ai.platform.key_env)
     from ..llm.bridge import resolve_llm_api_key
 
     return resolve_llm_api_key(SimpleNamespace(api_key_env=ai.local.key_env))
@@ -126,7 +125,7 @@ def build_backend(level: str, ai: AiSettings, key_for: KeyFor = default_key_for)
             raise ValueError("the local server's base URL is empty")
         return OpenAICompatBackend(
             level="local", remote=False, base_url=_plain_url(loc.base_url),
-            model=loc.model, key=key_for("local", ai),
+            model=loc.model, key=key_for("local", ai), timeout=ai.timeout_s,
         )
     if level == "hosted":
         base, model = hosted_preset(ai)
@@ -138,11 +137,13 @@ def build_backend(level: str, ai: AiSettings, key_for: KeyFor = default_key_for)
         return cls(
             level="hosted", remote=True, base_url=base, model=model, key=key_for("hosted", ai),
             extra_body=extra, price_in_per_1m=ai.hosted.price_in_per_1m, price_out_per_1m=ai.hosted.price_out_per_1m,
+            timeout=ai.timeout_s,
         )
     if level == "platform":
         p = ai.platform
         return OpenAICompatBackend(
             level="platform", remote=True, base_url=validate_remote_url(p.base_url), model=p.model, key=key_for("platform", ai),
+            timeout=ai.timeout_s,
         )
     raise ValueError(f"unknown AI level {level!r}")
 
@@ -168,6 +169,8 @@ class BackendChain:
         """Run a task. ``data`` None means: use the rule-based path."""
         if not self.feature_enabled(name):
             return TaskResult(None, "disabled")
+        from . import health
+
         task = get_task(name)
         last = TaskResult(None, "none")
         for backend in (self.primary, self.fallback):
@@ -178,7 +181,10 @@ class BackendChain:
                 continue
             result = await backend.run(task, payload)
             if result.ok:
+                health.note_ok()
                 return result
+            if result.reason in ("unavailable", "auth", "plan_limit", "busy", "refused"):
+                health.note_failure(result.reason)
             last = result
             if result.reason == "plan_limit":
                 _PLAN_PAUSES[_identity(backend)] = self.clock() + PLAN_LIMIT_PAUSE_S

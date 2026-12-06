@@ -1,4 +1,10 @@
-"""Settings > AI: which model reads and drafts your mail, and what it is allowed to see."""
+"""Settings > AI: which model reads and drafts your mail, and where your mail text goes.
+
+One setting with four levels (No AI, Local model, Hosted service, Platform). Choosing a
+level shows that level's form; Save writes ``[ai]`` through :mod:`mailforge.ai.choice`.
+A level that sends mail text to another machine can only be saved after a passed Test and
+a confirmed disclosure for exactly those settings.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +13,8 @@ from typing import Any
 
 from nicegui import ui
 
+from ....ai import choice as ch
+from ....ai.registry import effective_ai
 from ... import settings_kit as kit
 from ._ctx import Ctx
 
@@ -14,165 +22,350 @@ log = logging.getLogger(__name__)
 
 TITLE = "AI"
 ICON = "smart_toy"
-INTRO = "Choose what reads and drafts your mail, and which mail it may see."
+INTRO = "Choose what reads and drafts your mail, and where your mail text goes."
+
+LEVEL_OPTIONS: list[tuple[str, str, str]] = [
+    ("none", "No AI", "Rules sort your mail and nothing is ever sent to a model. Everything keeps working."),
+    ("local", "Local model", "A model server on your own computer or network. Mail text stays with you."),
+    ("hosted", "Hosted service",
+     "A provider you pay or subscribe to (MiniMax, DeepSeek, OpenAI, Anthropic and others). "
+     "The text of the mail it works on is sent to the provider."),
+    ("platform", "Platform",
+     "An agent platform's model endpoint. The mail text enters the platform's sessions and may stay in its memory."),
+]
 
 
-def apply_backend_choice(settings: Any, *, primary: str, preset: str, url: str, model: str, fallback: bool) -> None:
-    """Write the page's choice into ``[llm]`` and into ``[ai]`` (which wins at the
-    next start when it exists), so a saved change is never undone by a restart."""
-    from ....ai.registry import sync_ai_from_llm
-    from ....llm.providers import PRESETS as P
+# ----------------------------------------------------------------------- status
+def status_line(ai: Any) -> tuple[str, str]:
+    """(band state, sentence): the current level and where mail text goes."""
+    if ai.backend == "none":
+        return "info", "No AI. Rules sort your mail and no mail text is sent to any model."
+    if ai.backend == "local":
+        host = _host(ai.local.base_url)
+        return "ok", f"Local model{_model(ai.local.model)} on {host}. Mail text stays on your network."
+    if ai.backend == "hosted":
+        from ....ai.registry import hosted_preset
 
-    llm = settings.llm
-    if preset != str(getattr(llm, "api_preset", "") or ""):
-        po = P.get(preset)
-        llm.api_extra_body = dict(po.extra_body) if po else {}
-    llm.primary = "api" if primary == "api" else "local"
-    llm.api_preset = preset
-    llm.api_base_url = url
-    llm.api_model = model
-    llm.fallback_to_local = bool(fallback)
-    sync_ai_from_llm(settings)
+        base, model = hosted_preset(ai)
+        extra = " If it fails, your local model answers." if ai.fallback == "local" else ""
+        return "warn", (f"Hosted service{_model(model)} at {_host(base)}. "
+                        f"Mail text is sent there, never held or quarantined mail.{extra}")
+    base = ai.platform.base_url
+    return "warn", (f"Platform{_model(ai.platform.model)} at {_host(base)}. Mail text is sent there and may be kept "
+                    "in its sessions and memory. Held and quarantined mail is never sent.")
 
 
+def _host(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).netloc or url or "an address that is not set"
+
+
+def _model(model: str) -> str:
+    return f" ({model})" if model.strip() else ""
+
+
+def test_summary(res: Any) -> tuple[bool, str]:
+    """(passed, one plain sentence) for a :class:`TestResult`."""
+    if res.plan_limit:
+        return False, "Plan limit reached. The provider says the plan or balance is used up."
+    if res.passed:
+        return True, f"Test passed: {res.model or 'the model'} answered with valid JSON in {res.latency_ms} ms."
+    if not res.reachable:
+        return False, res.detail or "Could not reach the server. Check the address."
+    if not res.auth:
+        return False, res.detail or "The server refused the key."
+    if not res.model_ok:
+        return False, res.detail or "The server does not know this model."
+    return False, res.detail or "The model answered, but not with valid JSON for the task."
+
+
+# ----------------------------------------------------------------------- page
 def render(ctx: Ctx) -> None:
     settings = ctx.settings
-    llm = getattr(settings, "llm", None)
-    if llm is None:
+    if getattr(settings, "llm", None) is None:
         kit.empty("AI is not configured", "This build has no AI settings.")
         return
+    state: dict[str, Any] = {"sel": effective_ai(settings).backend, "gate": ch.Gate(), "note": ""}
+    body = ui.element("div").style("display: contents")
 
-    from ....llm.providers import PRESETS, resolve_api_key
+    def build() -> None:
+        body.clear()
+        with body:
+            _build(ctx, state, build)
 
-    api = str(getattr(llm, "primary", "local") or "local") == "api"
-    key_stored = bool(resolve_api_key(llm))
-    if api:
-        kit.band("info", "Mail text is sent to your chosen provider. Quarantined mail never is.")
-    else:
-        kit.band("ok", "Everything runs on your own model server. Mail text stays on your network.")
-
-    _backend_form(ctx, llm, PRESETS, key_stored)
-    _features(ctx)
-    with kit.section("Models", "What the model server offers, and which models MailForge uses.",
-                     id="ai-models"):
-        with kit.card():
-            with kit.row("Models", "See what is installed and which model answers.", id="ai-models-link") as _:
-                ui.link("Open models", "/settings/ai/models").classes("btn-secondary")
-    _advanced(ctx)
+    build()
 
 
-def _backend_form(ctx: Ctx, llm: Any, presets: dict, key_stored: bool) -> None:
+def _build(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
     settings = ctx.settings
-    form = kit.Form("ai")
-    res_holder: dict[str, Any] = {}
-    cur_preset = str(getattr(llm, "api_preset", "") or "custom")
-    if cur_preset not in presets:
-        cur_preset = "custom"
+    ai = effective_ai(settings)
+    kit.band(*status_line(ai), id="ai-status")
 
-    with kit.section("Where the AI runs", "A model server on your own network is private and has no "
-                     "per-use cost. A hosted provider needs no hardware, but the text of the mail it "
-                     "works on is sent to it.", id="ai-backend"):
-        form.radios("primary", "Where the AI runs", [
-            ("local", "Local server", "Your own model server. Mail text stays on your network."),
-            ("api", "API provider", "A hosted model. The text of the mail it works on is sent to the provider."),
-        ], str(getattr(llm, "primary", "local") or "local"))
-        with kit.card():
-            form.select("preset", "Provider", "Fills in the address and model for you.",
-                        {k: v.label for k, v in presets.items()}, cur_preset)
-            form.text("base", "Provider address", "The API base URL.", value=str(getattr(llm, "api_base_url", "") or ""),
+    with kit.section("Where the AI runs", "Pick one. You can change it at any time; nothing is sent anywhere "
+                     "until you save a level that sends mail text.", id="ai-backend"):
+        holder: dict[str, Any] = {}
+
+        def choose(level: str) -> None:
+            state["sel"] = level
+            state["gate"] = ch.Gate()
+            slot = holder["slot"]
+            slot.clear()
+            with slot:
+                _level_form(ctx, state, rebuild)
+
+        picker = kit.Form("ai-level")
+        picker.radios("level", "Level", LEVEL_OPTIONS, state["sel"], on_change=choose)
+        holder["slot"] = slot = ui.element("div").style("margin-top: var(--space-3)")
+        with slot:
+            _level_form(ctx, state, rebuild)
+
+    _features(ctx, ai)
+    with kit.section("Models", "What the model server offers, and which models MailForge uses.", id="ai-models-sec"):
+        with kit.more("sub", "Models", "See what is installed and which model answers.", id="ai-models"):
+            with kit.card():
+                with kit.row("Models page", "Opens the list of models on your local server.", id="ai-models-link"):
+                    ui.link("Open models", "/settings/ai/models").classes("btn-secondary")
+    _advanced(ctx, ai)
+
+
+# ----------------------------------------------------------------------- one level's form
+def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
+    settings = ctx.settings
+    ai = effective_ai(settings)
+    level = state["sel"]
+    gate: ch.Gate = state["gate"]
+    form = kit.Form(f"ai-{level}")
+    remote = level in ch.REMOTE_LEVELS
+    holder: dict[str, Any] = {}
+
+    with kit.card():
+        if level == "none":
+            with kit.row("No model is used", "Rules do the sorting. Switch on a model later when you want one.",
+                         id="ai-none-note"):
+                pass
+        elif level == "local":
+            form.text("url", "Server address", "Any OpenAI-compatible server, for example LM Studio or llama.cpp.",
+                      value=ai.local.base_url, placeholder="http://localhost:1234/v1")
+            form.text("model", "Model", "The model's name as the server lists it.", value=ai.local.model)
+        elif level == "hosted":
+            cur = ch.hosted_choice_of(ai)
+
+            def fill(value: str) -> None:
+                url, model = ch.hosted_defaults(value)
+                kit.set_dom("ai-hosted-url-c", "value", url)
+                kit.set_dom("ai-hosted-model-c", "value", model)
+
+            form.select("provider", "Provider", "Fills in the address and a model for you.",
+                        ch.HOSTED_CHOICES, cur, on_change=fill)
+            form.text("url", "Provider address", "Leave it as filled in unless your provider says otherwise.",
+                      value=ai.hosted.base_url or ch.hosted_defaults(cur)[0],
                       placeholder="https://api.example.com/v1")
-            form.text("model", "Model", "", value=str(getattr(llm, "api_model", "") or ""))
-            form.text("key", "API key", "Kept in the system keyring, never in the settings file.",
-                      type_="password", stored_secret=key_stored)
-            form.switch("fallback", "Use the local server if the provider fails",
-                        "When a limit is reached or the provider is offline.",
-                        bool(getattr(llm, "fallback_to_local", True)))
-        res = kit.result(id="ai-result")
-        res_holder["res"] = res
-        with kit.actions():
-            kit.button("Test connection", "secondary", on_click=lambda: _test())
-            kit.button("Save", "primary", on_click=lambda: _save())
+            form.text("model", "Model", "The model's name as your provider lists it.",
+                      value=ai.hosted.model or ch.hosted_defaults(cur)[1])
+            form.text("key", "Key", "Kept in the system keyring, never in the settings file.",
+                      type_="password", stored_secret=_key_stored(ai, "hosted"))
+        else:
+            form.text("url", "Platform address", "The platform's OpenAI-compatible address.",
+                      value=ai.platform.base_url, placeholder="https://platform.example.com/v1")
+            form.text("model", "Model", "The model or agent name the platform offers.", value=ai.platform.model)
+            form.text("key", "Key", "Kept in the system keyring, never in the settings file.",
+                      type_="password", stored_secret=_key_stored(ai, "platform"))
+    res = kit.result(id="ai-result")
+    holder["res"] = res
+    if state.get("note"):
+        kit.say(res, state["note"], True, clear_after=5.0)
+        state["note"] = ""
+    with kit.actions():
+        if level != "none":
+            kit.button("Test", "secondary", on_click=lambda: _test(), id="ai-test")
+        save = kit.button("Save" if level != "none" else "Use no AI", "primary",
+                          on_click=lambda: _save(), id="ai-save", disabled=remote and gate.tested == "")
+    if remote:
+        kit.tag("Save unlocks after Test passes. You then see exactly what is sent before anything is saved.",
+                "p", "dev-group-hint", id="ai-gate-note").style("margin-top: var(--space-2)")
+
+    def read(v: dict[str, Any]) -> tuple[ch.Choice, str]:
+        c = ch.Choice(level=level, fallback=ai.fallback, timeout_s=ai.timeout_s,
+                      price_in=ai.hosted.price_in_per_1m, price_out=ai.hosted.price_out_per_1m)
+        if level == "local":
+            c.local_url, c.local_model = str(v.get("url") or ""), str(v.get("model") or "")
+        elif level == "hosted":
+            c.hosted = str(v.get("provider") or "custom")
+            c.hosted_url, c.hosted_model = str(v.get("url") or ""), str(v.get("model") or "")
+            c.key = str(v.get("key") or "")
+        elif level == "platform":
+            c.platform_url, c.platform_model = str(v.get("url") or ""), str(v.get("model") or "")
+            c.key = str(v.get("key") or "")
+        return c, c.key
+
+    async def _prepare() -> tuple[Any, Any, str, str] | None:
+        """The candidate [ai], its backend and fingerprint from what is typed now; None after saying why not."""
+        v = await form.values()
+        c, typed = read(v)
+        try:
+            cand = ch.candidate(settings, c)
+            if level == "hosted" and not (typed.strip() or _key_stored(cand, "hosted")):
+                raise ValueError("enter the provider's key")
+            backend = ch.backend_for(cand, typed) if level != "none" else None
+        except ValueError as exc:
+            kit.say(res, f"Not saved: {kit.reason_of(exc)}" if holder.get("saving") else kit.reason_of(exc), False)
+            return None
+        return cand, backend, typed, ch.fingerprint(cand, typed)
 
     async def _test() -> None:
-        from ....llm.bridge import LMStudioBridge
-        from ....llm.providers import PRESETS as P, resolve_api_key as rk, validate_base_url
-
-        res = res_holder["res"]
-        v = await form.values()
-        try:
-            url = validate_base_url(str(v.get("base") or ""))
-        except ValueError as e:
-            kit.say(res, str(e), False)
+        holder["saving"] = False
+        prep = await _prepare()
+        if prep is None:
             return
-        k = str(v.get("key") or "").strip() or rk(llm)
-        if not k:
-            kit.say(res, "Enter an API key first.", False)
-            return
-        chosen = P.get(str(v.get("preset") or ""))
-        probe = LMStudioBridge(
-            host="127.0.0.1:9", model_id="-", embed_id="-", timeout=40.0, cloud_base_url=url,
-            cloud_model=str(v.get("model") or "").strip(), cloud_key=k,
-            cloud_extra_body=dict(chosen.extra_body) if chosen else {}, primary="api",
-            fallback_to_local=False)
-        kit.say(res, "Testing...", None)
-        answer = await probe.chat([{"role": "user", "content": "Reply with the single word OK."}],
-                                  temperature=0.0)
-        if answer:
-            kit.say(res, f"{probe.cloud_model} answered.", True)
-        else:
-            kit.say(res, "No answer. Check the address, the model name and the key.", False)
+        cand, backend, typed, fp = prep
+        kit.say(res, "Testing with one made-up mail. Nothing of yours is sent.", None)
+        result = await backend.test()
+        ok, text = test_summary(result)
+        gate.tested = fp if ok else ""
+        gate.confirmed = ""
+        kit.say(res, text, ok)
+        if remote:
+            kit.props(save, disabled=not ok)
 
     async def _save() -> None:
-        from ....llm.providers import PRESETS as P, resolve_api_key as rk, store_api_key, validate_base_url
+        holder["saving"] = True
+        prep = await _prepare()
+        if prep is None:
+            return
+        cand, backend, typed, fp = prep
+        if remote:
+            if gate.tested != fp:
+                kit.say(res, "Not saved: " + ch.may_save(cand, fp, gate), False)
+                return
+            _disclosure_dialog(backend, lambda: _commit(cand, typed, fp, backend))
+            return
+        _commit(cand, typed, fp, backend)
 
-        res = res_holder["res"]
-        v = await form.values()
-        old = {a: getattr(llm, a) for a in ("primary", "api_preset", "api_base_url", "api_model",
-                                            "api_extra_body", "fallback_to_local")}
+    def _commit(cand: Any, typed: str, fp: str, backend: Any) -> None:
+        if remote:
+            gate.confirmed = fp
+            why = ch.may_save(cand, fp, gate)
+            if why:
+                kit.say(res, f"Not saved: {why}", False)
+                return
+        snap = ch.snapshot(settings)
         try:
-            primary = "api" if str(v.get("primary")) == "api" else "local"
-            chosen_id = str(v.get("preset") or "custom")
-            url = str(v.get("base") or "").strip()
-            name = str(v.get("model") or "").strip()
-            new_key = str(v.get("key") or "").strip()
-            if primary == "api" or url:
-                url = validate_base_url(url)
-            if primary == "api" and not name:
-                raise ValueError("enter the model name")
-            if primary == "api" and not (new_key or rk(llm)):
-                raise ValueError("enter the provider's API key")
-            if new_key:
-                store_api_key(new_key)
-                form.clear("key")
+            if typed.strip():
+                _store_key(level, typed)
+            kit.persist(settings, lambda: ch.apply(settings, cand), lambda: ch.restore(settings, snap))
+        except Exception as exc:  # noqa: BLE001 - shown, state rolled back
+            kit.say(res, f"Not saved: {kit.reason_of(exc)}", False)
+            return
+        _bridge_follows(ctx)
+        state["note"] = "Saved."
+        rebuild()
 
-            ai_before = settings.ai.model_copy(deep=True) if getattr(settings, "ai", None) is not None else None
+
+def _key_stored(ai: Any, level: str) -> bool:
+    try:
+        if level == "hosted":
+            from ....llm.providers import resolve_api_key
+            from types import SimpleNamespace
+
+            return bool(resolve_api_key(SimpleNamespace(cloud_key_env=ai.hosted.key_env)))
+        from ....llm.providers import resolve_platform_key
+
+        return bool(resolve_platform_key(ai.platform.key_env))
+    except Exception:  # noqa: BLE001 - no keyring: no stored key
+        return False
+
+
+def _store_key(level: str, value: str) -> None:
+    from ....llm.providers import store_api_key, store_platform_key
+
+    (store_api_key if level == "hosted" else store_platform_key)(value)
+
+
+def _bridge_follows(ctx: Ctx) -> None:
+    apply = getattr(ctx.bridge, "apply_settings", None)
+    if callable(apply):  # live: the next mail uses the new choice, no restart
+        apply(ctx.settings)
+
+
+# ----------------------------------------------------------------------- disclosure
+def _disclosure_dialog(backend: Any, on_confirm: Any) -> None:
+    """Before mail text leaves this machine: where it goes and exactly what is sent."""
+    d = ch.disclosure_lines(backend)
+    where = d["host"] or "the provider"
+    with ui.dialog() as dialog, ui.card().classes("bb-card").style("width: min(520px, 94vw); padding: 18px"):
+        ui.label(f"Send mail text to {where}?").classes("text-h6").props("id=ai-disclosure-title")
+        ui.label("If you save, the AI sends this much of each mail it works on:").classes("text-body2")
+        with ui.element("ul").props("id=ai-disclosure-fields"):
+            for f in d["fields"]:
+                kit.tag(f, "li", "text-body2", data_field="1")
+        ui.label(d["never"]).classes("text-body2").props("id=ai-disclosure-never")
+        for note in d["notes"]:
+            ui.label(note).classes("text-body2")
+        if d["per100"] is not None:
+            ui.label(f"About {d['per100']:.4f} USD per 100 mails, from the prices you entered.").classes("text-body2")
+        else:
+            ui.label("Cost: ask your provider; you pay it, not MailForge. Prices can be entered under Advanced.") \
+                .classes("text-body2")
+        with ui.row().classes("justify-end w-full").style("gap: 8px; margin-top: 12px"):
+            ui.button("Cancel", on_click=dialog.close).props("flat no-caps id=ai-disclosure-cancel")
+
+            def go() -> None:
+                dialog.close()
+                on_confirm()
+
+            ui.button(f"Send mail text to {where}", on_click=go).props("no-caps color=primary id=ai-disclosure-ok")
+    dialog.open()
+
+
+# ----------------------------------------------------------------------- features
+FEATURES: list[tuple[str, str, str, str]] = [
+    # (key, id, label, hint)
+    ("tags", "ai-tag-model", "Ask a model about mail the rules are unsure of",
+     "The model sees the sender, the subject, the first 700 characters and the attachment names. "
+     "Never attachments, never held mail. Model tags never file mail by themselves."),
+    ("needs", "ai-needs", "Work out what each mail needs from you",
+     "Rules decide first. The model only helps with mail they are unsure about."),
+    ("summaries", "ai-summaries", "One-line summaries",
+     "A short line for each mail. On a hosted service every summary costs a little."),
+    ("auto_drafts", "ai-auto-drafts", "Prepare reply drafts ahead of time",
+     "Only for mail that needs a reply. A draft is never sent without you."),
+    ("learning", "ai-learning", "Learn from the replies you edit",
+     "Notes about your wording are stored on this computer."),
+    ("translation", "ai-translate", "Translate mail that is not in English",
+     "The English text is shown under the original, for you only."),
+]
+
+
+def _features(ctx: Ctx, ai: Any) -> None:
+    settings = ctx.settings
+    locked = ai.backend == "none"
+
+    def setter(key: str):
+        def _set(v: bool) -> None:
+            snap = ch.snapshot(settings)
 
             def apply() -> None:
-                apply_backend_choice(settings, primary=primary, preset=chosen_id, url=url, model=name,
-                                     fallback=bool(v.get("fallback")))
+                cur = effective_ai(settings).model_copy(deep=True)
+                setattr(cur.features, key, bool(v))
+                ch.apply(settings, cur)
 
-            def revert() -> None:
-                for a, val in old.items():
-                    setattr(llm, a, val)
-                if ai_before is not None:
-                    settings.ai = ai_before
+            kit.persist(settings, apply, lambda: ch.restore(settings, snap))
+        return _set
 
-            kit.persist(settings, apply, revert)
-            configure = getattr(ctx.bridge, "configure_cloud", None)
-            if callable(configure):  # live: the next mail uses the new model, no restart
-                configure(base_url=url, model=name, key=rk(llm) if primary == "api" else "",
-                          extra_body=llm.api_extra_body, primary=primary,
-                          fallback_to_local=llm.fallback_to_local)
-        except (ValueError, kit.SaveError) as e:
-            kit.say(res, f"Not saved: {kit.reason_of(e)}", False)
-            return
-        kit.say(res, "Saved.", True, clear_after=4.0)
+    with kit.section("What the AI may do", "Each switch applies at once. Quarantined mail is never given to any AI.",
+                     id="ai-features"):
+        with kit.card():
+            for key, cid, label, hint in FEATURES:
+                badges = (("idle", "Needs an AI level"),) if locked else ()
+                kit.switch_row(label, hint, id=cid, value=bool(getattr(ai.features, key)) and not locked,
+                               on_change=setter(key), disabled=locked, badges=badges)
 
 
-def _features(ctx: Ctx) -> None:
+# ----------------------------------------------------------------------- advanced
+def _advanced(ctx: Ctx, ai: Any) -> None:
     settings = ctx.settings
     tr = getattr(settings, "translation", None)
-    tg = getattr(settings, "tagging", None)
 
     def setter(obj: Any, attr: str, cast=lambda v: v):
         def _set(v: Any) -> None:
@@ -180,13 +373,33 @@ def _features(ctx: Ctx) -> None:
             kit.persist(settings, lambda: setattr(obj, attr, cast(v)), lambda: setattr(obj, attr, old))
         return _set
 
-    with kit.section("What the AI may do", "Each switch applies at once. Quarantined mail is never given "
-                     "to any AI.", id="ai-features"):
+    def ai_setter(attr: str, cast):
+        def _set(v: Any) -> None:
+            snap = ch.snapshot(settings)
+
+            def apply() -> None:
+                cur = effective_ai(settings).model_copy(deep=True)
+                setattr(cur, attr, cast(v))
+                ch.apply(settings, cur)
+
+            kit.persist(settings, apply, lambda: ch.restore(settings, snap))
+            _bridge_follows(ctx)
+        return _set
+
+    with kit.more("adv", "Advanced", "Fallback, time limits and translation details.", id="ai-advanced"):
         with kit.card():
+            kit.select_row("If the chosen model fails", "Hosted and platform levels can fall back to your local model. "
+                           "Mail text then goes to the local server instead.", id="ai-fallback",
+                           options={"none": "Use rules only", "local": "Ask my local model"}, value=ai.fallback,
+                           on_save=ai_setter("fallback", str))
+            kit.number_row("Wait for an answer (seconds)", "After this long a request counts as unavailable "
+                           "and the rules take over.", id="ai-timeout", value=int(ai.timeout_s), minimum=5, maximum=600,
+                           on_save=ai_setter("timeout_s", float))
+            llm = settings.llm
+            kit.number_row("Context length (tokens)", "How much text the local model is asked to keep in mind.",
+                           id="ai-context", value=int(llm.context_length), minimum=1024, maximum=1_000_000,
+                           on_save=setter(llm, "context_length", int))
             if tr is not None:
-                kit.switch_row("Translate mail that is not in English",
-                               "The English text is shown under the original, for you only.",
-                               id="ai-translate", value=bool(tr.enabled), on_change=setter(tr, "enabled", bool))
                 kit.switch_row("Also translate mail held for review",
                                "Held mail stays withheld from every AI that can act. Turn this off to keep it "
                                "away from all AI.", id="ai-translate-held", value=bool(tr.include_held),
@@ -195,31 +408,6 @@ def _features(ctx: Ctx) -> None:
                                "Never send mail text to a provider for translation.",
                                id="ai-translate-local", value=bool(tr.local_only),
                                on_change=setter(tr, "local_only", bool))
-            if tg is not None:
-                kit.switch_row("Ask a model about mail the rules are unsure of",
-                               "The model sees the sender, the subject, the first 700 characters and the "
-                               "attachment names. Never attachments, never held mail. Model tags never file "
-                               "mail by themselves.", id="ai-tag-model", value=bool(tg.model_enabled),
-                               on_change=setter(tg, "model_enabled", bool))
-                kit.select_row("Which model tags mail", "Local is free. The API route is billed by your "
-                               "provider.", id="ai-tag-route",
-                               options={"local": "Local server (free)", "api": "API model (billed)"},
-                               value=str(tg.model_route), on_save=setter(tg, "model_route", str))
-
-
-def _advanced(ctx: Ctx) -> None:
-    settings = ctx.settings
-    tr = getattr(settings, "translation", None)
-
-    def setter(obj: Any, attr: str, cast=lambda v: v):
-        def _set(v: Any) -> None:
-            old = getattr(obj, attr)
-            kit.persist(settings, lambda: setattr(obj, attr, cast(v)), lambda: setattr(obj, attr, old))
-        return _set
-
-    if tr is not None:
-        with kit.more("adv", "Advanced: how much is translated", "How far back and how long."):
-            with kit.card():
                 kit.number_row("Translate mail from the last (days)", "Older mail can still be translated "
                                "from the message itself.", id="ai-translate-days",
                                value=int(tr.backfill_days), minimum=0, maximum=365,

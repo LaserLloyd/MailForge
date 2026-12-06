@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 KEYRING_KIND = "llm"
 KEYRING_ACCOUNT = "api"
+PLATFORM_KEYRING_ACCOUNT = "platform"
 
 
 @dataclass(frozen=True)
@@ -116,6 +117,27 @@ def resolve_api_key(llm: Any) -> str:
     except Exception:  # noqa: BLE001 — no keyring backend: no key
         return ""
     return secret.get_secret_value().strip() if secret is not None else ""
+
+
+def resolve_platform_key(env_name: str = "") -> str:
+    """The agent-platform key: the named environment variable first, then the
+    keyring entry ``llm/platform``. ``""`` when none is set. Never logged."""
+    value = (os.environ.get(env_name) or "").strip() if env_name else ""
+    if value:
+        return value
+    try:
+        from ..secrets import get_secret
+
+        secret = get_secret(KEYRING_KIND, PLATFORM_KEYRING_ACCOUNT)
+    except Exception:  # noqa: BLE001 - no keyring backend: no key
+        return ""
+    return secret.get_secret_value().strip() if secret is not None else ""
+
+
+def store_platform_key(value: str) -> None:
+    from ..secrets import set_secret
+
+    set_secret(KEYRING_KIND, PLATFORM_KEYRING_ACCOUNT, value.strip())
 
 
 def store_api_key(value: str) -> None:

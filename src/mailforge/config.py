@@ -232,6 +232,8 @@ class AiSettings(_WarnsOnUnknown):
 
     backend: Literal["none", "local", "hosted", "platform"] = "none"
     fallback: Literal["none", "local"] = "none"
+    #: Seconds one model request may take before it counts as unavailable.
+    timeout_s: float = Field(default=120.0, ge=5.0, le=600.0)
     local: AiLocal = Field(default_factory=AiLocal)
     hosted: AiHosted = Field(default_factory=AiHosted)
     platform: AiPlatform = Field(default_factory=AiPlatform)

@@ -722,7 +722,11 @@ def _health_dot(bridge: object | None, store: object | None = None) -> None:
     """Compact live AI/retrieval health status for the app header."""
     dot = ui.element("div").classes("bb-dot")
     with dot:
-        tip = ui.tooltip("checking LM Studio…")
+        tip = ui.tooltip("checking the AI…")
+    # Quiet note beside the dot, shown only while the chosen model is not answering.
+    note = ui.label("AI unavailable, using rules").classes("text-caption bb-ai-note").props("id=ai-unavailable")
+    note.style("color: var(--text-secondary)")
+    note.set_visibility(False)
     retrieval = "references: vector search ready" if getattr(store, "vec_enabled", False) else (
         "references: text-only until sqlite-vec is installed"
     )
@@ -733,18 +737,31 @@ def _health_dot(bridge: object | None, store: object | None = None) -> None:
     async def _probe() -> None:
         import asyncio
 
+        from ..ai import health
+
+        disabled = bool(getattr(bridge, "ai_disabled", False))
+        remote_url = str(getattr(bridge, "ai_url", "") or "")
         try:
-            up = await asyncio.to_thread(lambda: bool(bridge.is_up()))  # type: ignore[attr-defined]
+            if remote_url:  # hosted or platform: only a TCP connect, never a model call
+                up = await asyncio.to_thread(health.tcp_reachable, remote_url)
+            else:
+                up = await asyncio.to_thread(lambda: bool(bridge.is_up()))  # type: ignore[attr-defined]
         except Exception as e:
             log.debug("health probe failed: %s", e)
             up = False
+        failing = (not disabled) and (not up or health.unavailable())
         try:
-            dot.classes(add="bb-dot--up" if up else "bb-dot--down")
+            if disabled:
+                dot.classes(add="bb-dot--idle")
+                tip.set_text(f"No AI is chosen: rules sort your mail; {retrieval}")
+                return
+            dot.classes(add="bb-dot--up" if not failing else "bb-dot--warn")
             model = getattr(bridge, "active_model", None) or getattr(bridge, "model_id", "configured model")
             tip.set_text(
-                f"AI drafting online ({model}); {retrieval}"
-                if up else f"AI drafting OFFLINE — drafts deferred; {retrieval}"
+                f"AI online ({model}); {retrieval}"
+                if not failing else f"AI unavailable, using rules. Mail still works; {retrieval}"
             )
+            note.set_visibility(failing)
         except Exception:
             pass  # page torn down while the probe was in flight
 

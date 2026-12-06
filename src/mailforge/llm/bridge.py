@@ -232,7 +232,7 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
     from ..ai.registry import hosted_preset
     from .providers import resolve_api_key, validate_remote_url
 
-    out: dict[str, Any] = {}
+    out: dict[str, Any] = {"timeout": float(ai.timeout_s)}
     loc = ai.local
     if loc.base_url.strip():
         out["host"] = re.sub(r"/v1/?$", "", loc.base_url.strip())
@@ -261,7 +261,7 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
                 primary="api", fallback_to_local=ai.fallback == "local",
             )
     elif ai.backend == "platform":
-        import os
+        from .providers import resolve_platform_key
 
         p = ai.platform
         try:
@@ -272,7 +272,7 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
             return out
         out.update(
             cloud_base_url=p.base_url, cloud_model=p.model, cloud_extra_body={},
-            cloud_key=(os.environ.get(p.key_env) or "").strip() if p.key_env else "",
+            cloud_key=resolve_platform_key(p.key_env),
             primary="api", fallback_to_local=ai.fallback == "local",
         )
     return out
@@ -365,6 +365,45 @@ class LMStudioBridge:
         self.primary = "api" if primary == "api" else "local"
         self.fallback_to_local = bool(fallback_to_local)
 
+    #: The chosen ``[ai]`` level ("" while the config has no ``[ai]``) and, for the levels that
+    #: leave this machine, the address mail text would go to (for the header's reachability dot).
+    ai_level: str = ""
+    ai_url: str = ""
+
+    def _remember_ai(self, ai: Any) -> None:
+        from ..ai.registry import hosted_preset
+
+        self.ai_level = str(ai.backend) if ai is not None else ""
+        if ai is not None and ai.backend == "hosted":
+            self.ai_url = hosted_preset(ai)[0]
+        elif ai is not None and ai.backend == "platform":
+            self.ai_url = ai.platform.base_url
+        else:
+            self.ai_url = ""
+
+    def apply_settings(self, settings: Any) -> None:
+        """Follow ``[ai]`` live (the Settings page saved a new choice): the next call
+        uses the new server, the new model and the new level without a restart."""
+        ai = getattr(settings, "ai", None)
+        if ai is None:
+            return
+        kw = _ai_overrides(ai)
+        self._remember_ai(ai)
+        self.ai_disabled = bool(kw.get("ai_disabled", False))
+        if "host" in kw:
+            self.host = _normalize_host(kw["host"])
+            self._scheme = _scheme_of(kw["host"])
+        if kw.get("model_id"):
+            self.model_id = kw["model_id"]
+        if "timeout" in kw:
+            self.timeout = float(kw["timeout"])
+        self.configure_cloud(
+            base_url=kw.get("cloud_base_url", ""), model=kw.get("cloud_model", ""),
+            key=kw.get("cloud_key", ""), extra_body=kw.get("cloud_extra_body"),
+            primary=kw.get("primary", "local"),
+            fallback_to_local=bool(kw.get("fallback_to_local", self.fallback_to_local)),
+        )
+
     @property
     def use_cloud(self) -> bool:
         """True when chat goes to the API model first (fully configured)."""
@@ -434,7 +473,7 @@ class LMStudioBridge:
         ai = getattr(settings, "ai", None)
         if ai is not None:  # a migrated config: [ai] decides which server answers
             kw.update(_ai_overrides(ai))
-        return cls(
+        bridge = cls(
             embed_id=llm.embedding_model,
             ttl_seconds=llm.ttl_seconds,
             context_length=llm.context_length,
@@ -443,6 +482,8 @@ class LMStudioBridge:
             heavy_key=heavy_key,
             **kw,
         )
+        bridge._remember_ai(ai)
+        return bridge
 
     # ----- transport helpers -----
     @property
@@ -467,6 +508,8 @@ class LMStudioBridge:
     def probe(self) -> int | None:
         """HTTP status of ``GET /v1/models`` (with the key), or ``None`` when
         the server cannot be reached at all. Diagnostics only."""
+        if self.ai_disabled:  # [ai] backend = "none": nothing is asked of any server
+            return None
         try:
             r = httpx.get(
                 f"{self.base_url}/models", headers=self._auth_headers(), timeout=5.0
@@ -538,6 +581,8 @@ class LMStudioBridge:
         Uses the SDK's ``list_downloaded_models`` when available, else the
         OpenAI-compat ``/v1/models`` endpoint. Returns ``[]`` when down.
         """
+        if self.ai_disabled:
+            return []
         # Prefer the fast API used by the runtime. Native SDK inventory can
         # take minutes to fail against an otherwise healthy remote host.
         try:
@@ -589,6 +634,10 @@ class LMStudioBridge:
         message content, or ``""`` when LM Studio is unreachable (sentinel for
         the DEFERRED_NO_LLM path).
         """
+        if self.ai_disabled:
+            return ""
+        from ..ai import health
+
         if self.use_cloud and not local_only:
             out = await self._post_chat(
                 self.cloud_base_url,
@@ -602,8 +651,10 @@ class LMStudioBridge:
             )
             if out:
                 self.last_model = self.cloud_model
+                health.note_ok()
                 return out
             if not self.fallback_to_local:
+                health.note_failure("hosted")
                 return ""
         out = await self._post_chat(
             self.base_url,
@@ -615,6 +666,9 @@ class LMStudioBridge:
         )
         if out:
             self.last_model = self.model_id
+            health.note_ok()
+        else:
+            health.note_failure("local")
         return out
 
     async def _post_chat(
@@ -894,7 +948,7 @@ class LMStudioBridge:
         Returns one vector per input, in order. Returns ``[]`` when LM Studio
         is unreachable so RAG ingest/retrieve degrade gracefully (spec §4).
         """
-        if not texts:
+        if not texts or self.ai_disabled:  # no AI: mail text goes nowhere, search stays keyword
             return []
         # LM Studio rejects very large multi-input requests even when every
         # individual chunk is within the model context window. Keep batches

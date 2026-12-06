@@ -99,6 +99,11 @@ def _tag(text: str, tag: str, *classes: str, **props: Any) -> ui.label:
     return _props(el, **props)
 
 
+def tag(text: str, name: str, *classes: str, **attrs: Any) -> Any:
+    """A text element with a chosen HTML tag (a list item, a paragraph) and attributes."""
+    return _tag(text, name, *classes, **attrs)
+
+
 def set_dom(control_id: str, prop: str, value: Any) -> None:
     """Set a DOM property of a control by id (used to undo a refused edit and to clear secrets)."""
     ui.run_javascript(
@@ -245,6 +250,20 @@ def _field(tag: str, control_id: str, *, type_: str | None = None, value: Any = 
     return el
 
 
+def _prefill(control_id: str, value: Any) -> None:
+    """Put a starting value into a form field ONCE, after it is drawn.
+
+    A value kept in the element's props is re-applied by the browser on every later update
+    of the page (a Test result, a flash), which would wipe what a person had typed since.
+    So form fields start empty in the props and get their starting value here, one time.
+    """
+    if value is None or value == "":
+        return
+    js = (f"(function(){{var e=document.getElementById({json.dumps(control_id)});"
+          f"if(e&&(e.tagName!=='INPUT'||e.value===''))e.value={json.dumps(value)};}})()")
+    ui.timer(0.05, lambda: ui.run_javascript(js), once=True)
+
+
 def switch(control_id: str, *, label: str, value: bool, disabled: bool = False,
            described_by: str | None = None) -> Any:
     el = ui.element("input")
@@ -283,11 +302,13 @@ def _run_save(res: Any, control_id: str, prop: str, old: Any, do: Callable[[], N
 
 
 def switch_row(label: str, hint: str, *, id: str, value: bool, on_change: Callable[[bool], None],
-               restart: bool = False, ctx: Any = None, badges: tuple = ()) -> RowParts:
-    """A switch row: applies at once. ``on_change(new)`` raises SaveError to refuse."""
+               restart: bool = False, ctx: Any = None, badges: tuple = (), disabled: bool = False) -> RowParts:
+    """A switch row: applies at once. ``on_change(new)`` raises SaveError to refuse.
+    A locked row (``disabled``) stays visible; say why with a badge."""
     state = {"v": bool(value)}
     with row(label, hint, id=id, restart=restart, badges=badges) as p:
-        sw = switch(f"{id}-c", label=label, value=value, described_by=f"{id}-desc" if hint else None)
+        sw = switch(f"{id}-c", label=label, value=value, disabled=disabled,
+                    described_by=f"{id}-desc" if hint else None)
 
         def commit(args: dict) -> None:
             new = bool(args.get("checked"))
@@ -554,20 +575,26 @@ class Form:
             ph = placeholder
             if stored_secret is not None:
                 ph = SECRET_STORED if stored_secret else SECRET_EMPTY
-            _field("input", f"{cid}-c", type_=("number" if number else type_), value=value, placeholder=ph,
+            _field("input", f"{cid}-c", type_=("number" if number else type_), value=None, placeholder=ph,
                    label=label, autocomplete="new-password" if type_ == "password" else "off",
                    aria_describedby=f"{cid}-desc" if hint else None)
+            _prefill(f"{cid}-c", value)
         self._fields[key] = (f"{cid}-c", "text")
         return p
 
-    def select(self, key: str, label: str, hint: str, options: dict[str, str], value: str) -> RowParts:
+    def select(self, key: str, label: str, hint: str, options: dict[str, str], value: str,
+               on_change: Callable[[str], None] | None = None) -> RowParts:
         cid = f"{self.prefix}-{key}"
         with row(label, hint, id=cid) as p:
             sel = _field("select", f"{cid}-c", label=label, classes="ui-select",
                          aria_describedby=f"{cid}-desc" if hint else None)
             with sel:
                 for k, text in options.items():
-                    _tag(text, "option", value=k, selected=(k == value))
+                    _tag(text, "option", value=k)
+            _prefill(f"{cid}-c", value)
+            if on_change is not None:
+                sel.on("change", lambda e: on_change(str(e.args.get("value") or "")),
+                       js_handler="(e) => emit({value: e.target.value})")
         self._fields[key] = (f"{cid}-c", "text")
         return p
 
@@ -578,8 +605,9 @@ class Form:
         self._fields[key] = (f"{cid}-c", "check")
         return p
 
-    def radios(self, key: str, legend: str, options: list[tuple[str, str, str]], value: str) -> Any:
-        grp = choices(f"{self.prefix}-{key}", legend, options, value)
+    def radios(self, key: str, legend: str, options: list[tuple[str, str, str]], value: str,
+               on_change: Callable[[str], None] | None = None) -> Any:
+        grp = choices(f"{self.prefix}-{key}", legend, options, value, on_change)
         self._fields[key] = (f"{self.prefix}-{key}", "radio")
         return grp
 
