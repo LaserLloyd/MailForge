@@ -272,7 +272,8 @@ def _add_form(ctx: Ctx) -> None:
                                  placeholder="Mail reader")
             id_row = form.text("id", "Short id", "Lowercase letters, digits, - and _. Leave empty to use the name.",
                                placeholder="mail-reader")
-            preview = kit.result(id="newagent-id-preview")
+            preview = kit.result(id="newagent-id-preview").style(
+                "display: block; padding: 8px 16px 10px; font-size: 12.5px; color: var(--text-secondary)")
 
             def show_preview(e: Any) -> None:
                 a = e.args or {}
