@@ -18,6 +18,12 @@
 | `mailforge bridge <action> --site <id>` | Site-bound JSON stdin/stdout bridge for a local agent |
 | `mailforge purge-trash` | Report the deletion queue; `--yes` runs the sweep now (`--now` ignores the holding period) |
 | `mailforge rescreen [--site <id>] [--apply]` | Re-apply spam screening and category rules (e.g. GitHub) to stored mail; dry run by default |
+| `mailforge triage-backfill` | Build the search index, previews and rule tags for stored mail (local, no model) |
+| `mailforge search "<query>"` | Search stored mail like the search box (`--newest`) |
+| `mailforge tag-cost` | Size (and, with `--price-in/--price-out`, cost) of a model pass over mail the rules left unsure; sends nothing |
+| `mailforge trash-scan` | Read-only: what the provider's Trash and Junk hold, which of it is money mail, what is already gone |
+| `mailforge trash-restore [--go]` | Move confident receipts/payments/bills/tax mail out of Trash (receipts and payments into their folders); logged, `trash-restore-undo --log` reverses |
+| `mailforge taxes-export --year Y --out F.csv\|F.zip` | The Taxes view as a file |
 | `mailforge audit-verify` | Verify the audit hash chain is intact |
 | `mailforge health` | Print the running service's `/healthz` JSON (exit 0 only when every mailbox is healthy; a fresh install with no mailbox is `degraded`, 503) |
 | `mailforge llm-check` | Is the LLM server reachable, is the API key accepted, are the configured model ids served? (exit 0 / 1 fix needed / 2 unreachable; default ids and overrides: see [Install](install.md)) |

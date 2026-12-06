@@ -27,6 +27,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 **A triage dashboard for several mailboxes.** IMAP across multiple accounts, one dashboard for what needs a reply or action, an AI review queue, bulk actions, and a phone-friendly UI you can install as an app. Drafts use your own style guides and documents. [The approval UI](docs/how-it-works.md#the-approval-ui).
 
 **Additionally:**
+- An inbox that opens on New mail (New / Later / Done instead of read and unread), local full-text search, automatic tags for receipts, payments, bills, tax and compliance mail, one-tap actions with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
 - Local model server or a hosted OpenAI-compatible API, with the local server as fallback ([Configuration](docs/configuration.md))
 - Automatic translation of non-English mail, shown under the original
 - Tamper-evident audit log of every model call, approval and send (`mailforge audit-verify`)
@@ -36,7 +37,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - Demo mode with fictional mail ([Commands](docs/commands.md#demo-mode))
 - Runs as a background service or in Docker on Linux, Windows and macOS ([Install](docs/install.md))
 
-Current version: 0.8.0, see the [changelog](CHANGELOG.md).
+Current version: 0.9.0.dev1 (development build), see the [changelog](CHANGELOG.md).
 
 ## Quick start
 

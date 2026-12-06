@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## Unreleased (dev)
+
+- **Inbox triage.** Home opens on **New** (unopened mail, grouped by day); New / Later / Done replace read/unread (opening = Later; Done = handled; New clears the server's unread flag, Later/Done set it). Existing mail migrates locally (unread = New, read in the last 14 days = Later, older/saved/deleted/spam = Done); nothing is moved on the server.
+- **Search.** Local SQLite FTS5 index (trigram, so Japanese and partial words match) over sender, recipients, subject, text and attachment names; `"phrase"`, `from:`, `to:`, `subject:`, `tag:`, `has:attachment`/`has:pdf`, `before:`/`after:`, `is:`, `in:`, `account:`; best match or newest first; highlighted snippets. A tag word (receipt, invoice, 領収書…) also finds mail with that tag.
+- **Automatic tags** by local rules (English and Japanese): Receipt, Payment, To pay, Tax, Compliance, People (main chips) and Statement, Renewal, Travel, Shipping, Account security, Newsletter / promo, Likely spam. Each has a confidence and a reason; amounts, currency, due date and vendor are extracted. One-tap edits are remembered per sender and never overwritten. Optional model pass for unsure mail (off by default; local server at background priority, or the API model).
+- **Quick picks** on every row (configurable), multi-select bar, "select all Likely spam", keyboard keys, Undo for 12 s and afterwards from the action log. Spam teaches the sender; Delete only moves to Trash (spam is now purged only after a 15-minute Undo window).
+- **Receipts / Payments folders** on the mail server: "File" moves a tagged message (UID MOVE, Message-ID checked, deferred so Undo cancels it); optional automatic filing for rule-sure new mail. **Taxes** page and CSV / zip export. `trash-scan` / `trash-restore` recover deleted money mail from the provider's Trash (logged, reversible); unsure finds wait under "Found in Trash".
+- **Message display.** HTML mail is extracted to readable text (layout tables flattened, hidden preheaders, tracking pixels and "view in browser" lines removed; real data tables kept) and shown formatted in a sandboxed frame (allowlist sanitiser, CSP, no scripts/forms/external CSS, remote images and links only on request). Plain-text mail is never rendered as Markdown.
+
 ## 0.8.0 — 2026-12-02
 
 ### Added

@@ -32,7 +32,22 @@ Gold; design tokens and component conventions live in **`docs/STYLE-GUIDE.md`**)
 It fits phones, tablets and foldables (below 1100 px the sidebar becomes a drawer)
 and can be installed as an app from the browser (PWA; nothing is cached offline):
 
-- **Dashboard** — the triage home: Received today / Unread / Needs reply / Needs
+- **Inbox (home)** — opens on **New**: mail you have not opened yet, grouped by
+  day. Opening a message moves it to **Later**; **Done** clears it (New = the
+  server's unread flag cleared, Later/Done = set; nothing else changes on the
+  server). Tabs New · Later · Done · Saved · Spam · Trash; tag chips with counts
+  (Receipt, Payment, To pay, Tax, Compliance, People; the rest under More).
+  Each row has one-tap buttons (Later, Done, Save, Spam, Delete, File; Not spam
+  on spam), a selection bar for many rows, "select all Likely spam", keyboard
+  keys and an Undo bar. The search box covers sender, recipients, subject, text
+  and attachment names (local full-text index; `"phrase"`, `from:`, `tag:`,
+  `has:attachment`, `before:`/`after:`, `is:`/`in:`). Messages show the sender's
+  own layout in a sandboxed frame (no scripts, forms or remote images until you
+  allow them) or as plain text.
+- **Taxes** — one year's receipts, payments, tax and statement mail by month or
+  vendor, totals per currency (read from the mail text, unverified), and CSV or
+  zip export (CSV + rebuilt .eml + PDF attachments).
+- **Dashboard** (`/dashboard`) — Received today / Unread / Needs reply / Needs
   action / AI drafts to review (plus Quarantined, Questionable and Filtered spam
   when non-zero), then *Needs a reply*, *Needs your action* and *Recent inbox*
   lists with bulk actions. Every chip and row is clickable.
@@ -48,8 +63,8 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   warnings, including an address you have never written to, need an explicit
   "I've read these warnings" tick.
 - **Mail + Compose** — a normal mail view with triage tabs, account filtering, a
-  reading pane with Formatted (Markdown) / Plain text toggle, multi-select bulk
-  Read / Unread / Save / Delete / Restore (Save moves mail to the **Saved** box,
+  reading pane with Formatted (sandboxed) / Text toggle, multi-select bulk
+  Later / Done / Save / Spam / Delete / Restore (Save moves mail to the **Saved** box,
   never auto-deleted; Delete is reversible until its retention period is up — see
   **Spam** below), an attachments card (download-only, never read by any AI),
   click-to-copy addresses, *Show links*, a machine translation under non-English
