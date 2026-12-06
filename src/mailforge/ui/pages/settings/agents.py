@@ -230,7 +230,11 @@ def _add_form(ctx: Ctx) -> None:
                       placeholder="Mail reader")
             form.text("id", "Short id", "Lowercase letters, digits, - and _. Leave empty to use the name.",
                       placeholder="mail-reader")
+        with kit.section("Start from", "The preset only fills in the first ticks. You can change each one "
+                                       "afterwards.", id="agents-add-preset"):
             form.radios("preset", "Start from", PRESET_CHOICES, "reader")
+        with kit.section("Mailboxes it may use", "Pick the mailboxes it gets the preset's ticks in.",
+                         id="agents-add-mailboxes"):
             if boxes:
                 form.checks("mailboxes", "Mailboxes it may use", boxes, set())
             else:
@@ -409,10 +413,10 @@ def _preset_section(ctx: Ctx, aid: str) -> None:
     with kit.section("Start from a preset", "Fills a mailbox's ticks in one go. It replaces every tick "
                                             "for that mailbox, so check the grid afterwards.",
                      id="agent-preset"):
-        with kit.card():
-            if len(mailboxes) > 1:
+        if len(mailboxes) > 1:
+            with kit.card():
                 form.select("mailbox", "Mailbox", "", {m: m for m in mailboxes}, mailboxes[0])
-            form.radios("preset", "Preset", PRESET_CHOICES[:3], "reader")
+        form.radios("preset", "Preset", PRESET_CHOICES[:3], "reader")
         res = kit.result(id="preset-result")
         with kit.actions():
             kit.button("Apply preset", "secondary", on_click=lambda: _apply())

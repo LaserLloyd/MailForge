@@ -181,3 +181,22 @@ async def test_list_pane_shows_agents_and_is_in_the_menu(tmp_path):
         await user.should_see("Agents never send mail")
     assert "agents" in settings_page.SECTIONS
     store.close()
+
+
+async def test_add_form_names_the_preset_and_mailbox_choices(tmp_path):
+    """The preset radios and the mailbox ticks carry a visible heading (not only a screen-reader
+    label) and sit outside the Name/Short id card, so they do not draw over its border."""
+    store, settings, root = await _open(tmp_path, sub="", arg="")
+    async with user_simulation(root) as user:
+        await user.open("/")
+        await user.should_see("Start from")
+        await user.should_see("Mailboxes it may use")
+        sections = [e for e in user.client.elements.values() if e._props.get("id") in ("agents-add-preset", "agents-add-mailboxes")]
+        assert len(sections) == 2
+        for el in user.client.elements.values():
+            if "set-choices" in el.classes or "set-checks" in el.classes:
+                p = el.parent_slot.parent
+                while p is not None and p.classes is not None:
+                    assert "ui-settings" not in p.classes, "choice list nested inside a card"
+                    p = getattr(getattr(p, "parent_slot", None), "parent", None)
+    store.close()
