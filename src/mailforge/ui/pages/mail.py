@@ -16,7 +16,7 @@ from ...security.inbound_screening import ai_may_read
 from ...triage.tags import tag_key
 from .. import links as links_ui
 from .. import markdown as markdown_ui
-from .. import presend, theme
+from .. import freshness, presend, theme
 from ...db.triage_store import DRAFT_READY_STATES
 from . import assistant
 from . import detail as detail_page
@@ -543,6 +543,8 @@ def _message_reader(
     nav_buttons: dict[str, Any] | None = None,
     on_quick: Callable[[list[int], Any], None] | None = None,
     open_draft: bool = False,
+    on_changed: Callable[[list[int]], None] | None = None,
+    hooks: dict[str, Callable[[], None]] | None = None,
 ) -> None:
     """The reading pane. ``filters`` is the list view the user came from, so
     archive/trash/mark-unread return there instead of to the unfiltered
@@ -551,7 +553,12 @@ def _message_reader(
     ``on_dismiss(ids, notice)`` is supplied by the list page: a message that
     leaves the current view (saved, deleted, marked spam) is removed from the
     list and the pane at once, with no page reload. Without it (the stand-alone
-    ``/mail/<id>`` page) the page returns to the list as before."""
+    ``/mail/<id>`` page) the page returns to the list as before.
+
+    ``on_changed(ids)`` tells the list page that the reader changed the mail in
+    place (its needs label or a tag), so its row, its membership of the view and
+    the counts follow. ``hooks`` receives the reader's own refresh functions,
+    which the list page calls when the mail changed under it."""
 
     def _gone(notice: str) -> None:
         if on_dismiss is not None:
@@ -660,9 +667,12 @@ def _message_reader(
 
     def _restore() -> None:
         try:
-            if trashed:
+            # The stored state, not the state at render: the mail may have been
+            # deleted or saved since (from this reader in a search, or elsewhere).
+            now = store.get_message(int(message_id))  # type: ignore[attr-defined]
+            if bool(_value(now, "trashed", 0)):
                 store.set_message_trashed(message_id, False)  # type: ignore[attr-defined]
-            if archived:
+            if bool(_value(now, "archived", 0)):
                 store.set_message_archived(message_id, False)  # type: ignore[attr-defined]
             _notify_then_navigate("Message restored to the inbox.", _message_url(message_id))
         except Exception as e:  # noqa: BLE001
@@ -804,6 +814,7 @@ def _message_reader(
         quick=_quick_reader, archive=_archive, trash=_trash, restore=_restore,
         mark_unread=_mark_unread, record_screening=_record_screening,
         archived=archived, trashed=trashed, screening_status=screening_status,
+        on_changed=on_changed, hooks=hooks,
     )
 
     from ..agent_history import render_history
@@ -1089,19 +1100,19 @@ def render(
         ]
     except Exception:  # noqa: BLE001
         db_accounts = []
-    account_options, account = account_select_options(accounts, account, db_accounts)
-    account_options = with_new_counts(store, account_options)
-    try:
-        page = max(0, int(page))
-    except (TypeError, ValueError):
-        page = 0
     if message_id is not None:
         # Opening a message moves it from New to Later (and sets \Seen). Done
-        # BEFORE the list renders so its row loses the New dot on this paint.
+        # BEFORE anything is counted or listed, so its row loses the New dot and
+        # every count on this paint (tabs, mailbox switcher) agrees.
         try:
             _open_marks_seen(store, int(message_id))
         except Exception:  # noqa: BLE001
             pass
+    account_options, account = account_select_options(accounts, account, db_accounts)
+    try:
+        page = max(0, int(page))
+    except (TypeError, ValueError):
+        page = 0
     try:
         tag_counts = store.message_tag_counts(  # type: ignore[attr-defined]
             account_name=account or None
@@ -1142,33 +1153,61 @@ def render(
     def _go(**changes: str) -> None:
         ui.navigate.to(_current_url(**changes))
 
-    # ---- counts for the tabs
-    try:
-        state_counts = store.state_counts(account or None)  # type: ignore[attr-defined]
-        tag_totals = store.tag_totals(account or None)  # type: ignore[attr-defined]
-        found_count = int(store.conn.execute(  # type: ignore[attr-defined]
-            "SELECT COUNT(*) FROM messages WHERE found_in_trash=1 AND purged_at IS NULL"
-        ).fetchone()[0])
-    except Exception:  # noqa: BLE001
-        state_counts, tag_totals, found_count = {}, {}, 0
-    for key in ("archived", "spam", "trash"):
-        state_counts.pop(key, None)
-    legacy_tags = {
-        t: f"{_tag_label(t)} ({n})"
-        for t, n in sorted(tag_counts.items(), key=lambda kv: _tag_label(kv[0]).lower())
-        if int(n) > 0 and t not in _VIEW_COVERED_TAGS
-    }
+    # ---- counts for the tabs (recomputed after every action and on every return)
+    def _counts() -> dict[str, Any]:
+        try:
+            state_counts = store.state_counts(account or None)  # type: ignore[attr-defined]
+            tag_totals = store.tag_totals(account or None)  # type: ignore[attr-defined]
+            found_count = int(store.conn.execute(  # type: ignore[attr-defined]
+                "SELECT COUNT(*) FROM messages WHERE found_in_trash=1 AND purged_at IS NULL"
+            ).fetchone()[0])
+        except Exception:  # noqa: BLE001
+            state_counts, tag_totals, found_count = {}, {}, 0
+        for key in ("archived", "spam", "trash"):
+            state_counts.pop(key, None)
+        try:
+            legacy_counts = store.message_tag_counts(  # type: ignore[attr-defined]
+                account_name=account or None
+            )
+        except Exception:  # noqa: BLE001
+            legacy_counts = {}
+        legacy_tags = {
+            t: f"{_tag_label(t)} ({n})"
+            for t, n in sorted(legacy_counts.items(), key=lambda kv: _tag_label(kv[0]).lower())
+            if int(n) > 0 and t not in _VIEW_COVERED_TAGS
+        }
+        needs_state = filter if filter in {"new", "later", "done"} else "new"
+        try:
+            needs_counts = store.needs_counts(needs_state, account or None)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            needs_counts = {}
+        return {"state": state_counts, "tags": tag_totals, "found": found_count,
+                "legacy": legacy_tags, "needs": needs_counts}
 
     # ---- what agents changed (only shown when there is something)
     from ...agents import store as _astore
 
-    try:
-        agent_changes = _astore.changed_by_agents(store)
-        agent_moved = _astore.moved_out_of_new(store)
-        agent_count = store.count_received_in(agent_moved, account or None) if agent_moved else 0  # type: ignore[attr-defined]
-    except Exception as e:  # noqa: BLE001 - agents are optional; the inbox must still open
-        log.warning("agent change lookup failed: %s", e)
-        agent_changes, agent_moved, agent_count = {}, [], 0
+    agent_changes: dict[int, Any] = {}
+    agent_moved: list[int] = []
+
+    def _load_agent_changes() -> int:
+        """Refresh what agents changed (in place: the row painter and _fetch read
+        these). Returns the count for the "Changed by agents" tab."""
+        try:
+            changes = _astore.changed_by_agents(store)
+            moved = _astore.moved_out_of_new(store)
+            count = store.count_received_in(moved, account or None) if moved else 0  # type: ignore[attr-defined]
+        except Exception as e:  # noqa: BLE001 - agents are optional; the inbox must still open
+            log.warning("agent change lookup failed: %s", e)
+            changes, moved, count = {}, [], 0
+        agent_changes.clear()
+        agent_changes.update(changes)
+        agent_moved[:] = moved
+        return int(count)
+
+    agent_count = _load_agent_changes()
+
+    counts_refreshers: list[Callable[[], None]] = []
 
     # ---- toolbar: compose, search, mailbox
     with ui.row().classes("w-full items-center bb-toolbar bb-mail-filters"):
@@ -1192,37 +1231,56 @@ def render(
         ui.button("Search", on_click=lambda: _go(q=str(search.value or ""))).props(
             "unelevated no-caps color=primary")
         if len(account_options) > 1:
-            ui.select(
-                account_options,
-                value=account,
-                on_change=lambda e: _go(account=str(e.value or "")),
-            ).props('dense outlined aria-label="Mailbox"').classes("w-48 bb-toolbar-grow")
 
-    needs_state = filter if filter in {"new", "later", "done"} else "new"
-    try:
-        needs_counts = store.needs_counts(needs_state, account or None)  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001
-        needs_counts = {}
+            @ui.refreshable
+            def _account_picker() -> None:
+                # The "(N new)" counts follow every action, like the tabs.
+                ui.select(
+                    with_new_counts(store, account_options),
+                    value=account,
+                    on_change=lambda e: _go(account=str(e.value or "")),
+                ).props('dense outlined aria-label="Mailbox"').classes("w-48 bb-toolbar-grow")
+
+            _account_picker()
+            counts_refreshers.append(_account_picker.refresh)
+
     try:
         from ...triage import needs_ai
 
         cap_notes = needs_ai.cap_notices(store, settings)
     except Exception:  # noqa: BLE001 - a quiet note must never block the inbox
         cap_notes = []
-    TV.view_tabs(
-        needs_counts=needs_counts,
-        current_needs=needs,
-        current_ready=bool(ready),
-        cap_notes=cap_notes,
-        current=filter if not q else "",
-        current_tag=tag,
-        state_counts=state_counts,
-        tag_totals=tag_totals,
-        found=found_count,
-        url=lambda **c: _current_url(q="", **c),
-        legacy_tags=legacy_tags,
-        agents_changed=agent_count,
-    )
+
+    @ui.refreshable
+    def _tabs_bar() -> None:
+        c = _counts()
+        TV.view_tabs(
+            needs_counts=c["needs"],
+            current_needs=needs,
+            current_ready=bool(ready),
+            cap_notes=cap_notes,
+            current=filter if not q else "",
+            current_tag=tag,
+            state_counts=c["state"],
+            tag_totals=c["tags"],
+            found=c["found"],
+            url=lambda **ch: _current_url(q="", **ch),
+            legacy_tags=c["legacy"],
+            agents_changed=tab_state["agents"],
+        )
+
+    tab_state = {"agents": agent_count}
+    _tabs_bar()
+    counts_refreshers.append(_tabs_bar.refresh)
+
+    def _refresh_counts() -> None:
+        """Every count on the page (tabs, needs chips, mailbox switcher) from the store."""
+        tab_state["agents"] = _load_agent_changes()
+        for refresh in counts_refreshers:
+            try:
+                refresh()
+            except Exception:  # noqa: BLE001 - a count must never break an action
+                log.exception("count refresh failed")
 
     # ---- the rows for this view
     page_size = 300
@@ -1233,7 +1291,8 @@ def render(
         common: dict[str, Any] = {"account_name": account or None, "id_in": id_in}
         narrow: dict[str, Any] = {"needs": needs or None, "draft_ready_only": bool(ready)}
         if q:
-            ids = search_result.ids if id_in is None else [i for i in search_result.ids if i in id_in]
+            found = search_state["r"].ids if search_state["r"] is not None else []
+            ids = found if id_in is None else [i for i in found if i in id_in]
             got = {int(_value(r, "id")): r for r in store.list_received(  # type: ignore[attr-defined]
                 limit=page_size, everywhere=True, account_name=account or None, id_in=ids)}
             return [got[i] for i in ids if i in got]
@@ -1277,15 +1336,24 @@ def render(
             )
         )
 
-    try:
-        if q:
-            search_result = S.search(store, q, tag=triage_tag, account=account, order=order,
-                                     limit=page_size)
-            snippets = {i: S.snippet_html(t) for i, t in search_result.snippets.items()}
-        rows = _fetch()
-    except Exception as e:  # noqa: BLE001
-        log.warning("mail list failed: %s", e)
-        rows = []
+    search_state: dict[str, Any] = {"r": None}
+
+    def _load_rows() -> list[Any]:
+        """This view's rows as stored now (search re-run, snippets refreshed)."""
+        try:
+            if q:
+                found = S.search(store, q, tag=triage_tag, account=account, order=order,
+                                 limit=page_size)
+                search_state["r"] = found
+                snippets.clear()
+                snippets.update({i: S.snippet_html(t) for i, t in found.snippets.items()})
+            return _fetch()
+        except Exception as e:  # noqa: BLE001
+            log.warning("mail list failed: %s", e)
+            return []
+
+    rows = _load_rows()
+    search_result = search_state["r"]
 
     if q and search_result is not None:
         with ui.row().classes("w-full items-center").style("gap: 8px"):
@@ -1357,18 +1425,25 @@ def render(
             ).props("flat dense no-caps color=primary")
 
     visible_ids = [int(_value(row, "id")) for row in rows]
-    try:
-        tag_map = store.tags_for(visible_ids)  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001
-        tag_map = {}
-    tag_map = {
-        mid: [t for t in ts if float(t["confidence"]) >= 0.6 or t["source"] in {"user", "sender_rule"}]
-        for mid, ts in tag_map.items()
-    }
-    try:
-        fact_map = store.facts_for(visible_ids)  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001
-        fact_map = {}
+
+    def _tags_of(ids: list[int]) -> dict[int, list[Any]]:
+        try:
+            got = store.tags_for(ids)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            got = {}
+        return {
+            mid: [t for t in ts if float(t["confidence"]) >= 0.6 or t["source"] in {"user", "sender_rule"}]
+            for mid, ts in got.items()
+        }
+
+    def _facts_of(ids: list[int]) -> dict[int, Any]:
+        try:
+            return store.facts_for(ids)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            return {}
+
+    tag_map = _tags_of(visible_ids)
+    fact_map = _facts_of(visible_ids)
     selection = RangeSelection(visible_ids)
     neighbors: tuple[int | None, int | None] = (None, None)
     if message_id is not None and int(message_id) in visible_ids:
@@ -1526,30 +1601,47 @@ def render(
         _after(message_ids, res.message, res.action_id)
 
     def _after(message_ids: list[int], notice: str, action_id: int = 0) -> None:
+        _sync(message_ids, notice, action_id)
+
+    def _sync(message_ids: list[int], notice: str = "", action_id: int = 0, *,
+              keep_open: bool = False) -> None:
+        """Make the page match the store after ``message_ids`` changed, from a row,
+        the selection bar, the reader or a key: rows that left this view go at
+        once, rows that stay are redrawn with their new state and chips, rows
+        that now belong here appear, and every count follows. Undo is offered
+        when ``action_id`` is set. ``keep_open``: the change came from the reader
+        itself (a needs label, a tag), so the open mail stays in the pane even
+        when its row leaves this view."""
+        ids = [int(m) for m in message_ids]
         try:
-            still = {int(_value(r, "id")) for r in _fetch(id_in=list(message_ids))}
-        except Exception:  # noqa: BLE001
-            still = set()
-        leaving = [m for m in message_ids if m not in still]
-        try:
-            fresh = {int(r["id"]): r["triage_state"] for r in store.conn.execute(  # type: ignore[attr-defined]
-                f"SELECT id, triage_state FROM messages WHERE id IN ({','.join('?' * len(message_ids))})",
-                list(message_ids))}
+            fresh = {int(_value(r, "id")): r for r in _fetch(id_in=list(ids))}
         except Exception:  # noqa: BLE001
             fresh = {}
-        for mid in still:
-            dot = dots.get(mid)
-            if dot is not None:
-                new = fresh.get(mid) == "new"
-                dot.classes(replace="mf-dot" + ("" if new else " mf-dot--off"))
+        listed = set(row_elements)
+        entering = [m for m in fresh if m not in listed]
         with workspace:
             # Rows that stay (the All view) must not stay ticked, and the bar
             # must not keep saying "2 selected" after the action it was for.
             _clear_selection()
-            if leaving:
-                _dismiss_now(set(leaving), notice, action_id)
+            if entering:
+                # A row joined this view (Mark new in New, Not spam, Undo...): its
+                # place in the order is the store's, so the list is drawn again.
+                _reload_list()
+                if notice:
+                    _announce(notice, action_id)
             else:
-                _announce(notice, action_id)
+                leaving = {m for m in ids if m not in fresh}
+                for mid in ids:
+                    if mid in fresh and mid in row_elements:
+                        _repaint_row(fresh[mid])
+                if leaving:
+                    _dismiss_now(leaving, notice, action_id, keep_open=keep_open)
+                elif notice:
+                    _announce(notice, action_id)
+            _refresh_counts()
+            if open_state["id"] is not None and int(open_state["id"]) in ids:
+                _refresh_reader()
+        watch.mark()
 
     def _announce(notice: str, action_id: int = 0) -> None:
         if action_id:
@@ -1563,7 +1655,13 @@ def render(
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Undo failed: {e}", type="negative")
             return
-        _notify_then_navigate(f"Undone ({n} message(s) put back).", _current_url())
+        # The rows come back where they belong, at once (no reload, no wait).
+        with workspace:
+            _reload_list()
+            _refresh_counts()
+            _refresh_reader()
+            ui.notify(f"Undone ({n} message(s) put back).", type="positive")
+        watch.mark()
 
     def _apply_bulk(action: str) -> None:
         message_ids = selection.ids
@@ -1591,14 +1689,9 @@ def render(
             else:
                 raise ValueError(f"unsupported bulk action: {action}")
             _audit_bulk(action, message_ids, changed)
-            # Done: the ticks and the "N selected" bar go now, in every view,
-            # not at the reload that follows a read/unread.
-            _clear_selection()
-            if action in {"archive", "trash", "restore"}:
-                # The rows left this view: drop them now instead of reloading.
-                _dismiss(message_ids, notice)
-            else:
-                _notify_then_navigate(notice, _current_url())
+            # The ticks and the "N selected" bar go now, rows that left this view
+            # go, rows that stay show their new state, and the counts follow.
+            _sync(message_ids, notice)
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Bulk action failed: {e}", type="negative")
 
@@ -1723,8 +1816,7 @@ def render(
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Could not tag: {e}", type="negative")
             return
-        _notify_then_navigate(f"Tagged {len(ids)} message(s) {TV.TAGS[tag_name].label}.",
-                              _current_url())
+        _sync(ids, f"Tagged {len(ids)} message(s) {TV.TAGS[tag_name].label}.")
 
     rows_by_id = {int(_value(r, "id")): r for r in rows}
     spam_on_page = sum(1 for mid in visible_ids if _is_spammy(mid))
@@ -1780,65 +1872,136 @@ def render(
     }.get(filter, "No matching messages.")
     if q:
         empty_text = "No mail matches. Try fewer words, or a tag word like receipt or invoice."
+    # Search and "Changed by agents" span every place (inbox, Saved, Trash): a row
+    # there says where its mail is now, so a delete or a save visibly took effect.
+    spans_places = bool(q) or filter == "agents"
+
+    def _place(row: Any) -> str:
+        if not spans_places:
+            return ""
+        if int(_value(row, "trashed", 0) or 0):
+            return "In Trash"
+        if int(_value(row, "archived", 0) or 0):
+            return "Saved"
+        return ""
+
+    def _paint_row(row: Any) -> Any:
+        row_id = int(_value(row, "id"))
+        tags = tag_map.get(row_id, [])
+        row_needs = N.effective(row, tags)
+        el, box, dot = TV.mail_row(
+            row,
+            tags,
+            needs=row_needs,
+            line=N.row_line(row, row_needs[0], fact_map.get(row_id), [t["tag"] for t in tags]),
+            draft_ready=str(_value(row, "draft_state", "") or "") in DRAFT_READY_STATES,
+            href=_message_url(row_id, **filters),
+            selected=open_state["id"] is not None and int(open_state["id"]) == row_id,
+            show_account=multi_account,
+            actions=TV.row_actions_for(row, tags, filter, picks),
+            on_action=lambda a, mid: _quick(a, [mid]),
+            on_select=_set_selected,
+            on_intent=_note_click_intent,
+            snippet_html=snippets.get(row_id, ""),
+            rule_label=rule_category_label(f"category:{_value(row, 'category', '')}")
+            if _value(row, "screening_status") == "FILED" else "",
+            time_text=_short_time(_value(row, "received_at")),
+            copy_address=theme.copyable_address,
+            agent_label=_astore.row_chip_text(store, agent_changes[row_id])
+            if row_id in agent_changes else "",
+            place=_place(row),
+        )
+        row_elements[row_id] = el
+        dots[row_id] = dot
+        if box is not None:
+            checkboxes[row_id] = box
+        return el
+
+    def _paint_list() -> None:
+        if not rows:
+            with ui.column().classes("items-center q-pa-xl mf-empty"):
+                ui.icon("inbox", size="38px").style("color: var(--text-tertiary)")
+                ui.label(empty_text)
+        group_days = not q or order == "newest"
+        last_day = None
+        for row in rows:
+            if group_days:
+                day = TV.day_label(_value(row, "received_at"))
+                if day != last_day:
+                    ui.label(day).classes("mf-day")
+                    last_day = day
+            _paint_row(row)
+        if len(rows) >= page_size or page:
+            with ui.row().classes("w-full items-center justify-between").style(
+                "padding: 4px 2px"
+            ):
+                newer = ui.button(
+                    "Newer", icon="chevron_left", on_click=lambda: _go(page=str(page - 1))
+                ).props("flat dense no-caps")
+                if not page:
+                    newer.props("disable")
+                ui.label(
+                    f"Page {page + 1} · {len(rows)} shown"
+                ).style("font-size: 11.5px; color: var(--text-tertiary)")
+                older = ui.button(
+                    "Older", icon="chevron_right", on_click=lambda: _go(page=str(page + 1))
+                ).props("flat dense no-caps")
+                if len(rows) < page_size:
+                    older.props("disable")
+
+    def _repaint_row(row: Any) -> None:
+        """Redraw one listed row in place with its stored state (dot, chips, line)."""
+        mid = int(_value(row, "id"))
+        old = row_elements.get(mid)
+        if old is None:
+            return
+        rows_by_id[mid] = row
+        tag_map[mid] = _tags_of([mid]).get(mid, [])
+        fact_map.update(_facts_of([mid]))
+        children = mail_list.default_slot.children
+        index = children.index(old) if old in children else len(children)
+        with mail_list:
+            new = _paint_row(row)
+        new.move(mail_list, target_index=index)
+        old.delete()
+
+    def _reload_list() -> None:
+        """Draw the whole list again from the store (rows that joined or left
+        elsewhere, new order), keeping the open message in the pane."""
+        rows[:] = _load_rows()
+        visible_ids[:] = [int(_value(r, "id")) for r in rows]
+        rows_by_id.clear()
+        rows_by_id.update({int(_value(r, "id")): r for r in rows})
+        tag_map.clear()
+        tag_map.update(_tags_of(visible_ids))
+        fact_map.clear()
+        fact_map.update(_facts_of(visible_ids))
+        row_elements.clear()
+        checkboxes.clear()
+        dots.clear()
+        selection.visible_ids = list(visible_ids)
+        selection.selected.clear()
+        selection.anchor = None
+        mail_list.clear()
+        with mail_list:
+            _paint_list()
+        _sync_selection_controls()
+        for _key, (target, button) in list(nav_buttons.items()):
+            if target is not None and int(target) not in visible_ids:
+                button.props("disable")
+
+    def _refresh_reader() -> None:
+        """The open message's action row, state and chips, from the store."""
+        for refresh in list(reader_hooks.values()):
+            try:
+                refresh()
+            except Exception:  # noqa: BLE001 - the reader must never break an action
+                log.exception("reader refresh failed")
+
+    reader_hooks: dict[str, Callable[[], None]] = {}
     with ui.element("div").classes(workspace_classes) as workspace:
         with ui.column().classes("bb-mail-list").style("gap: 7px; padding: 10px") as mail_list:
-            if not rows:
-                with ui.column().classes("items-center q-pa-xl mf-empty"):
-                    ui.icon("inbox", size="38px").style("color: var(--text-tertiary)")
-                    ui.label(empty_text)
-            group_days = not q or order == "newest"
-            last_day = None
-            for row in rows:
-                row_id = int(_value(row, "id"))
-                if group_days:
-                    day = TV.day_label(_value(row, "received_at"))
-                    if day != last_day:
-                        ui.label(day).classes("mf-day")
-                        last_day = day
-                tags = tag_map.get(row_id, [])
-                row_needs = N.effective(row, tags)
-                el, box, dot = TV.mail_row(
-                    row,
-                    tags,
-                    needs=row_needs,
-                    line=N.row_line(row, row_needs[0], fact_map.get(row_id), [t["tag"] for t in tags]),
-                    draft_ready=str(_value(row, "draft_state", "") or "") in DRAFT_READY_STATES,
-                    href=_message_url(row_id, **filters),
-                    selected=message_id == row_id,
-                    show_account=multi_account,
-                    actions=TV.row_actions_for(row, tags, filter, picks),
-                    on_action=lambda a, mid: _quick(a, [mid]),
-                    on_select=_set_selected,
-                    on_intent=_note_click_intent,
-                    snippet_html=snippets.get(row_id, ""),
-                    rule_label=rule_category_label(f"category:{_value(row, 'category', '')}")
-                    if _value(row, "screening_status") == "FILED" else "",
-                    time_text=_short_time(_value(row, "received_at")),
-                    copy_address=theme.copyable_address,
-                    agent_label=_astore.row_chip_text(store, agent_changes[row_id])
-                    if row_id in agent_changes else "",
-                )
-                row_elements[row_id] = el
-                dots[row_id] = dot
-                if box is not None:
-                    checkboxes[row_id] = box
-            if len(rows) >= page_size or page:
-                with ui.row().classes("w-full items-center justify-between").style(
-                    "padding: 4px 2px"
-                ):
-                    newer = ui.button(
-                        "Newer", icon="chevron_left", on_click=lambda: _go(page=str(page - 1))
-                    ).props("flat dense no-caps")
-                    if not page:
-                        newer.props("disable")
-                    ui.label(
-                        f"Page {page + 1} · {len(rows)} shown"
-                    ).style("font-size: 11.5px; color: var(--text-tertiary)")
-                    older = ui.button(
-                        "Older", icon="chevron_right", on_click=lambda: _go(page=str(page + 1))
-                    ).props("flat dense no-caps")
-                    if len(rows) < page_size:
-                        older.props("disable")
+            _paint_list()
         with ui.column().classes("bb-mail-pane").style("gap: 12px") as pane:
             if message_id is None:
                 _empty_pane()
@@ -1856,26 +2019,69 @@ def render(
                     bridge,
                     filters=filters,
                     neighbors=neighbors,
-                    on_dismiss=lambda ids, notice: _dismiss(ids, notice),
-                    on_quick=lambda ids, res: _after(ids, res.message, res.action_id),
+                    on_dismiss=lambda ids, notice: _sync(ids, notice),
+                    on_quick=lambda ids, res: _sync(ids, res.message, res.action_id),
+                    on_changed=lambda ids: _sync(ids, keep_open=True),
                     nav_buttons=nav_buttons,
+                    hooks=reader_hooks,
                 )
     undo_bar = TV.UndoBar(_undo)
     _sync_selection_controls()
 
+    def _drop_empty_day_labels() -> None:
+        """A day heading ("Today") whose rows all left goes with them."""
+        children = list(mail_list.default_slot.children)
+        for i, child in enumerate(children):
+            if "mf-day" not in child.classes:
+                continue
+            following = children[i + 1] if i + 1 < len(children) else None
+            if following is None or "bb-row" not in following.classes:
+                child.delete()
+
+    def _digest() -> tuple[Any, ...]:
+        """What this page shows, as stored now: rows and their states, tags,
+        counts, and the open message's state."""
+        current = _load_rows()
+        ids = [int(_value(r, "id")) for r in current]
+        sig = [
+            (int(_value(r, "id")), str(_value(r, "triage_state", "") or ""),
+             str(_value(r, "needs", "") or ""), int(_value(r, "archived", 0) or 0),
+             int(_value(r, "trashed", 0) or 0), str(_value(r, "screening_status", "") or ""),
+             str(_value(r, "draft_state", "") or ""), int(_value(r, "seen", 0) or 0))
+            for r in current
+        ]
+        tags = sorted((mid, sorted(str(t["tag"]) for t in ts)) for mid, ts in _tags_of(ids).items())
+        opened: Any = None
+        if open_state["id"] is not None:
+            m = store.get_message(int(open_state["id"]))  # type: ignore[attr-defined]
+            opened = None if m is None else tuple(
+                str(_value(m, k, "")) for k in ("triage_state", "archived", "trashed",
+                                                "screening_status", "needs"))
+        return (sig, tags, repr(sorted(_counts().items())), opened)
+
+    def _return_refresh() -> None:
+        # Changed elsewhere (another tab or window, the frame, an agent, new mail):
+        # draw the list and counts again; the open message keeps its pane (a draft
+        # being written in it is never lost), only its action row follows.
+        with workspace:
+            _reload_list()
+            _refresh_counts()
+            _refresh_reader()
+
+    watch = freshness.watch(_digest, _return_refresh)
+
     def _dismiss(message_ids: list[int], notice: str) -> None:
-        """Remove messages that just left this view — instantly, no reload.
+        """Messages changed and may have left this view: sync, instantly, no reload.
 
         The old flow toasted, waited 2.6 s and reloaded the whole page, so a
         deleted row sat on screen long enough to look like the delete failed.
         """
-        # The clicked button may live inside the pane cleared below, so every
-        # UI call here runs in the workspace's context, which outlives it.
-        with workspace:
-            _dismiss_now({int(i) for i in message_ids}, notice)
+        _sync(message_ids, notice)
 
-    def _dismiss_now(gone: set[int], notice: str, action_id: int = 0) -> None:
-        _announce(notice, action_id)
+    def _dismiss_now(gone: set[int], notice: str, action_id: int = 0, *,
+                     keep_open: bool = False) -> None:
+        if notice:
+            _announce(notice, action_id)
         old_positions = {mid: i for i, mid in enumerate(visible_ids)}
         for mid in gone:
             element = row_elements.pop(mid, None)
@@ -1883,6 +2089,10 @@ def render(
                 element.delete()
             checkboxes.pop(mid, None)
         visible_ids[:] = [i for i in visible_ids if i not in gone]
+        rows[:] = [r for r in rows if int(_value(r, "id")) not in gone]
+        for mid in gone:
+            rows_by_id.pop(mid, None)
+        _drop_empty_day_labels()
         selection.visible_ids = [i for i in selection.visible_ids if i not in gone]
         selection.selected -= gone
         if selection.anchor in gone:
@@ -1902,10 +2112,14 @@ def render(
                     )
             empty.move(mail_list, target_index=0)  # above the pager, if any
         current = open_state["id"]
-        if current is not None and int(current) in gone:
+        if current is not None and int(current) in gone and keep_open:
+            # Still reading it: only j/k carry on from where its row was.
+            open_state["pos"] = old_positions.get(int(current))
+        elif current is not None and int(current) in gone:
             open_state["pos"] = old_positions.get(int(current))
             open_state["id"] = None
             nav_buttons.clear()
+            reader_hooks.clear()
             # The open message left: empty the pane, show the list again on a
             # phone, and point the address bar at the list (a reload must not
             # reopen it).
@@ -1951,26 +2165,66 @@ def _reader_triage(
     archived: bool,
     trashed: bool,
     screening_status: str,
+    on_changed: Callable[[list[int]], None] | None = None,
+    hooks: dict[str, Callable[[], None]] | None = None,
 ) -> None:
     """The reader's action row (solid, labelled), the New/Later/Done state,
-    the editable tags and the money facts."""
+    the editable tags and the money facts.
+
+    The action row and the state chip are drawn from the stored message each
+    time, so after an action that keeps the mail in view (Done in All, Delete in
+    a search) they show what is true now: Restore for a deleted mail, Later for
+    a done one. In the list (``on_changed`` set) Spam and Not spam are the quick
+    picks, with Undo, and a needs or tag change tells the list."""
     from .. import triage_view as TV
     from ...triage.tags import TAGS, registered_domain, sender_domain
 
-    state = str(_value(msg, "triage_state", "") or "")
+    in_list = on_changed is not None
+
+    def _changed() -> None:
+        if on_changed is not None:
+            on_changed([int(message_id)])
+
+    def _stored() -> tuple[Any, str, bool, bool, str]:
+        try:
+            now = store.get_message(int(message_id))
+        except Exception:  # noqa: BLE001
+            now = None
+        if now is None:
+            return msg, str(_value(msg, "triage_state", "") or ""), archived, trashed, screening_status
+        return (now, str(_value(now, "triage_state", "") or ""), bool(_value(now, "archived", 0)),
+                bool(_value(now, "trashed", 0)),
+                str(_value(now, "screening_status", "UNSCREENED") or "UNSCREENED").upper())
+
     try:
-        tags = store.tags_for([int(message_id)]).get(int(message_id), [])
         facts = store.facts_for([int(message_id)]).get(int(message_id), {})
     except Exception:  # noqa: BLE001
-        tags, facts = [], {}
-    tagset = {str(t["tag"]) for t in tags}
-    spammy = screening_status in {"SPAM", "POTENTIAL_SPAM"} or "spam" in tagset
-    with ui.row().classes("w-full items-center mf-actions").style("gap: 6px"):
+        facts = {}
+
+    @ui.refreshable
+    def _action_row() -> None:
+        _now, state, archived_now, trashed_now, status_now = _stored()
+        try:
+            tags = store.tags_for([int(message_id)]).get(int(message_id), [])
+        except Exception:  # noqa: BLE001
+            tags = []
+        tagset = {str(t["tag"]) for t in tags}
+        spammy = status_now in {"SPAM", "POTENTIAL_SPAM"} or "spam" in tagset
+        _actions_for(state, archived_now, trashed_now, status_now, tagset, spammy)
+
+    def _actions_for(state: str, archived: bool, trashed: bool, screening_status: str,
+                     tagset: set[str], spammy: bool) -> None:
+        with ui.row().classes("w-full items-center mf-actions").style("gap: 6px"):
+            _action_buttons(state, archived, trashed, screening_status, tagset, spammy)
+
+    def _action_buttons(state: str, archived: bool, trashed: bool, screening_status: str,
+                        tagset: set[str], spammy: bool) -> None:
         if trashed:
             TV.action_button("restore", restore).tooltip("Back to the inbox")
         else:
             if spammy:
-                TV.action_button("notspam", lambda: record_screening("CONTENT", True))
+                TV.action_button("notspam", (lambda: quick("notspam")) if in_list
+                                 else (lambda: record_screening("CONTENT", True)))
             if state != "done":
                 TV.action_button("done", lambda: quick("done"))
             if state == "done":
@@ -1983,7 +2237,8 @@ def _reader_triage(
             if {"receipt", "payment"} & tagset:
                 TV.action_button("file", lambda: quick("file"))
             if screening_status != "SPAM":
-                TV.action_button("spam", lambda: record_screening("SPAM", True))
+                TV.action_button("spam", (lambda: quick("spam")) if in_list
+                                 else (lambda: record_screening("SPAM", True)))
             TV.action_button("delete", trash)
             TV.action_button("new", mark_unread)
         kind, target = unsubscribe_action(str(_value(msg, "unsubscribe", "") or ""))
@@ -2012,6 +2267,8 @@ def _reader_triage(
                 "Opens the sender's unsubscribe page, or prepares an unsubscribe mail for you "
                 "to send. Nothing is sent by itself.")
 
+    _action_row()
+
     @ui.refreshable
     def _needs_row() -> None:
         from ...triage import needs as N
@@ -2026,6 +2283,7 @@ def _reader_triage(
                 def _pick(k: str = key) -> None:
                     store.set_needs(int(message_id), k, 1.0, "user", "set by you")
                     _needs_row.refresh()
+                    _changed()  # its row's chip, the Needs counts, a filtered view
 
                 on = key == label
                 ui.button(N.LABELS[key], on_click=_pick).props(
@@ -2041,6 +2299,7 @@ def _reader_triage(
             current = store.tags_for([int(message_id)]).get(int(message_id), [])
         except Exception:  # noqa: BLE001
             current = []
+        state = _stored()[1]
         with ui.row().classes("w-full items-center").style("gap: 5px; flex-wrap: wrap"):
             label = {"new": "New", "later": "Later", "done": "Done"}.get(state, "")
             if label:
@@ -2083,8 +2342,12 @@ def _reader_triage(
         ui.notify(f"{'Tagged' if on else 'Removed'} {TAGS[tag].label}; remembered for mail "
                   f"from {who}.", type="positive")
         _tags.refresh()
+        _action_row.refresh()  # File appears with a Receipt or Payment tag
+        _changed()  # its row's chips, the tag counts, a tag view it no longer belongs to
 
     _tags()
+    if hooks is not None:
+        hooks.update(actions=_action_row.refresh, needs=_needs_row.refresh, tags=_tags.refresh)
 
 
 def _translation_card(
@@ -2283,6 +2546,25 @@ def render_detail(
     *,
     open_draft: bool = False,
 ) -> None:
+    hooks: dict[str, Callable[[], None]] = {}
     _message_reader(
-        store, settings, message_id, bridge, full_page=True, open_draft=open_draft
+        store, settings, message_id, bridge, full_page=True, open_draft=open_draft,
+        hooks=hooks,
     )
+
+    def _digest() -> Any:
+        m = store.get_message(int(message_id))  # type: ignore[attr-defined]
+        tags = store.tags_for([int(message_id)]).get(int(message_id), [])  # type: ignore[attr-defined]
+        return None if m is None else (
+            tuple(str(_value(m, k, "")) for k in ("triage_state", "archived", "trashed",
+                                                    "screening_status", "needs")),
+            sorted(str(t["tag"]) for t in tags))
+
+    def _refresh() -> None:
+        for refresh in list(hooks.values()):
+            refresh()
+
+    # Changed in another tab or window (the list it was opened from, say): the
+    # action row and chips follow when the person comes back; the text and any
+    # draft being written stay as they are.
+    freshness.watch(_digest, _refresh)

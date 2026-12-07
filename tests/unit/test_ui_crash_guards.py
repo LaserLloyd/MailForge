@@ -84,7 +84,11 @@ def test_leaving_actions_dismiss_without_a_reload():
         assert "_gone(" in body and "_notify_then_navigate" not in body, action
     page = inspect.getsource(mail.render)
     bulk = page.split("def _apply_bulk", 1)[1].split("async def", 1)[0]
-    assert '{"archive", "trash", "restore"}' in bulk and "_dismiss(" in bulk
+    # Every bulk action goes through the one sync (rows that left the view are
+    # dismissed in place, the rest redrawn, counts refreshed): no page reload.
+    assert "_sync(" in bulk and "navigate.reload" not in bulk
+    sync = page.split("def _sync(", 1)[1].split("\n    def ", 1)[0]
+    assert "_dismiss_now(" in sync and "navigate.reload" not in sync
 
 
 def test_saved_box_is_the_archive_view():

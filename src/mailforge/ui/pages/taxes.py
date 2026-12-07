@@ -12,6 +12,7 @@ from nicegui import ui
 
 from ...triage import taxes as T
 from ...triage.tags import TAGS
+from .. import freshness
 from .. import triage_view as TV
 
 
@@ -40,12 +41,21 @@ def render(store: Any, *, year: int | None = None, group: str = "month") -> None
         ui.toggle({"month": "By month", "vendor": "By vendor"}, value=group,
                   on_change=lambda e: ui.navigate.to(_url(group=e.value))).props("dense no-caps")
         ui.space()
+        # Exports read the store when clicked, not the page: mail deleted or
+        # re-tagged since the page was drawn must not end up in the file.
         ui.button("Export CSV", icon="download", on_click=lambda: ui.download(
-            T.to_csv(data).encode("utf-8"), f"mailforge-taxes-{year}.csv", "text/csv")).props(
-            "unelevated no-caps color=primary")
+            T.to_csv(T.tax_year(store, year)).encode("utf-8"), f"mailforge-taxes-{year}.csv",
+            "text/csv")).props("unelevated no-caps color=primary")
         ui.button("Export zip (CSV + mails + PDFs)", icon="folder_zip", on_click=lambda: ui.download(
-            T.to_zip(store, data), f"mailforge-taxes-{year}.zip", "application/zip")).props(
-            "outline no-caps")
+            T.to_zip(store, T.tax_year(store, year)), f"mailforge-taxes-{year}.zip",
+            "application/zip")).props("outline no-caps")
+
+    def _digest() -> list[tuple[Any, ...]]:
+        return [(r.id, r.tag, r.amount, r.vendor) for r in T.tax_year(store, year).rows]
+
+    # A mail opened from here and deleted or re-tagged in another tab or window:
+    # coming back redraws the year (nothing on this page is typed into).
+    freshness.watch(_digest, ui.navigate.reload)
 
     with ui.card().classes("w-full bb-card").style("padding: 12px 14px; gap: 6px"):
         counts: dict[str, int] = {}

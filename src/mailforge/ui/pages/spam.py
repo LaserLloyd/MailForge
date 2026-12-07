@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 
 from nicegui import ui
 
-from .. import presend, theme
+from .. import freshness, presend, theme
 # Generic list helpers shared with the Inbox — one implementation of shift-click
 # range selection and time/snippet formatting, not two that drift apart.
 from .mail import RangeSelection, _shift_held, _short_time, _snippet, _value
@@ -399,6 +399,7 @@ def render(store: object, settings: object, account: str = "") -> None:
     # — which, for a delete, is the part the user most needs to read.
     def _reload() -> None:
         _boxes.refresh()
+        watch.mark()
 
     with ui.dialog() as confirm, ui.card().classes("bb-card").style(
         "width: min(520px, 94vw); padding: 18px; gap: 8px"
@@ -611,6 +612,21 @@ def render(store: object, settings: object, account: str = "") -> None:
         )
 
     _boxes()
+
+    def _digest() -> tuple[Any, ...]:
+        """What the boxes show, as stored now (ids and their states)."""
+        def sig(rows: list[Any]) -> list[tuple[Any, ...]]:
+            return [(int(_value(r, "id")), str(_value(r, "screening_status", "") or ""),
+                     int(_value(r, "trashed", 0) or 0), str(_value(r, "due_at", "") or ""))
+                    for r in rows]
+
+        return (tuple(tuple(sig(_fetch(store, status, account)))
+                      for _k, _t, _b, status, _tone in SECTIONS),
+                tuple(sig(_fetch_queue(store, settings, account))))
+
+    # Messages open in a new tab from here: deleting, restoring or marking one
+    # there must show when the person comes back to this tab.
+    watch = freshness.watch(_digest, _boxes.refresh)
 
     ui.label(
         "Links in these messages are never loaded or clickable. For any account, "

@@ -272,12 +272,14 @@ def mail_row(
     needs: tuple[str, str, float, str] | None = None,
     line: str = "",
     draft_ready: bool = False,
+    place: str = "",
 ) -> tuple[Any, Any, Any]:
     """One message row. Returns ``(row element, checkbox, dot)``.
 
     ``needs`` = (label key, source, confidence, reason); ``line`` is the one
     "why" line under the subject; ``draft_ready`` adds the Draft ready chip that
-    opens the mail straight into its draft."""
+    opens the mail straight into its draft; ``place`` ("In Trash", "Saved") says
+    where the mail is now, in views that span every place (search)."""
     mid = int(_v(row, "id"))
     is_new = _v(row, "triage_state") == "new"
     with ui.element("div").classes("bb-row w-full" + (" bb-row--selected" if selected else "")).on(
@@ -320,6 +322,9 @@ def mail_row(
                 elif line:
                     ui.label(line).classes("mf-line").props('data-row-line="1"')
                 with ui.row().classes("items-center").style("gap: 4px; flex-wrap: wrap"):
+                    if place:
+                        ui.html(f'<span class="mf-chip mf-chip--place" data-place="{escape(place)}" '
+                                f'title="Where this mail is now">{escape(place)}</span>')
                     if show_account:
                         ui.html(
                             '<span class="mf-acct" title="Mailbox it arrived in">'

@@ -497,6 +497,7 @@ a { color: var(--text-link); }
 .mf-chip--due { background: var(--warning-subtle); border-color: var(--warning-border); color: var(--warning-text); }
 .mf-chip--spam { background: var(--danger-subtle); border-color: var(--danger-border); color: var(--danger-text); }
 .mf-chip--agent { background: var(--info-subtle); border-color: var(--info-border); color: var(--info-text); }
+.mf-chip--place { border-style: dashed; color: var(--text-primary); font-weight: 750; }
 .mf-needs { font-weight: 800; }
 .mf-needs--reply { background: var(--accent-subtle); border-color: var(--accent); color: var(--text-link); }
 .mf-needs--pay { background: var(--warning-subtle); border-color: var(--warning-border); color: var(--warning-text); }
