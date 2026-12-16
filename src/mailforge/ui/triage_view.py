@@ -46,7 +46,7 @@ LEGEND = (
 SEARCH_PLACEHOLDER = "Search all mail: sender, subject, text, attachment names"
 SEARCH_HELP = (
     'Words match anywhere. "exact phrase" · from:shop · tag:receipt · has:attachment · '
-    "before:2026-12-01 · after:2026-01 · is:later · in:trash. "
+    "before:2026-12-01 · after:2026-01 · is:later · in:trash (Trash is left out unless asked for). "
     "Tag words (receipt, invoice, tax, 領収書…) also find mail tagged that way."
 )
 

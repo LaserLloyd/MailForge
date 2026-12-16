@@ -15,8 +15,8 @@ Syntax (everything combines with AND)::
     account:name         one mailbox
 
 A plain word that names a tag (``receipt``, ``領収書``, ``taxes``...) also finds
-mail with that tag that never uses the word. Search covers every stored
-message that still has content: the inbox, Saved, Spam and Trash.
+mail with that tag that never uses the word. Search covers the inbox, Saved
+and Spam; mail in Trash is left out unless the search says ``in:trash``.
 
 The index uses the ``trigram`` tokenizer, which matches inside words and in
 Japanese text (no spaces). Terms shorter than three characters fall back to a
@@ -248,6 +248,8 @@ def search(
         "spam": "(m.screening_status='SPAM' AND m.trashed=0)",
         "inbox": "(m.archived=0 AND m.trashed=0 AND m.screening_status!='SPAM')",
     }
+    if "trash" not in q.places:
+        conds.append("m.trashed=0")  # deleted mail only turns up with in:trash
     if q.places:
         conds.append("(" + " OR ".join(place_sql[p] for p in dict.fromkeys(q.places)) + ")")
     if q.account:

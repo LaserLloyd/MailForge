@@ -41,7 +41,7 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   on spam), a selection bar for many rows, "select all Likely spam", keyboard
   keys and an Undo bar. The search box covers sender, recipients, subject, text
   and attachment names (local full-text index; `"phrase"`, `from:`, `tag:`,
-  `has:attachment`, `before:`/`after:`, `is:`/`in:`). Messages show the sender's
+  `has:attachment`, `before:`/`after:`, `is:`/`in:`; mail in Trash is left out unless you add `in:trash`). Messages show the sender's
   own layout in a sandboxed frame (no scripts, forms or remote images until you
   allow them) or as plain text.
 - **Taxes** — one year's receipts, payments, tax and statement mail by month or

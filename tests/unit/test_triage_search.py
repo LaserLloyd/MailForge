@@ -111,7 +111,8 @@ def test_snippet_highlight_is_escaped(mailbox):
 def test_purged_mail_is_not_searchable(mailbox):
     store, ids = mailbox
     store.set_messages_trashed([ids["newsletter"]])
-    assert ids["newsletter"] in _ids(store, "bulbs")  # Trash still searchable
+    assert ids["newsletter"] not in _ids(store, "bulbs")  # Trash is left out
+    assert ids["newsletter"] in _ids(store, "bulbs in:trash")
     store.purge_messages([ids["newsletter"]])
     assert _ids(store, "bulbs") == []
     assert store.conn.execute("SELECT COUNT(*) FROM message_fts WHERE rowid=?",
@@ -128,3 +129,13 @@ def test_fast_on_a_realistic_size(tmp_path):
         S.search(store, text)
     assert (time.perf_counter() - start) / 4 < 0.5
     store.close()
+
+
+def test_trash_is_left_out_unless_asked_for(mailbox):
+    store, ids = mailbox
+    assert ids["newsletter"] in _ids(store, "bulbs")
+    store.set_messages_trashed([ids["newsletter"]])
+    assert _ids(store, "bulbs") == []
+    assert _ids(store, "bulbs", place="saved") == []
+    assert _ids(store, "bulbs in:trash") == [ids["newsletter"]]
+    assert _ids(store, "bulbs", place="trash") == [ids["newsletter"]]
