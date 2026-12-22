@@ -486,13 +486,16 @@ def _own_addresses(settings: Any, rules: Iterable[Any]) -> tuple[set[str], set[s
 #: One mail makes at most this many people private: a form filled with a thousand addresses
 #: must not keep the service busy, nor hide a thousand strangers.
 _LEARN = 20
-_LABEL = re.compile(r"(?im)^\W{0,3}(?:e-?mail(?: address)?|mail|reply-?to|address|\u30e1\u30fc\u30eb\S{0,6})\W{0,4}[:=\uff1a].{0,300}$")
+_LABEL = re.compile(r"(?im)^.{0,20}?(?:e-?mail(?: address)?|mail|reply-?to|address|\u30e1\u30fc\u30eb\S{0,8})"
+                    r"[ \t]{0,3}(?:[:=\uff1a].{0,300})?$")
 
 
-def _strangers(found: _Found, own: set[str], domains: set[str], field: Iterable[str] = ()) -> list[str]:
-    """Who to keep. ``field``: the addresses the form itself gives as the visitor's (Reply-To,
-    the "Email:" line); when there is one, others merely mentioned in the message are left
-    alone, or a visitor could hide anybody's mail by naming them. Never the owner. A shorter
+def _strangers(found: _Found, own: set[str], domains: set[str], first: Iterable[str] = (),
+               only: bool = False) -> list[str]:
+    """Who to keep, ``first`` before the others. ``only``: the form has a line for the
+    visitor's address and it holds one, so others merely named in the message are left alone (a
+    visitor could hide anybody's mail by naming them). In doubt everyone is kept: a stranger
+    hidden by mistake can be undone, an address given away cannot. Never the owner. A shorter
     reading that also ends like a domain is kept beside the full one."""
     def theirs(a: str) -> bool:
         # nor the beginning of an address of his (his own with the end missing, typed into a form), nor one of
@@ -501,19 +504,24 @@ def _strangers(found: _Found, own: set[str], domains: set[str], field: Iterable[
         return host not in domains and not any(host.startswith(d + ".") for d in domains) and not any(
             o.startswith(a) or a.startswith(o) for o in own)
 
-    given = [a for a in dict.fromkeys(field) if a in found and theirs(a)]
-    ranked = (given or [a for a in found.order if theirs(a)])[:_LEARN]
+    given = [a for a in dict.fromkeys(first) if a in found and theirs(a)]
+    rest = [] if only and given else [a for a in found.order if theirs(a) and a not in given]
+    ranked = (given + rest)[:_LEARN]
     chosen = set(ranked)
     return ranked + [short for short, full in found.shorter.items() if full in chosen and theirs(short)]
 
 
-def _field(texts: Iterable[str], party: Iterable[str] = ()) -> list[str]:
-    """The visitor's address as the form gives it: Reply-To and the like, and the first line of
-    each text that calls itself an address and holds one."""
-    out = list(addresses_in(*party).order)
+def _field(texts: Iterable[str]) -> list[str]:
+    """The address on the first line of each text that calls itself one ("Your email: ...", or
+    the address on the line after it)."""
+    out: list[str] = []
     for text in texts:
-        for m in list(_LABEL.finditer(_TAG.sub("", text[:_BIG])))[:20]:
+        plain = _TAG.sub("", text[:_BIG])
+        for m in list(_LABEL.finditer(plain))[:20]:
             got = addresses_in(m.group(0)).order
+            if not got and ":" not in m.group(0)[-300:].rstrip()[:-1]:
+                after = plain[m.end(): m.end() + 300].strip().split("\n", 1)[0]
+                got = addresses_in(after).order
             if got:
                 out += got
                 break
@@ -620,8 +628,12 @@ def decide(store: Any, settings: Any, *, mailbox: str, from_addr: str, to_addrs:
 
     if rule is not None:
         # Not the To line: that is the owner, often under an alias. A visitor never stands there.
+        # Reply-To is where an answer goes; Return-Path, Sender and Cc are the machinery's.
+        reply = [str(x) for key in ("reply-to", "x-original-sender")
+                 for x in (lambda v: [v] if isinstance(v, str) else v)((headers or {}).get(key) or ())]
+        field = _field(texts)
         named = _strangers(addresses_in(*party, from_addr, subject, *texts), own, domains,
-                           _field(texts, party))
+                           [*addresses_in(*reply).order, *field], only=bool(field))
         if not named:
             log.warning("A mail matched the private rule %r but no address was found in it; it is kept private, "
                         "but later mail from the same person cannot be recognised", rule.name)
@@ -690,8 +702,9 @@ def apply_rules(store: Any, settings: Any, *, added: Any = None) -> int:
         names = [str(a["filename"] or "") for a in store.conn.execute(
             "SELECT filename FROM attachments WHERE message_id=?", (mid,))]
         found = addresses_in(r["from_addr"], r["from_name"], r["subject"], _text(body[0]), _text(body[1]), *names)
+        field = _field([_text(body[0]), _text(body[1])])
         mark(store, mid, rule.name)
-        remember(store, _strangers(found, own, domains, _field([_text(body[0]), _text(body[1])])), rule.name)
+        remember(store, _strangers(found, own, domains, field, only=bool(field)), rule.name)
     done = count() - before
     if done:
         log.info("%d stored message(s) are now private to the owner", done)

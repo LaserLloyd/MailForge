@@ -72,8 +72,8 @@ mailbox domains are never treated as a visitor's. A visitor's mail that is alrea
 stored becomes private the moment the visitor is known, and so is every
 later mail in the same conversation. A rule added from a terminal holds for the running service's next mail; a rule with a `header` is applied to stored
 mail once, when it is added. What the owner writes to a visitor, and what the visitor answers, is
-private too. From a form mail only the address the
-form gives as the visitor's is learned (Reply-To, the "Email:" line), or all of them when it gives none, 20 at most. A
+private too. From a form mail the address on the
+form's own "Email:" line and in Reply-To is learned; without such a line, every address in it, 20 at most. A
 visitor can still type somebody else's address there: `mailforge private forget <address>` undoes it. See `mailforge/privacy.py` for the two nets behind the rules. Limits: a name without the address, an
 address inside an image or a compressed file, one under several layers of encoding or oddly spaced, and anything an agent or model saw before the rule existed are not
 covered. An agent that may write knowledge (templates, references, policy) can tell from the masked text that an address
