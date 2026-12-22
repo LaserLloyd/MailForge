@@ -1,7 +1,7 @@
-/* GENERATED component helpers: ThemeForge 2.0.1, drop-in bundle (ui-theme/).
+/* GENERATED component helpers: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 996bd1cf328464c5 */
+   body sha256: 19360ff9c0670e0c */
 /* ============================================================================
    ui-components.js — behaviour for the component layer (optional) · ThemeForge
    ----------------------------------------------------------------------------
@@ -16,6 +16,8 @@
      await UIComponents.alert('Saved.');
      const name = await UIComponents.prompt({ title: 'Rename', value: 'draft-1' });  // null on cancel
      UIComponents.toast('Settings saved', { kind: 'success' });  // kind: info|success|warning|danger
+     UIComponents.toast('Message deleted', { action: { label: 'Undo', onClick: restore } });
+     UIComponents.toastLog();                               // every toast so far, newest last
 
      await UIComponents.copy(button);                       // copies .ui-copy / .ui-codeblock text
      UIComponents.validate(input, 'Enter a port from 1 to 65535.');   // aria-invalid + message
@@ -26,6 +28,17 @@
      UIComponents.iconFor('🗑️');                            // 'trash' (null when no icon means it)
      UIComponents.emojify(message, 'text');                 // emoji as icons | text colour | colour
      <div data-ui-emoji="icon">                             // the same, run by init()
+
+     Wired by itself once loaded (no calls needed): menus (.ui-menu[popover]) take
+     the keyboard and sit next to their button; tooltips hide on Esc; toolbars and
+     tablists with data-ui-roving get arrow keys; .ui-search__clear empties its
+     field; .ui-dialog__close and .ui-dialog__handle close their dialog (the handle
+     also by dragging it down); .ui-textarea--auto and .ui-composer__input grow
+     with their text where CSS cannot do it (UIComponents.autosize).
+
+   Nothing here writes a style attribute or injects a <style>: positions are set
+   through the CSSOM, so a page with a strict Content-Security-Policy (no
+   'unsafe-inline' for styles) works.
 
    Icons come from icons.svg next to this file; data-icons="<url>" on the script tag
    points elsewhere. On another origin (a CDN) the sprite is fetched once and put in
@@ -49,6 +62,9 @@
    ============================================================================ */
 (function (global) {
   'use strict';
+  // Loaded twice (two script tags, a bundler and a tag): keep the first copy, or every
+  // document listener would run twice.
+  if (global.UIComponents) return;
 
   var doc = global.document;
   var script = doc.currentScript;
@@ -71,7 +87,11 @@
     resetNamed: 'Reset {name} to default',
     basic: 'Basic',
     advanced: 'Advanced',
-    setByEnv: 'Set by environment'
+    setByEnv: 'Set by environment',
+    close: 'Close',
+    dismiss: 'Dismiss',
+    clear: 'Clear',
+    notifications: 'Notifications'
   };
   var table = {};
 
@@ -191,6 +211,21 @@
     return node;
   }
 
+  // Take an element out of sight through the CSSOM (allowed under a strict CSP, where a
+  // style attribute is not). `fixed` keeps a focusable helper from scrolling the page.
+  function hide(node, fixed) {
+    var st = node.style;
+    st.position = fixed ? 'fixed' : 'absolute';
+    st.top = '0';
+    st.insetInlineStart = '0';
+    st.width = fixed ? '1px' : '0';
+    st.height = fixed ? '1px' : '0';
+    st.padding = '0';
+    st.border = '0';
+    st.overflow = 'hidden';
+    st.opacity = '0';
+  }
+
   function options(arg) {
     return typeof arg === 'object' && arg !== null ? arg : { message: arg == null ? '' : String(arg) };
   }
@@ -247,7 +282,21 @@
     }
     region.textContent = '';
     global.clearTimeout(liveTimer);
-    liveTimer = global.setTimeout(function () { region.textContent = String(message); }, 30);
+    // A region that has just been added is not yet watched by every screen reader: give
+    // it time before the words go in, and never add and fill it in one step.
+    var fresh = !region.__uiSeen;
+    region.__uiSeen = true;
+    liveTimer = global.setTimeout(function () { region.textContent = String(message); }, fresh ? 250 : 30);
+  }
+
+  // The page's live region, added once and kept, so the first message is heard too.
+  function ensureLive() {
+    if (!doc.body) return;
+    if (!live || !live.isConnected) {
+      live = liveNode();
+      doc.body.appendChild(live);
+    }
+    if (!live.__uiSeen) global.setTimeout(function () { live.__uiSeen = true; }, 250);
   }
 
   /* ---- Dialogs ---------------------------------------------------------- */
@@ -295,10 +344,14 @@
       actions.appendChild(ok);
       form.appendChild(actions);
       dialog.appendChild(form);
+      var dialogLive = liveNode();  // so a message while it is open is spoken from inside it
+      dialog.appendChild(dialogLive);
+      global.setTimeout(function () { dialogLive.__uiSeen = true; }, 250);
 
       var previous = doc.activeElement;
       dialog.addEventListener('close', function () {
         var accepted = dialog.returnValue === 'ok';
+        rescueRegion(dialog);
         dialog.remove();
         if (previous && typeof previous.focus === 'function') {
           try { previous.focus(); } catch (e) { /* element gone */ }
@@ -324,25 +377,166 @@
 
   /* ---- Toasts ----------------------------------------------------------- */
 
+  // The region is a manual popover, so it sits in the top layer: above the page and
+  // above an open modal dialog. While a modal is open the region lives inside it (the
+  // rest of the page is inert there, and a toast's buttons must still work); when that
+  // dialog closes it moves back.
   var region = null;
+  var log = [];
+  var LOG_MAX = 50;
+  var KIND_ICON = { info: 'info', success: 'circle-check', warning: 'triangle-alert', danger: 'circle-x' };
+  var canPopover = typeof global.HTMLElement === 'function' && Object.prototype.hasOwnProperty.call(global.HTMLElement.prototype, 'popover');
 
-  function toast(message, opts) {
-    var o = opts || {};
+  function showRegion() {
+    if (!canPopover || !region.isConnected) return;
+    try {
+      if (region.matches(':popover-open')) region.hidePopover();
+      region.showPopover();
+    } catch (e) { /* not in a document */ }
+  }
+
+  // A dialog drawn as a bottom sheet (its bottom edge on the viewport's) has its buttons
+  // where toasts go: the toasts move to the top edge while it is open.
+  // Layout box, not the painted one: the sheet may still be sliding in (or overshooting on
+  // its spring) when the first toast comes.
+  function isSheet(d) {
+    if (!d || d === doc.body || typeof d.offsetHeight !== 'number') return false;
+    return d.offsetHeight > 0 && d.offsetTop + d.offsetHeight >= doc.documentElement.clientHeight - 2;
+  }
+
+  function placeRegion(host) {
+    if (region.parentNode !== host) host.appendChild(region);
+    if (isSheet(host)) region.setAttribute('data-ui-at', 'top'); else region.removeAttribute('data-ui-at');
+    showRegion();
+  }
+
+  function toastRegion() {
     if (!region || !region.isConnected) {
       region = el('div', 'ui-toasts');
-      region.setAttribute('role', 'status');
-      region.setAttribute('aria-live', 'polite');
-      doc.body.appendChild(region);
+      // Not a live region: it appears, hides and moves between dialogs, and a live region
+      // that appears with its text is often not read. toast() speaks through announce().
+      region.setAttribute('role', 'region');
+      region.setAttribute('aria-label', t('notifications'));
+      if (canPopover) region.setAttribute('popover', 'manual');
     }
+    var stale = region.parentNode && region.parentNode.closest && region.parentNode.closest('dialog:not([open])');
+    if (stale) rescueRegion(stale);
+    var host = layer(null);
+    // A modal opened after the region was shown is above it: show it again on top.
+    if (region.parentNode !== host || host !== doc.body) placeRegion(host);
+    else if (canPopover && !region.matches(':popover-open')) showRegion();
+    return region;
+  }
+
+  // Move the region out of dialog `d` (closing, or about to be removed) to the next
+  // open modal or to <body>.
+  function rescueRegion(d) {
+    if (!region || !d || !d.contains || !d.contains(region)) return;
+    var next = doc.body;
+    var open = doc.querySelectorAll('dialog[open]');
+    for (var i = open.length - 1; i >= 0; i--) {
+      var m = false;
+      try { m = open[i] !== d && open[i].matches(':modal'); } catch (err) { m = false; }
+      if (m) { next = open[i]; break; }
+    }
+    placeRegion(next);
+  }
+  doc.addEventListener('close', function (e) { rescueRegion(e.target); }, true);
+
+  // The longest transition on a node, in ms (0 under reduced motion).
+  function exitTime(node) {
+    var cs = global.getComputedStyle ? global.getComputedStyle(node) : null;
+    if (!cs) return 0;
+    return Math.max.apply(null, String(cs.transitionDuration || '0s').split(',').map(function (v) {
+      v = v.trim();
+      return /ms$/.test(v) ? parseFloat(v) : parseFloat(v) * 1000;
+    }).concat([0])) || 0;
+  }
+
+  function dismissToast(node) {
+    if (!node || node.__uiGone) return;
+    node.__uiGone = true;
+    global.clearTimeout(node.__uiTimer);
+    var wasFocused = node.contains(doc.activeElement);
+    node.setAttribute('data-leaving', '');
+    var wait = exitTime(node);
+    function done() {
+      node.remove();
+      if (wasFocused && node.__uiReturn && node.__uiReturn.isConnected) {
+        try { node.__uiReturn.focus(); } catch (e) { /* gone */ }
+      }
+      if (region && !region.firstElementChild && canPopover) {
+        try { region.hidePopover(); } catch (e) { /* already hidden */ }
+      }
+    }
+    if (wait > 0) global.setTimeout(done, wait + 30); else done();
+  }
+
+  // toast(message[, { kind, timeout, action: { label, onClick }, close }])
+  //   kind     info | success | warning | danger: a coloured edge and an icon
+  //   timeout  ms before it goes (4000; 0, the default with an action, keeps it until it is
+  //            acted on or closed, so a keyboard or switch user can reach the button in time)
+  //   action   one button (Undo, Retry, View); clicking it runs onClick and closes the toast
+  //   close    false leaves out the close button
+  // The timer waits while the pointer is over the toast or focus is in it. Every toast is
+  // kept in toastLog() and spoken through the page's live region. Returns the node;
+  // UIComponents.dismissToast(node) closes it early.
+  function toast(message, opts) {
+    var o = opts || {};
+    var host = toastRegion();
     var kinds = { info: 1, success: 1, warning: 1, danger: 1 };
-    var node = el('div', 'ui-toast' + (kinds[o.kind] ? ' ui-toast--' + o.kind : ''), message);
-    region.appendChild(node);
-    var timeout = o.timeout == null ? 4000 : o.timeout;
+    var kind = kinds[o.kind] ? o.kind : '';
+    var node = el('div', 'ui-toast' + (kind ? ' ui-toast--' + kind : ''));
+    if (kind) node.appendChild(icon(KIND_ICON[kind]));
+    node.appendChild(el('span', 'ui-toast__text', message));
+    var action = o.action && o.action.label ? o.action : null;
+    if (action) {
+      var act = el('button', 'ui-toast__action', action.label);
+      act.type = 'button';
+      act.addEventListener('click', function () {
+        if (typeof action.onClick === 'function') action.onClick();
+        dismissToast(node);
+      });
+      node.appendChild(act);
+    }
+    if (o.close !== false) {
+      var x = el('button', 'ui-toast__close');
+      x.type = 'button';
+      x.setAttribute('aria-label', t('dismiss', host));
+      x.addEventListener('click', function () { dismissToast(node); });
+      node.appendChild(x);
+    }
+    node.__uiReturn = doc.activeElement;
+    host.appendChild(node);
+    announce(String(message == null ? '' : message) + (action ? ' ' + action.label : ''), host);
+    var entry = { message: String(message == null ? '' : message), kind: kind || 'info', time: Date.now() };
+    log.push(entry);
+    if (log.length > LOG_MAX) log.shift();
+    try { doc.dispatchEvent(new global.CustomEvent('ui-toast', { detail: entry })); } catch (e) { /* old browser */ }
+
+    var timeout = o.timeout == null ? (action ? 0 : 4000) : o.timeout;
     if (timeout > 0) {
-      global.setTimeout(function () { node.remove(); }, timeout);
+      var left = timeout;
+      var started = 0;
+      var held = 0;  // pointer and focus each hold it
+      var run = function () {
+        started = Date.now();
+        node.__uiTimer = global.setTimeout(function () { dismissToast(node); }, left);
+      };
+      var hold = function () {
+        if (held++ === 0) { global.clearTimeout(node.__uiTimer); left = Math.max(1000, left - (Date.now() - started)); }
+      };
+      var release = function () { if (held > 0 && --held === 0) run(); };
+      node.addEventListener('pointerenter', hold);
+      node.addEventListener('pointerleave', release);
+      node.addEventListener('focusin', function (e) { if (!e.relatedTarget || !node.contains(e.relatedTarget)) hold(); });
+      node.addEventListener('focusout', function (e) { if (!e.relatedTarget || !node.contains(e.relatedTarget)) release(); });
+      run();
     }
     return node;
   }
+
+  function toastLog() { return log.map(function (e) { return { message: e.message, kind: e.kind, time: e.time }; }); }
 
   /* ---- Copy to clipboard ------------------------------------------------ */
 
@@ -376,7 +570,7 @@
     area.value = text;
     area.setAttribute('readonly', '');
     area.setAttribute('aria-hidden', 'true');
-    area.style.cssText = 'position:fixed;top:0;inset-inline-start:0;width:1px;height:1px;padding:0;border:0;opacity:0';
+    hide(area, true);
     var previous = doc.activeElement;
     layer(node).appendChild(area);  // inside an open modal, or it cannot be selected
     var ok = false;
@@ -618,7 +812,7 @@
 
   // icon name -> the emoji and symbols that stand for it (src/icons/icons.json; the
   // build fills this in).
-  var ICONS = /*@icons*/{"plus":["\u2795","\uff0b","\u271a"],"x":["\u2715","\u00d7","\u2716","\u2717","\u2718","\u274e"],"check":["\u2713","\u2714","\u2611"],"pencil":["\u270f","\ud83d\udcdd","\u2712","\ud83d\udd8a","\ud83d\udd8b"],"trash":["\ud83d\uddd1"],"copy":["\u29c9"],"save":["\ud83d\udcbe","\ud83d\udcbf","\ud83d\udcc0"],"download":["\u2913"],"upload":["\ud83d\udce4","\u2912"],"refresh-cw":["\ud83d\udd04","\ud83d\udd03","\ud83d\udd01","\u21bb","\u27f3","\u21ba","\u27f2"],"undo-2":["\u238c","\u21b6"],"reply":["\u21a9"],"search":["\ud83d\udd0d","\ud83d\udd0e"],"link":["\ud83d\udd17"],"unlink":[],"external-link":["\u2197","\u2b08"],"pin":["\ud83d\udccc","\ud83d\udccd"],"archive":["\ud83d\uddc3","\ud83d\udce6"],"tag":["\ud83c\udff7","\ud83d\udd16"],"flag":["\ud83d\udea9","\ud83c\udfc1","\ud83c\udff3","\ud83c\udff4"],"eraser":["\ud83e\uddf9","\ud83e\uddfd"],"eye":["\ud83d\udc41","\ud83d\udc40"],"eye-off":["\ud83d\ude48"],"sliders-horizontal":["\ud83c\udf9b","\ud83c\udf9a"],"user-plus":[],"list-checks":[],"menu":["\u2630","\u2261"],"ellipsis":["\u2026","\u22ef"],"ellipsis-vertical":["\u22ee"],"chevron-down":["\u25be","\u25bc","\u2304","\ud83d\udd3d"],"chevron-up":["\u25b4","\u25b2","\u2303","\ud83d\udd3c"],"chevron-right":["\u25b8","\u25b9","\u203a","\u276f"],"chevron-left":["\u25c2","\u25c0","\u25c3","\u2039","\u276e"],"arrow-left":["\u2190","\u2b05","\ud83d\udd19"],"arrow-right":["\u2192","\u27a1","\u27f6"],"arrow-up":["\u2191","\u2b06"],"arrow-down":["\u2193","\u2b07"],"arrow-up-down":["\u21c5","\u2195"],"grip-vertical":["\u283f","\u22ee\u22ee","\u28ff"],"list":[],"maximize-2":["\u26f6","\u2922"],"info":["\u2139","\u24d8","\ud83d\udca1"],"triangle-alert":["\u26a0","\u2757","\u2755","\u203c","\ud83d\udea8"],"circle-check":["\u2705","\ud83d\udfe2"],"circle-x":["\u274c","\ud83d\uded1","\ud83d\udd34"],"ban":["\ud83d\udeab","\u26d4"],"circle-question-mark":["\u2753","\u2754","\u2049","\ud83e\udd14"],"bell":["\ud83d\udd14","\ud83d\udce3","\ud83d\udce2"],"clock":["\u23f0","\u23f1","\u23f2","\u231a","\u231b","\u23f3","\ud83d\udd50","\ud83d\udd51","\ud83d\udd52","\ud83d\udd53","\ud83d\udd54","\ud83d\udd55","\ud83d\udd56","\ud83d\udd57","\ud83d\udd58","\ud83d\udd59","\ud83d\udd5a","\ud83d\udd5b"],"history":["\ud83d\udd70"],"activity":["\ud83e\ude7a","\ud83d\udc93"],"cloud-off":[],"settings":["\u2699","\ud83d\udd29"],"wrench":["\ud83d\udd27","\ud83d\udee0","\ud83d\udd28","\ud83e\uddf0"],"palette":["\ud83c\udfa8","\ud83d\udd8c"],"sun":["\u2600","\ud83c\udf1e","\ud83d\udd06","\ud83d\udd05"],"moon":["\ud83c\udf19","\ud83c\udf1b","\ud83c\udf1c","\u263e","\u263d"],"folder":["\ud83d\udcc1","\ud83d\udcc2","\ud83d\uddc2"],"file-text":["\ud83d\udcc4","\ud83d\udcc3","\ud83d\udcd1","\ud83d\udcdc","\ud83d\udcf0","\ud83d\udcd5"],"book-open":["\ud83d\udcd6","\ud83d\udcda","\ud83d\udcd8","\ud83d\udcd7","\ud83d\udcd9","\ud83d\udcd3","\ud83d\udcd4","\ud83d\udcd2"],"clipboard-list":["\ud83d\udccb","\ud83d\udcbc","\ud83d\uddd2"],"paperclip":["\ud83d\udcce","\ud83d\udd87"],"image":["\ud83d\uddbc","\ud83c\udf9e"],"image-off":[],"camera":["\ud83d\udcf7","\ud83d\udcf8"],"message-circle":["\ud83d\udcac","\ud83d\udde8","\ud83d\udcad","\ud83d\uddef"],"messages-square":[],"mail":["\u2709","\ud83d\udce7","\ud83d\udce8","\ud83d\udce9","\ud83d\udcee"],"mail-open":[],"inbox":["\ud83d\udce5","\ud83d\udcec","\ud83d\udced","\ud83d\udceb","\ud83d\udcea"],"send":[],"chart-column":["\ud83d\udcca","\ud83d\udcc8","\ud83d\udcc9"],"puzzle":["\ud83e\udde9"],"code":[],"music":["\ud83c\udfb5","\ud83c\udfb6","\ud83c\udfbc"],"target":["\ud83c\udfaf"],"user":["\ud83d\udc64","\ud83e\uddd1","\ud83d\udc68","\ud83d\udc69","\ud83d\ude4b"],"users":["\ud83d\udc65","\ud83d\udc6a"],"bot":["\ud83e\udd16","\ud83d\udc7e"],"brain":["\ud83e\udde0"],"sparkles":["\u2728","\ud83c\udf1f","\ud83d\udcab","\u2b50"],"life-buoy":["\ud83d\udedf","\ud83c\udd98"],"lock":["\ud83d\udd12","\ud83d\udd10","\ud83d\udd0f"],"lock-open":["\ud83d\udd13"],"key":["\ud83d\udd11","\ud83d\udddd"],"shield":["\ud83d\udee1"],"shield-check":[],"shield-alert":[],"monitor":["\ud83d\udda5","\ud83d\udcbb","\ud83d\udcfa"],"smartphone":["\ud83d\udcf1","\ud83d\udcf2"],"terminal":["\u2328"],"cpu":[],"database":["\ud83d\uddc4","\ud83d\udee2"],"gauge":[],"power":["\u23fb","\u23fc","\u2b58"],"plug":["\ud83d\udd0c","\ud83d\udd0b"],"globe":["\ud83c\udf10","\ud83c\udf0d","\ud83c\udf0e","\ud83c\udf0f","\ud83d\uddfa"],"flask-conical":["\ud83e\uddea","\u2697","\ud83d\udd2c"],"zap":["\u26a1","\ud83d\udd25","\ud83d\ude80"],"play":["\u25b6","\u23ef","\u25ba"],"pause":["\u23f8"],"square":["\u23f9","\u25a0","\u25fc","\u2b1b"],"mic":["\ud83c\udfa4","\ud83c\udf99"],"thumbs-up":["\ud83d\udc4d","\ud83d\udc4c"],"thumbs-down":["\ud83d\udc4e"]}/*@end-icons*/;
+  var ICONS = /*@icons*/{"plus":["\u2795","\uff0b","\u271a"],"x":["\u2715","\u00d7","\u2716","\u2717","\u2718","\u274e"],"check":["\u2713","\u2714","\u2611"],"pencil":["\u270f","\ud83d\udcdd","\u2712","\ud83d\udd8a","\ud83d\udd8b"],"trash":["\ud83d\uddd1"],"copy":["\u29c9"],"save":["\ud83d\udcbe","\ud83d\udcbf","\ud83d\udcc0"],"download":["\u2913"],"upload":["\ud83d\udce4","\u2912"],"refresh-cw":["\ud83d\udd04","\ud83d\udd03","\ud83d\udd01","\u21bb","\u27f3","\u21ba","\u27f2"],"shuffle":["\ud83d\udd00"],"undo-2":["\u238c","\u21b6"],"reply":["\u21a9"],"search":["\ud83d\udd0d","\ud83d\udd0e"],"link":["\ud83d\udd17"],"unlink":[],"external-link":["\u2197","\u2b08"],"pin":["\ud83d\udccc","\ud83d\udccd"],"archive":["\ud83d\uddc3","\ud83d\udce6"],"tag":["\ud83c\udff7","\ud83d\udd16"],"flag":["\ud83d\udea9","\ud83c\udfc1","\ud83c\udff3","\ud83c\udff4"],"eraser":["\ud83e\uddf9","\ud83e\uddfd"],"eye":["\ud83d\udc41","\ud83d\udc40"],"eye-off":["\ud83d\ude48"],"sliders-horizontal":["\ud83c\udf9b","\ud83c\udf9a"],"user-plus":[],"list-checks":[],"menu":["\u2630","\u2261"],"ellipsis":["\u2026","\u22ef"],"ellipsis-vertical":["\u22ee"],"chevron-down":["\u25be","\u25bc","\u2304","\ud83d\udd3d"],"chevron-up":["\u25b4","\u25b2","\u2303","\ud83d\udd3c"],"chevron-right":["\u25b8","\u25b9","\u203a","\u276f"],"chevron-left":["\u25c2","\u25c0","\u25c3","\u2039","\u276e"],"arrow-left":["\u2190","\u2b05","\ud83d\udd19"],"arrow-right":["\u2192","\u27a1","\u27f6"],"arrow-up":["\u2191","\u2b06"],"arrow-down":["\u2193","\u2b07"],"arrow-up-down":["\u21c5","\u2195"],"grip-vertical":["\u283f","\u22ee\u22ee","\u28ff"],"list":[],"maximize-2":["\u26f6","\u2922"],"info":["\u2139","\u24d8","\ud83d\udca1"],"triangle-alert":["\u26a0","\u2757","\u2755","\u203c","\ud83d\udea8"],"circle-check":["\u2705","\ud83d\udfe2"],"circle-x":["\u274c","\ud83d\uded1","\ud83d\udd34"],"ban":["\ud83d\udeab","\u26d4"],"circle-question-mark":["\u2753","\u2754","\u2049","\ud83e\udd14"],"bell":["\ud83d\udd14","\ud83d\udce3","\ud83d\udce2"],"clock":["\u23f0","\u23f1","\u23f2","\u231a","\u231b","\u23f3","\ud83d\udd50","\ud83d\udd51","\ud83d\udd52","\ud83d\udd53","\ud83d\udd54","\ud83d\udd55","\ud83d\udd56","\ud83d\udd57","\ud83d\udd58","\ud83d\udd59","\ud83d\udd5a","\ud83d\udd5b"],"history":["\ud83d\udd70"],"activity":["\ud83e\ude7a","\ud83d\udc93"],"cloud-off":[],"settings":["\u2699","\ud83d\udd29"],"wrench":["\ud83d\udd27","\ud83d\udee0","\ud83d\udd28","\ud83e\uddf0"],"palette":["\ud83c\udfa8","\ud83d\udd8c"],"sun":["\u2600","\ud83c\udf1e","\ud83d\udd06","\ud83d\udd05"],"moon":["\ud83c\udf19","\ud83c\udf1b","\ud83c\udf1c","\u263e","\u263d"],"folder":["\ud83d\udcc1","\ud83d\udcc2","\ud83d\uddc2"],"file-text":["\ud83d\udcc4","\ud83d\udcc3","\ud83d\udcd1","\ud83d\udcdc","\ud83d\udcf0","\ud83d\udcd5"],"book-open":["\ud83d\udcd6","\ud83d\udcda","\ud83d\udcd8","\ud83d\udcd7","\ud83d\udcd9","\ud83d\udcd3","\ud83d\udcd4","\ud83d\udcd2"],"clipboard-list":["\ud83d\udccb","\ud83d\udcbc","\ud83d\uddd2"],"paperclip":["\ud83d\udcce","\ud83d\udd87"],"image":["\ud83d\uddbc","\ud83c\udf9e"],"image-off":[],"camera":["\ud83d\udcf7","\ud83d\udcf8"],"message-circle":["\ud83d\udcac","\ud83d\udde8","\ud83d\udcad","\ud83d\uddef"],"messages-square":[],"mail":["\u2709","\ud83d\udce7","\ud83d\udce8","\ud83d\udce9","\ud83d\udcee"],"mail-open":[],"inbox":["\ud83d\udce5","\ud83d\udcec","\ud83d\udced","\ud83d\udceb","\ud83d\udcea"],"send":[],"chart-column":["\ud83d\udcca","\ud83d\udcc8","\ud83d\udcc9"],"puzzle":["\ud83e\udde9"],"code":[],"music":["\ud83c\udfb5","\ud83c\udfb6","\ud83c\udfbc"],"target":["\ud83c\udfaf"],"user":["\ud83d\udc64","\ud83e\uddd1","\ud83d\udc68","\ud83d\udc69","\ud83d\ude4b"],"users":["\ud83d\udc65","\ud83d\udc6a"],"bot":["\ud83e\udd16","\ud83d\udc7e"],"brain":["\ud83e\udde0"],"sparkles":["\u2728","\ud83c\udf1f","\ud83d\udcab","\u2b50"],"life-buoy":["\ud83d\udedf","\ud83c\udd98"],"lock":["\ud83d\udd12","\ud83d\udd10","\ud83d\udd0f"],"lock-open":["\ud83d\udd13"],"log-out":["\ud83d\udeaa"],"key":["\ud83d\udd11","\ud83d\udddd"],"shield":["\ud83d\udee1"],"shield-check":[],"shield-alert":[],"monitor":["\ud83d\udda5","\ud83d\udcbb","\ud83d\udcfa"],"smartphone":["\ud83d\udcf1","\ud83d\udcf2"],"terminal":["\u2328"],"cpu":[],"database":["\ud83d\uddc4","\ud83d\udee2"],"gauge":[],"power":["\u23fb","\u23fc","\u2b58"],"plug":["\ud83d\udd0c","\ud83d\udd0b"],"globe":["\ud83c\udf10","\ud83c\udf0d","\ud83c\udf0e","\ud83c\udf0f","\ud83d\uddfa"],"flask-conical":["\ud83e\uddea","\u2697","\ud83d\udd2c"],"zap":["\u26a1","\ud83d\udd25","\ud83d\ude80"],"play":["\u25b6","\u23ef","\u25ba"],"pause":["\u23f8"],"square":["\u23f9","\u25a0","\u25fc","\u2b1b"],"mic":["\ud83c\udfa4","\ud83c\udf99"],"thumbs-up":["\ud83d\udc4d","\ud83d\udc4c"],"thumbs-down":["\ud83d\udc4e"]}/*@end-icons*/;
   var SVG = 'http://www.w3.org/2000/svg';
   var sprite = (script && script.getAttribute('data-icons')) || base + 'icons.svg';
   var byEmoji = {};
@@ -668,7 +862,7 @@
         for (var i = 0; i < symbols.length; i++) symbols[i].id = 'ui-icon-' + symbols[i].id;
         var host = doc.importNode(parsed, true);
         host.setAttribute('aria-hidden', 'true');
-        host.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden');
+        hide(host, false);
         (doc.body || doc.documentElement).appendChild(host);
       }).catch(function () {});
     }
@@ -767,6 +961,289 @@
     return count;
   }
 
+  /* ---- Menus and popovers ------------------------------------------------ */
+
+  var MENU_ITEM = '.ui-menu__item, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
+  var anchorCSS = !!(global.CSS && global.CSS.supports && global.CSS.supports('anchor-name: --a'));
+  var lastInvoker = null;
+
+  function usable(node) {
+    return !node.disabled && node.getAttribute('aria-disabled') !== 'true' && !node.hidden &&
+      node.getClientRects().length > 0;
+  }
+
+  function menuItems(menu) {
+    return [].slice.call(menu.querySelectorAll(MENU_ITEM)).filter(function (n) {
+      return n.closest('.ui-menu, [popover]') === menu && usable(n);
+    });
+  }
+
+  // Where the browser has no CSS anchor positioning: below the button, aligned with its
+  // start edge, flipped above or to the other side when there is no room.
+  function placeBy(pop, anchor) {
+    if (!anchor || !anchor.getBoundingClientRect) return;
+    var a = anchor.getBoundingClientRect();
+    var st = pop.style;
+    pop.setAttribute('data-ui-placed', '');
+    st.position = 'fixed';
+    st.margin = '0';
+    st.inset = 'auto';
+    st.left = '0px';
+    st.top = '0px';
+    var w = pop.offsetWidth;
+    var h = pop.offsetHeight;
+    var vw = doc.documentElement.clientWidth;
+    var vh = doc.documentElement.clientHeight;
+    var rtl = global.getComputedStyle(anchor).direction === 'rtl';
+    var x = rtl ? a.right - w : a.left;
+    if (x + w > vw - 8) x = Math.max(8, rtl ? vw - w - 8 : a.right - w);
+    if (x < 8) x = rtl ? Math.min(a.left, vw - w - 8) : 8;
+    var y = a.bottom + 6;
+    if (y + h > vh - 8 && a.top - 6 - h >= 8) y = a.top - 6 - h;
+    st.left = Math.max(8, x) + 'px';
+    st.top = Math.max(8, y) + 'px';
+  }
+
+  doc.addEventListener('click', function (e) {
+    var inv = e.target && e.target.closest ? e.target.closest('[popovertarget], [commandfor]') : null;
+    if (inv) lastInvoker = inv;
+  }, true);
+
+  var POP = '.ui-menu[popover], .ui-popover[popover]';
+  var PLACE_PROPS = ['top', 'left', 'right', 'bottom', 'inset', 'inset-block', 'inset-inline',
+    'inset-block-start', 'inset-block-end', 'inset-inline-start', 'inset-inline-end', 'position-area'];
+
+  // True when the app positions the popover itself: inline coordinates, or a rule of its
+  // own that moves it off the browser's default (inset 0, centred), or a position-area.
+  function appPlaced(pop) {
+    for (var i = 0; i < PLACE_PROPS.length; i++) {
+      if (pop.style.getPropertyValue(PLACE_PROPS[i])) return true;
+    }
+    var cs = global.getComputedStyle(pop);
+    if (cs.positionArea && cs.positionArea !== 'none') return true;
+    return [cs.top, cs.right, cs.bottom, cs.left].some(function (v) { return v !== '0px'; });
+  }
+
+  // Before it shows (so nothing jumps): anchor the popover to the button that opened it,
+  // unless the app placed it or nothing opened it (showPopover() with no source).
+  doc.addEventListener('beforetoggle', function (e) {
+    var pop = e.target;
+    if (e.newState !== 'open' || !pop || !pop.matches || !pop.matches(POP)) return;
+    var inv = e.source || (lastInvoker && (lastInvoker.getAttribute('popovertarget') === pop.id ||
+      lastInvoker.getAttribute('commandfor') === pop.id) ? lastInvoker : null);
+    lastInvoker = null;
+    pop.__uiInvoker = inv;
+    if (pop.hasAttribute('data-ui-placed')) {  // our own coordinates from the last opening
+      ['position', 'margin', 'inset', 'left', 'top'].forEach(function (k) { pop.style.removeProperty(k); });
+      pop.removeAttribute('data-ui-placed');
+    }
+    pop.removeAttribute('data-ui-anchored');
+    pop.__uiPlace = false;
+    if (!inv || appPlaced(pop)) return;
+    if (anchorCSS) pop.setAttribute('data-ui-anchored', ''); else pop.__uiPlace = true;
+  }, true);
+
+  doc.addEventListener('toggle', function (e) {
+    var pop = e.target;
+    if (!pop || !pop.matches || !pop.matches(POP)) return;
+    if (e.newState === 'open') {
+      if (pop.__uiPlace) placeBy(pop, pop.__uiInvoker);
+      if (pop.matches('.ui-menu')) {
+        var items = menuItems(pop);
+        var checked = items.filter(function (n) { return n.getAttribute('aria-checked') === 'true'; })[0];
+        if (items.length) (checked || items[0]).focus();
+      }
+    } else {
+      var back = pop.__uiInvoker;
+      var a = doc.activeElement;
+      if (back && back.isConnected && (!a || a === doc.body || pop.contains(a))) {
+        try { back.focus(); } catch (err) { /* gone */ }
+      }
+    }
+  }, true);
+
+  function hidePop(pop) {
+    try { pop.hidePopover(); } catch (e) { /* not open */ }
+  }
+
+  doc.addEventListener('keydown', function (e) {
+    var menu = e.target && e.target.closest ? e.target.closest('.ui-menu') : null;
+    if (!menu || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    var items = menuItems(menu);
+    if (!items.length) return;
+    var i = items.indexOf(doc.activeElement);
+    var next = null;
+    if (e.key === 'ArrowDown') next = items[(i + 1) % items.length];
+    else if (e.key === 'ArrowUp') next = items[(i - 1 + items.length) % items.length];
+    else if (e.key === 'Home' || e.key === 'PageUp') next = items[0];
+    else if (e.key === 'End' || e.key === 'PageDown') next = items[items.length - 1];
+    else if (e.key === 'Tab' && menu.hasAttribute('popover')) { hidePop(menu); return; }
+    else if (e.key.length === 1 && e.key !== ' ') {
+      var key = e.key.toLowerCase();
+      for (var k = 1; k <= items.length; k++) {
+        var cand = items[(i + k + items.length) % items.length];
+        if (cand.textContent.trim().toLowerCase().indexOf(key) === 0) { next = cand; break; }
+      }
+    }
+    if (next) { e.preventDefault(); next.focus(); }
+  });
+
+  doc.addEventListener('click', function (e) {
+    var item = e.target && e.target.closest ? e.target.closest(MENU_ITEM) : null;
+    var menu = item && item.closest('.ui-menu[popover]');
+    if (!menu || !usable(item) || item.hasAttribute('data-ui-keep-open')) return;
+    global.setTimeout(function () { hidePop(menu); }, 0);
+  });
+
+  /* ---- Tooltips, roving focus, search, dialogs ----------------------------- */
+
+  // Esc hides the tooltip under the pointer or on the focused element (WCAG 1.4.13)
+  // until the pointer leaves it or focus moves on.
+  doc.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var hovered = doc.querySelectorAll('[data-ui-tooltip]:hover');
+    var list = [].slice.call(hovered);
+    var a = doc.activeElement;
+    if (a && a.closest) { var f = a.closest('[data-ui-tooltip]'); if (f) list.push(f); }
+    list.forEach(function (n) {
+      if (n.hasAttribute('data-ui-tooltip-hidden')) return;
+      n.setAttribute('data-ui-tooltip-hidden', '');
+      var clear = function () {
+        n.removeAttribute('data-ui-tooltip-hidden');
+        n.removeEventListener('pointerleave', clear);
+        n.removeEventListener('focusout', clear);
+      };
+      n.addEventListener('pointerleave', clear);
+      n.addEventListener('focusout', clear);
+    });
+  }, true);
+
+  // data-ui-roving on a toolbar, tablist or group: one tab stop, arrow keys between the
+  // controls (reversed on a right-to-left page), Home and End.
+  var ROVE_ITEM = 'button, a[href], [role="tab"], [role="radio"], input, [tabindex]';
+
+  // The box's own controls: not those of another roving box inside it, and not the items of
+  // a menu or popover that opens from it.
+  function roveItems(box) {
+    return [].slice.call(box.querySelectorAll(ROVE_ITEM)).filter(function (n) {
+      var pop = n.closest('[popover]');
+      return n.closest('[data-ui-roving]') === box && !(pop && pop !== box && box.contains(pop)) && usable(n);
+    });
+  }
+
+  function rove(box, current) {
+    var items = roveItems(box);
+    if (!items.length) return;
+    if (items.indexOf(current) < 0) {
+      current = items.filter(function (n) {
+        return n.getAttribute('aria-selected') === 'true' || n.getAttribute('aria-pressed') === 'true' ||
+          (n.hasAttribute('aria-current') && n.getAttribute('aria-current') !== 'false');
+      })[0] || items[0];
+    }
+    items.forEach(function (n) { n.tabIndex = n === current ? 0 : -1; });
+  }
+
+  doc.addEventListener('keydown', function (e) {
+    var box = e.target && e.target.closest ? e.target.closest('[data-ui-roving]') : null;
+    if (!box || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || (e.target.matches && e.target.matches('input:not([type=checkbox]):not([type=radio]), textarea, select'))) return;
+    var items = roveItems(box);
+    var i = items.indexOf(e.target);
+    if (i < 0) return;
+    var rtl = global.getComputedStyle(box).direction === 'rtl';
+    var step = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1, ArrowDown: 1, ArrowUp: -1 }[e.key];
+    var next = null;
+    if (step) next = items[(i + step + items.length) % items.length];
+    else if (e.key === 'Home') next = items[0];
+    else if (e.key === 'End') next = items[items.length - 1];
+    if (!next) return;
+    e.preventDefault();
+    rove(box, next);
+    next.focus();
+  });
+
+  doc.addEventListener('focusin', function (e) {
+    var box = e.target && e.target.closest ? e.target.closest('[data-ui-roving]') : null;
+    if (box) rove(box, e.target);
+  });
+
+  doc.addEventListener('click', function (e) {
+    var t0 = e.target && e.target.closest ? e.target : null;
+    if (!t0) return;
+    var clear = t0.closest('.ui-search__clear');
+    if (clear) {
+      var field = clear.parentNode && clear.parentNode.querySelector('input');
+      if (field) { field.value = ''; fire(field, 'input'); fire(field, 'change'); field.focus(); }
+      return;
+    }
+    var shut = t0.closest('.ui-dialog__close, .ui-dialog__handle');
+    // The app may veto (preventDefault in its own click handler), and a submit button of a
+    // method="dialog" form closes the dialog itself, with its value as the returnValue.
+    var native = shut && shut.type === 'submit' && shut.form && shut.form.method === 'dialog';
+    if (shut && !shut.__uiDragged && !e.defaultPrevented && !native) {
+      var d = shut.closest('dialog');
+      if (d && d.open) {
+        if (typeof d.requestClose === 'function') d.requestClose(); else d.close();
+      }
+    }
+    if (shut) shut.__uiDragged = false;
+  });
+
+  // Drag a sheet's handle down to close it. Pointer only; the handle is also a button.
+  doc.addEventListener('pointerdown', function (e) {
+    var handle = e.target && e.target.closest ? e.target.closest('.ui-dialog__handle') : null;
+    var d = handle && handle.closest('dialog');
+    if (!d || !d.open || e.button > 0) return;
+    var y0 = e.clientY;
+    var t0 = Date.now();
+    var dy = 0;
+    try { handle.setPointerCapture(e.pointerId); } catch (err) { /* old browser */ }
+    d.setAttribute('data-dragging', '');
+    function move(ev) {
+      dy = Math.max(0, ev.clientY - y0);
+      d.style.translate = '0 ' + dy + 'px';
+    }
+    function up() {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', up);
+      d.removeAttribute('data-dragging');
+      d.style.translate = '';
+      var fast = dy / Math.max(1, Date.now() - t0) > 0.5;
+      handle.__uiDragged = dy > 8;
+      if (dy > Math.min(120, d.offsetHeight / 3) || (fast && dy > 24)) {
+        if (typeof d.requestClose === 'function') d.requestClose(); else d.close();
+      }
+    }
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  });
+
+  /* ---- Auto-growing text fields ------------------------------------------- */
+
+  var fieldSizing = !!(global.CSS && global.CSS.supports && global.CSS.supports('field-sizing', 'content'));
+
+  // autosize(textarea): grow the field with its text up to its CSS max-height, where
+  // the browser cannot (field-sizing: content). Returns { update(), destroy() }; a no-op
+  // where CSS does it. init() runs it on .ui-textarea--auto and .ui-composer__input.
+  function autosize(area) {
+    if (!area || area.tagName !== 'TEXTAREA') return { update: function () {}, destroy: function () {} };
+    if (area.__uiAutosize) return area.__uiAutosize;
+    function update() {
+      if (fieldSizing) return;
+      area.style.height = 'auto';
+      area.style.height = area.scrollHeight + (area.offsetHeight - area.clientHeight) + 'px';
+    }
+    area.addEventListener('input', update);
+    update();
+    var c = {
+      update: update,
+      destroy: function () { area.removeEventListener('input', update); area.style.height = ''; area.__uiAutosize = null; }
+    };
+    area.__uiAutosize = c;
+    return c;
+  }
+
   /* ---- Page wiring ------------------------------------------------------ */
 
   // init([root]): fills empty copy buttons with the word for "Copy", wires every
@@ -776,6 +1253,7 @@
   // markup later.
   function init(root) {
     root = root || doc;
+    if (root === doc) ensureLive();
     var areas = root.querySelectorAll ? [].slice.call(root.querySelectorAll('[data-ui-emoji]')) : [];
     if (root.matches && root.matches('[data-ui-emoji]')) areas.unshift(root);
     for (var a = 0; a < areas.length; a++) emojify(areas[a], areas[a].getAttribute('data-ui-emoji'));
@@ -787,6 +1265,27 @@
     for (var j = 0; j < rows.length; j++) {
       if (rows[j].__uiSetting) words(rows[j]); else setting(rows[j]);
     }
+    if (!root.querySelectorAll) return;
+    var closers = root.querySelectorAll('.ui-dialog__close, .ui-dialog__handle');
+    for (var c = 0; c < closers.length; c++) {
+      if (!closers[c].hasAttribute('aria-label') || closers[c].__uiNamed) {
+        closers[c].setAttribute('aria-label', t('close', closers[c]));
+        closers[c].__uiNamed = true;
+      }
+      var inDialogForm = closers[c].form && closers[c].form.method === 'dialog';
+      if (!closers[c].hasAttribute('type') && !inDialogForm) closers[c].type = 'button';
+    }
+    var clears = root.querySelectorAll('.ui-search__clear');
+    for (var q = 0; q < clears.length; q++) {
+      if (!clears[q].hasAttribute('aria-label') || clears[q].__uiNamed) {
+        clears[q].setAttribute('aria-label', t('clear', clears[q]));
+        clears[q].__uiNamed = true;
+      }
+    }
+    var boxes = root.querySelectorAll('[data-ui-roving]');
+    for (var b = 0; b < boxes.length; b++) rove(boxes[b], null);
+    var areas2 = root.querySelectorAll('textarea.ui-textarea--auto, textarea.ui-composer__input');
+    for (var z = 0; z < areas2.length; z++) autosize(areas2[z]);
   }
 
   // One delegated handler, so copy buttons added later work too.
@@ -808,6 +1307,9 @@
     alert: function (arg) { return modal('alert', arg); },
     prompt: function (arg) { return modal('prompt', arg); },
     toast: toast,
+    dismissToast: dismissToast,
+    toastLog: toastLog,
+    autosize: autosize,
     icon: icon,
     iconFor: iconFor,
     icons: icons,

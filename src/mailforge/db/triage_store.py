@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
 log = logging.getLogger(__name__)
@@ -83,6 +83,8 @@ TRIAGE_COLUMNS = {
     "needs_asks": "INTEGER NOT NULL DEFAULT 0",
     "summary": "TEXT",
     "summary_asks": "INTEGER NOT NULL DEFAULT 0",
+    # Later until a day (local YYYY-MM-DD): the mail comes back in Today then.
+    "remind_on": "TEXT",
 }
 
 #: Draft states that count as "a draft is ready for you" on a list row.
@@ -124,6 +126,10 @@ class TriageStoreMixin:
             "CREATE INDEX IF NOT EXISTS msg_triage_state ON messages(triage_state, received_at DESC)"
         )
         self.conn.execute("CREATE INDEX IF NOT EXISTS msg_needs ON messages(needs)")
+        sent = {r["name"] for r in self.conn.execute("PRAGMA table_info(sent_messages)")}
+        if "followup_off" not in sent:  # 1 = the owner stopped waiting for an answer
+            self.conn.execute(
+                "ALTER TABLE sent_messages ADD COLUMN followup_off INTEGER NOT NULL DEFAULT 0")
         self._init_fts()
         if self.triage_meta("states_migrated") is None:
             self.migrate_states()
@@ -211,7 +217,7 @@ class TriageStoreMixin:
         seen = 0 if state == "new" else 1
         ph = ",".join("?" for _ in ids)
         cur = self.conn.execute(
-            "UPDATE messages SET triage_state=?, state_at=?, "
+            "UPDATE messages SET triage_state=?, state_at=?, remind_on=NULL, "
             "seen_sync_pending=CASE WHEN seen!=? THEN 1 ELSE seen_sync_pending END, "
             "seen=? "
             f"WHERE id IN ({ph})",
@@ -223,6 +229,43 @@ class TriageStoreMixin:
             if poke:
                 poke()
         return int(cur.rowcount)
+
+    def set_reminder(self, message_ids: Iterable[int], day: str) -> int:
+        """Later, until ``day`` (a local date, YYYY-MM-DD): out of the way now, back in
+        Today on that day. Works from any place but Trash; the mail returns to the inbox."""
+        when = date.fromisoformat(str(day)).isoformat()  # a bad date raises before any write
+        ids = [int(i) for i in message_ids]
+        if not ids:
+            return 0
+        self.set_triage_state(ids, "later", commit=False)
+        ph = ",".join("?" for _ in ids)
+        cur = self.conn.execute(
+            f"UPDATE messages SET remind_on=?, archived=0 WHERE id IN ({ph}) AND trashed=0 "
+            "AND purged_at IS NULL", (when, *ids))
+        self.conn.commit()
+        poke = getattr(self, "_poke_seen_sync", None)
+        if poke:
+            poke()
+        return int(cur.rowcount)
+
+    def stop_followup(self, sent_id: int, off: bool = True) -> None:
+        """Stop (or resume) listing a sent mail as "no answer yet"."""
+        self.conn.execute("UPDATE sent_messages SET followup_off=? WHERE id=?",
+                          (1 if off else 0, int(sent_id)))
+        self.conn.commit()
+
+    def retag_outdated(self, limit: int = 50) -> int:
+        """Re-run the tag rules on up to ``limit`` mails tagged by an older rules version
+        (local, no model; your own tags and labels are never replaced). Returns how many."""
+        from ..triage.tags import RULES_VERSION
+
+        ids = [int(r["id"]) for r in self.conn.execute(
+            "SELECT id FROM messages WHERE purged_at IS NULL AND tagged_version IS NOT NULL "
+            "AND tagged_version<? ORDER BY id DESC LIMIT ?", (RULES_VERSION, int(limit)))]
+        for mid in ids:
+            self.apply_rule_tags(mid, commit=False)
+        self.conn.commit()
+        return len(ids)
 
     def _states_after_seen(self, ids: list[int], seen: bool) -> None:
         """Keep states in step with a read-flag change (no commit)."""
@@ -696,7 +739,7 @@ class TriageStoreMixin:
             for r in self.conn.execute(
                 "SELECT id, seen, archived, trashed, trashed_at, triage_state, screening_status, "
                 "screening_reason, screening_source, found_in_trash, server_deleted_at, "
-                "spam_actor, trashed_by "
+                "spam_actor, trashed_by, remind_on "
                 f"FROM messages WHERE id IN ({ph})",
                 chunk,
             ):
@@ -769,12 +812,12 @@ class TriageStoreMixin:
                     "ELSE seen_sync_pending END, archived=?, trashed=?, trashed_at=?, "
                     "triage_state=?, state_at=?, screening_status=?, screening_reason=?, "
                     "screening_source=?, found_in_trash=?, server_deleted_at=?, spam_actor=?, "
-                    "trashed_by=? WHERE id=? AND purged_at IS NULL",
+                    "trashed_by=?, remind_on=? WHERE id=? AND purged_at IS NULL",
                     (snap["seen"], snap["seen"], snap["archived"], snap["trashed"],
                      snap["trashed_at"], snap["triage_state"], _now(), snap["screening_status"],
                      snap["screening_reason"], snap["screening_source"],
                      snap.get("found_in_trash", 0), snap.get("server_deleted_at"),
-                     snap.get("spam_actor"), snap.get("trashed_by"), mid),
+                     snap.get("spam_actor"), snap.get("trashed_by"), snap.get("remind_on"), mid),
                 )
                 self.conn.execute("DELETE FROM message_tags WHERE message_id=?", (mid,))
                 for t in snap.get("tags", []):

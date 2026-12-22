@@ -25,6 +25,7 @@ from ...signatures import append_signature, signature_for
 log = logging.getLogger(__name__)
 
 _VIEW_LABELS: dict[str, str] = {
+    "now": "Today",
     "new": "New",
     "later": "Later",
     "done": "Done",
@@ -151,6 +152,8 @@ def _short_time(iso: str | None) -> str:
             return local.strftime("%H:%M")
         if (today - local.date()).days < 7:
             return local.strftime("%a %H:%M")
+        if local.year == today.year:
+            return f"{local.day} {local.strftime('%b')}"
         return local.strftime("%Y-%m-%d")
     except (ValueError, TypeError):
         return str(iso)[:16].replace("T", " ")
@@ -545,7 +548,9 @@ def _message_reader(
     open_draft: bool = False,
     on_changed: Callable[[list[int]], None] | None = None,
     hooks: dict[str, Callable[[], None]] | None = None,
-) -> None:
+    on_open: Callable[[int], None] | None = None,
+    mark_seen: bool = True,
+) -> Any:
     """The reading pane. ``filters`` is the list view the user came from, so
     archive/trash/mark-unread return there instead of to the unfiltered
     inbox; ``neighbors`` = (previous id, next id) in that list for ⬆/⬇.
@@ -558,7 +563,11 @@ def _message_reader(
     ``on_changed(ids)`` tells the list page that the reader changed the mail in
     place (its needs label or a tag), so its row, its membership of the view and
     the counts follow. ``hooks`` receives the reader's own refresh functions,
-    which the list page calls when the mail changed under it."""
+    which the list page calls when the mail changed under it.
+
+    ``on_open(id)`` opens another mail in place (the list page); ``mark_seen`` False
+    leaves the mail New for now (the list page opened it by itself, after Done on the
+    one before). Returns the AI drawer, which lives outside the pane."""
 
     def _gone(notice: str) -> None:
         if on_dismiss is not None:
@@ -576,12 +585,13 @@ def _message_reader(
         with ui.column().classes("w-full items-center q-pa-xl"):
             ui.icon("search_off", size="42px").style("color: var(--text-tertiary)")
             ui.label("Message not found.").style("color: var(--text-secondary)")
-        return
+        return None
 
-    try:
-        _open_marks_seen(store, int(message_id))
-    except Exception:
-        pass
+    if mark_seen:
+        try:
+            _open_marks_seen(store, int(message_id))
+        except Exception:
+            pass
 
     sender = _value(msg, "from_name") or _value(msg, "from_addr") or "(unknown sender)"
     subject = theme.clean_subject(_value(msg, "subject"))
@@ -621,14 +631,16 @@ def _message_reader(
         apply_body=_apply_body,
     )
 
-    def _quick_reader(action: str, role: str = "") -> None:
+    def _quick_reader(action: str, role: str = "", day: str = "") -> None:
         """A one-tap action from the reader, with Undo in the list view."""
         from ...triage import actions as A
 
         try:
-            res = A.apply(store, action, [int(message_id)], role=role)
+            res = (A.remind(store, [int(message_id)], day) if action == "remind"
+                   else A.apply(store, action, [int(message_id)], role=role))
         except Exception as e:  # noqa: BLE001
-            ui.notify(f"Could not {A.ACTIONS[action][0].lower()}: {e}", type="negative")
+            label = A.ACTIONS[action][0].lower() if action in A.ACTIONS else "set the reminder"
+            ui.notify(f"Could not {label}: {e}", type="negative")
             return
         if on_quick is not None:
             on_quick([int(message_id)], res)
@@ -788,15 +800,25 @@ def _message_reader(
                     "font-size: 12px; color: var(--text-secondary)"
                 )
         prev_id, next_id = neighbors
+
+        def _step(target: int | None) -> None:
+            if target is None:
+                return
+            if on_open is not None:
+                on_open(int(target))
+            else:
+                ui.navigate.to(_message_url(int(target), **filters))
+
         if prev_id is not None or next_id is not None:
-            prev_btn = ui.button(
-                icon="expand_less",
-                on_click=lambda: ui.navigate.to(_message_url(int(prev_id), **filters)),  # type: ignore[arg-type]
-            ).props("flat round dense").tooltip("Previous message (k)")
-            next_btn = ui.button(
-                icon="expand_more",
-                on_click=lambda: ui.navigate.to(_message_url(int(next_id), **filters)),  # type: ignore[arg-type]
-            ).props("flat round dense").tooltip("Next message (j)")
+            with ui.row().classes("mf-step no-wrap").style("gap: 2px"):
+                prev_btn = ui.button(
+                    icon="expand_less",
+                    on_click=lambda: _step(prev_id),
+                ).props('flat round dense aria-label="Previous message"').tooltip("Previous message (k)")
+                next_btn = ui.button(
+                    icon="expand_more",
+                    on_click=lambda: _step(next_id),
+                ).props('flat round dense aria-label="Next message"').tooltip("Next message (j)")
             if prev_id is None:
                 prev_btn.props("disable")
             if next_id is None:
@@ -807,7 +829,8 @@ def _message_reader(
             ui.button(
                 icon="open_in_new",
                 on_click=lambda: ui.navigate.to(f"/mail/{message_id}", new_tab=True),
-            ).props("flat round dense").tooltip("Open in new window")
+            ).props('flat round dense aria-label="Open in a new window"').classes(
+                "mf-wide-only").tooltip("Open in new window")
 
     _reader_triage(
         store, msg, message_id,
@@ -815,6 +838,7 @@ def _message_reader(
         mark_unread=_mark_unread, record_screening=_record_screening,
         archived=archived, trashed=trashed, screening_status=screening_status,
         on_changed=on_changed, hooks=hooks,
+        reply=(lambda: _reply()) if not (quarantined or screening_withheld) else None,
     )
 
     from ..agent_history import render_history
@@ -1026,6 +1050,8 @@ def _message_reader(
             return
         ui.navigate.to(self_url)
 
+    if hooks is not None and not (quarantined or screening_withheld):
+        hooks["reply"] = _reply
     with ui.row().classes("w-full bb-sticky-actions bb-toolbar"):
         if editable_draft:
             ai_btn = None
@@ -1040,7 +1066,7 @@ def _message_reader(
                 "outline no-caps color=primary"
             )
         reply_btn = ui.button("Reply", icon="reply", on_click=_reply).props(
-            "unelevated no-caps color=primary data-testid=reader-reply"
+            "outline no-caps color=primary data-testid=reader-reply"
         ).mark("reader-reply")
         template_btn = ui.button(
             "Reply with template",
@@ -1069,6 +1095,7 @@ def _message_reader(
             ui.button("Translate", icon="translate", on_click=run_translation).props(
                 "flat no-caps"
             ).tooltip("Translate this message into English")
+    return ai_drawer
 
 
 def render(
@@ -1130,8 +1157,12 @@ def render(
     order = "newest" if sort == "newest" else "relevance"
     from ...triage import needs as N
 
+    from ...triage import today as TD
+
     needs = needs if needs in N.NEEDS else ""
     ready = "1" if str(ready) in {"1", "true", "yes"} else ""
+    if filter == "now" and (needs or ready or tag):
+        filter = "new"  # a narrowed list is a plain list
     filters = {"account": account, "q": q, "filter": filter, "tag": tag,
                "sort": sort if q else "", "needs": needs, "ready": ready}
     if page:
@@ -1165,6 +1196,11 @@ def render(
             state_counts, tag_totals, found_count = {}, {}, 0
         for key in ("archived", "spam", "trash"):
             state_counts.pop(key, None)
+        try:
+            due = TD.collect(store, account or None)
+            state_counts["now"] = len(due.needs) + len(due.waiting)
+        except Exception:  # noqa: BLE001
+            log.exception("today view failed")
         try:
             legacy_counts = store.message_tag_counts(  # type: ignore[attr-defined]
                 account_name=account or None
@@ -1212,8 +1248,8 @@ def render(
     # ---- toolbar: compose, search, mailbox
     with ui.row().classes("w-full items-center bb-toolbar bb-mail-filters"):
         ui.button("New mail", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
-            "unelevated no-caps color=primary"
-        )
+            'unelevated no-caps color=primary aria-label="New mail"'
+        ).classes("mf-compose")
         search = (
             ui.input(placeholder=TV.SEARCH_PLACEHOLDER, value=q)
             .props('dense outlined clearable aria-label="Search all mail"')
@@ -1229,7 +1265,7 @@ def render(
             ui.icon("help_outline").style("cursor: help; color: var(--text-tertiary)").tooltip(
                 TV.SEARCH_HELP)
         ui.button("Search", on_click=lambda: _go(q=str(search.value or ""))).props(
-            "unelevated no-caps color=primary")
+            "outline no-caps color=primary").classes("mf-search-go")
         if len(account_options) > 1:
 
             @ui.refreshable
@@ -1264,13 +1300,16 @@ def render(
             state_counts=c["state"],
             tag_totals=c["tags"],
             found=c["found"],
-            url=lambda **ch: _current_url(q="", **ch),
+            # From Today a needs chip or a tag opens a plain list of New mail.
+            url=lambda **ch: _current_url(**{
+                "q": "", **({"filter": "new"} if filter == "now" else {}), **ch}),
             legacy_tags=c["legacy"],
             agents_changed=tab_state["agents"],
         )
 
     tab_state = {"agents": agent_count}
-    _tabs_bar()
+    with ui.element("div").classes("w-full mf-listchrome"):
+        _tabs_bar()
     counts_refreshers.append(_tabs_bar.refresh)
 
     def _refresh_counts() -> None:
@@ -1296,6 +1335,14 @@ def render(
             got = {int(_value(r, "id")): r for r in store.list_received(  # type: ignore[attr-defined]
                 limit=page_size, everywhere=True, account_name=account or None, id_in=ids)}
             return [got[i] for i in ids if i in got]
+        if filter == "now":
+            t = TD.collect(store, account or None)
+            now_state["t"] = t
+            shown = [n.message_id for n in t.needs]
+            shown += t.bulk if now_state["bulk_open"] else []
+            shown += t.rest
+            wanted = shown if id_in is None else [i for i in shown if i in set(id_in)]
+            return [t.rows[i] for i in wanted]
         if filter == "found":
             return list(store.list_received(  # type: ignore[attr-defined]
                 limit=page_size, offset=page * page_size, found_in_trash=True, **common))
@@ -1337,6 +1384,7 @@ def render(
         )
 
     search_state: dict[str, Any] = {"r": None}
+    now_state: dict[str, Any] = {"t": TD.Today(), "bulk_open": False}
 
     def _load_rows() -> list[Any]:
         """This view's rows as stored now (search re-run, snippets refreshed)."""
@@ -1445,17 +1493,13 @@ def render(
     tag_map = _tags_of(visible_ids)
     fact_map = _facts_of(visible_ids)
     selection = RangeSelection(visible_ids)
-    neighbors: tuple[int | None, int | None] = (None, None)
-    if message_id is not None and int(message_id) in visible_ids:
-        i = visible_ids.index(int(message_id))
-        neighbors = (
-            visible_ids[i - 1] if i > 0 else None,
-            visible_ids[i + 1] if i + 1 < len(visible_ids) else None,
-        )
-
     # The open message, and — once it was saved/deleted/marked spam in place —
     # where it sat, so j/k carry on from there instead of the top of the list.
-    open_state: dict[str, Any] = {"id": message_id, "pos": None}
+    # ``pushed``: the browser has a history entry for the open mail, so Back closes it.
+    # ``left``: the mail the page moved on from by itself; Undo goes back to it.
+    open_state: dict[str, Any] = {"id": message_id, "pos": None, "pushed": False,
+                                  "drawer": None, "left": None}
+    go_next = str(getattr(getattr(settings, "tagging", None), "after_action", "next")) == "next"
 
     def _open_relative(step: int) -> None:
         """j/k: open the next/previous message in this list."""
@@ -1471,8 +1515,7 @@ def render(
             i = 0
         if i < 0 or i >= len(visible_ids):
             return
-        target = visible_ids[i]
-        ui.navigate.to(_message_url(target, **filters))
+        _open(visible_ids[i])
 
     def _targets() -> list[int]:
         if selection.ids:
@@ -1498,6 +1541,14 @@ def render(
             ui.navigate.to(_current_url())
         elif key in {"z", "u"} and undo_bar.action_id:
             _undo(undo_bar.action_id)
+        elif key == "b" and _targets():
+            _pick_reminder(_targets())
+        elif key == "Escape" and open_state["id"] is not None:
+            _close()
+        elif key == "?":
+            keys_dialog.open()
+        elif key == "a" and open_state["id"] is not None:
+            _run_hook("reply")
         elif key == "x" and open_state["id"] is not None:
             mid = int(open_state["id"])
             box = checkboxes.get(mid)
@@ -1600,6 +1651,22 @@ def render(
         _audit_bulk(f"quick:{action}", message_ids, res.count)
         _after(message_ids, res.message, res.action_id)
 
+    def _remind(message_ids: list[int], day: str) -> None:
+        """Later, until a day: the mail leaves New and comes back in Today then."""
+        if not message_ids:
+            return
+        try:
+            res = A.remind(store, message_ids, day)
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f"Could not set the reminder: {e}", type="negative")
+            return
+        _audit_bulk("quick:remind", message_ids, res.count)
+        _after(message_ids, res.message, res.action_id)
+
+    def _pick_reminder(message_ids: list[int]) -> None:
+        with workspace:
+            TV.reminder_dialog(lambda day: _remind(message_ids, day))
+
     def _after(message_ids: list[int], notice: str, action_id: int = 0) -> None:
         _sync(message_ids, notice, action_id)
 
@@ -1659,7 +1726,11 @@ def render(
         with workspace:
             _reload_list()
             _refresh_counts()
-            _refresh_reader()
+            back, open_state["left"] = open_state["left"], None
+            if back is not None and int(back) in visible_ids and open_state["id"] != back:
+                _open(int(back), seen=False)  # the mail it was for, not the one after it
+            else:
+                _refresh_reader()
             ui.notify(f"Undone ({n} message(s) put back).", type="positive")
         watch.mark()
 
@@ -1822,14 +1893,27 @@ def render(
     spam_on_page = sum(1 for mid in visible_ids if _is_spammy(mid))
 
     # ---- select-all line (always) and the selection bar (only with a selection)
-    with ui.row().classes("w-full items-center").style("gap: 8px; padding: 0 2px"):
+    with ui.dialog() as keys_dialog, ui.card().classes("bb-card").style(
+            "width: min(420px, 94vw); padding: 18px; gap: 6px"):
+        ui.label("Keyboard").style("font-size: 17px; font-weight: 800")
+        for key, what in TV.KEYS:
+            with ui.row().classes("w-full items-center no-wrap").style("gap: 12px"):
+                ui.html(f'<kbd class="ui-kbd">{TV.escape(key)}</kbd>').style("min-width: 64px")
+                ui.label(what).style("font-size: 13.5px")
+        with ui.row().classes("w-full justify-end"):
+            ui.button("Close", on_click=keys_dialog.close).props("flat no-caps")
+    with ui.row().classes("w-full items-center mf-listchrome mf-selectline").style(
+            "gap: 8px; padding: 0 2px"):
         select_all = ui.checkbox("Select all", on_change=_select_all).props("dense")
         if spam_on_page:
             ui.button(f"Select all Likely spam on this page ({spam_on_page})", icon="report",
                       on_click=_select_spam).props("flat no-caps dense color=negative")
         ui.space()
-        ui.label("Keys: j/k next/prev · e Done · l Later · s Save · ! Spam · # Delete · "
-                 "z Undo · / search").classes("bb-header-note mf-legend")
+        ui.button("Newsletters", icon="unsubscribe",
+                  on_click=lambda: ui.navigate.to("/senders")).props("flat no-caps dense").classes(
+            "mf-act").tooltip("Who sends you newsletters and ads, and how to stop them")
+        ui.button("Keys", icon="keyboard", on_click=keys_dialog.open).props(
+            "flat no-caps dense").classes("mf-act bb-header-note").tooltip("Keyboard shortcuts (?)")
     with ui.row().classes("w-full items-center mf-selbar") as selbar:
         selection_label = ui.label("0 selected").style("font-weight: 800; margin-right: 4px")
         for act in (["restore", "leave"] if filter == "found" else
@@ -1837,6 +1921,8 @@ def render(
                     ["notspam", "later", "done", "archive", "delete"] if filter == "spam" else
                     ["later", "done", "archive", "spam", "delete", "new", "file"]):
             bulk_buttons.append(TV.action_button(act, lambda a=act: _quick(a, selection.ids)))
+        if filter not in {"trash", "found", "spam"}:
+            bulk_buttons.append(TV.remind_button(lambda day: _remind(selection.ids, day)))
         if filter not in {"trash", "found"}:
             with ui.button("Tag as…", icon="sell").props("unelevated no-caps dense").classes(
                     "mf-act") as tag_btn:
@@ -1865,6 +1951,7 @@ def render(
     row_elements: dict[int, Any] = {}
     nav_buttons: dict[str, Any] = {}
     empty_text = {
+        "now": "Nothing needs you today, and nothing is new.",
         "new": "Nothing new. Everything you have not opened yet shows up here.",
         "later": "Nothing kept for later. Mail you open moves here until you mark it Done.",
         "done": "Nothing marked Done yet.",
@@ -1900,6 +1987,9 @@ def render(
             show_account=multi_account,
             actions=TV.row_actions_for(row, tags, filter, picks),
             on_action=lambda a, mid: _quick(a, [mid]),
+            on_open=_open,
+            why=now_state["t"].why.get(row_id) if filter == "now" and not q else None,
+            remind_text=TV.remind_label(_value(row, "remind_on")),
             on_select=_set_selected,
             on_intent=_note_click_intent,
             snippet_html=snippets.get(row_id, ""),
@@ -1922,6 +2012,9 @@ def render(
             with ui.column().classes("items-center q-pa-xl mf-empty"):
                 ui.icon("inbox", size="38px").style("color: var(--text-tertiary)")
                 ui.label(empty_text)
+        if filter == "now" and not q:
+            _paint_today()
+            return
         group_days = not q or order == "newest"
         last_day = None
         for row in rows:
@@ -1948,6 +2041,186 @@ def render(
                 ).props("flat dense no-caps")
                 if len(rows) < page_size:
                     older.props("disable")
+
+    def _paint_today() -> None:
+        """Today: what needs you, what you wait for, newsletters in one line, the rest."""
+        t = now_state["t"]
+        needy = set(t.why)
+        folded = set(t.bulk)
+        head = [r for r in rows if int(_value(r, "id")) in needy]
+        rest = [r for r in rows if int(_value(r, "id")) not in needy | folded]
+        ads = [r for r in rows if int(_value(r, "id")) in folded]
+        if head:
+            ui.label(f"Needs you ({len(head)})").classes("mf-day mf-day--needs")
+            for row in head:
+                _paint_row(row)
+        elif rows or t.bulk or t.waiting:
+            with ui.row().classes("w-full items-center mf-clear").style("gap: 8px"):
+                ui.icon("task_alt", size="20px").style("color: var(--success-text)")
+                ui.label("Nothing needs you right now.")
+        if t.waiting:
+            ui.label(f"No answer yet ({len(t.waiting)})").classes("mf-day")
+            for w in t.waiting:
+                TV.waiting_row(w, on_write=_write_again, on_stop=_stop_waiting)
+        if t.bulk:
+            n = len(t.bulk)
+            with ui.row().classes("w-full items-center mf-fold").props('data-fold="1"'):
+                ui.label(f"{n} newsletter{'s and ads' if n != 1 else ' or ad'}").classes("col").style(
+                    "font-weight: 650; min-width: 0")
+                ui.button("Hide" if now_state["bulk_open"] else "Show", on_click=_toggle_bulk).props(
+                    "flat no-caps dense").classes("mf-act")
+                ui.button("All done", on_click=lambda: _quick("done", list(now_state["t"].bulk))).props(
+                    "flat no-caps dense").classes("mf-act").tooltip(
+                    "Mark these Done (Undo brings them back)")
+                ui.button("Stop them", on_click=lambda: ui.navigate.to("/senders")).props(
+                    "flat no-caps dense").classes("mf-act").tooltip("Unsubscribe, sender by sender")
+            for row in ads:
+                _paint_row(row)
+        if rest:
+            ui.label(f"Everything else new ({len(rest)})").classes("mf-day")
+            for row in rest:
+                _paint_row(row)
+
+    def _toggle_bulk() -> None:
+        now_state["bulk_open"] = not now_state["bulk_open"]
+        with workspace:
+            _reload_list()
+        watch.mark()
+
+    def _write_again(sent_id: int) -> None:
+        sent = store.get_sent_message(int(sent_id))  # type: ignore[attr-defined]
+        if sent is None:
+            return
+        subject = theme.clean_subject(sent["subject"])
+        ui.navigate.to("/compose?" + urlencode({
+            "to": str(sent["to_addrs"] or ""),
+            "subject": subject if subject.lower().startswith("re:") else f"Re: {subject}"}))
+
+    def _stop_waiting(sent_id: int) -> None:
+        store.stop_followup(int(sent_id))  # type: ignore[attr-defined]
+        with workspace:
+            _reload_list()
+            _refresh_counts()
+            ui.notify("Not waiting for this one any more. The sent mail is kept.", type="info")
+        watch.mark()
+
+    # ---- opening mail in place: no page reload between one mail and the next
+    def _neighbors(mid: int) -> tuple[int | None, int | None]:
+        if mid not in visible_ids:
+            return None, None
+        i = visible_ids.index(mid)
+        return (visible_ids[i - 1] if i > 0 else None,
+                visible_ids[i + 1] if i + 1 < len(visible_ids) else None)
+
+    def _drop_reader() -> None:
+        nav_buttons.clear()
+        reader_hooks.clear()
+        drawer, open_state["drawer"] = open_state["drawer"], None
+        if drawer is not None and not drawer.is_deleted:
+            drawer.delete()  # it lives beside the page, not in the pane
+        pane.clear()
+
+    def _fill_pane(mid: int, *, seen: bool) -> None:
+        with pane:
+            with ui.row().classes("w-full bb-back-row"):
+                ui.button("Back to the list", icon="arrow_back", on_click=_close).props("flat no-caps")
+            open_state["drawer"] = _message_reader(
+                store, settings, mid, bridge,
+                filters=filters,
+                neighbors=_neighbors(mid),
+                on_dismiss=lambda ids, notice: _sync(ids, notice),
+                on_quick=lambda ids, res: _sync(ids, res.message, res.action_id),
+                on_changed=lambda ids: _sync(ids, keep_open=True),
+                nav_buttons=nav_buttons,
+                hooks=reader_hooks,
+                on_open=_open,
+                mark_seen=seen,
+            )
+            if not seen:
+                # Opened by the page, not by the person: it stays New until it has
+                # really been on screen for a moment.
+                ui.timer(TV.DWELL_S, lambda: _seen_now(mid), once=True)
+
+    def _seen_now(mid: int) -> None:
+        if open_state["id"] != mid:
+            return
+        _open_marks_seen(store, mid)
+        _show_read(mid)
+        _refresh_reader()
+
+    def _show_read(mid: int) -> None:
+        """The opened mail keeps its place in the list, without its New dot."""
+        row = rows_by_id.get(mid)
+        fresh = store.list_received(limit=1, everywhere=True, id_in=[mid])  # type: ignore[attr-defined]
+        if row is not None and fresh:
+            with workspace:
+                _repaint_row(fresh[0])
+                rows[:] = [fresh[0] if int(_value(r, "id")) == mid else r for r in rows]
+        _refresh_counts()
+        watch.mark()
+
+    def _open(mid: int, *, seen: bool = True) -> None:
+        """Show ``mid`` in the pane without loading the page again."""
+        mid = int(mid)
+        before = open_state["id"]
+        open_state.update(id=mid, pos=None)
+        with workspace:
+            _drop_reader()
+            _fill_pane(mid, seen=seen)
+            for other in (before, mid):
+                el = row_elements.get(int(other)) if other is not None else None
+                if el is not None:
+                    el.classes(add="bb-row--selected") if other == mid else el.classes(
+                        remove="bb-row--selected")
+            workspace.classes(add="has-selection")
+            _show_read(mid)
+        url = json.dumps(_message_url(mid, **filters))
+        verb = "replaceState" if open_state["pushed"] or before is not None else "pushState"
+        open_state["pushed"] = open_state["pushed"] or verb == "pushState"
+        ui.run_javascript(
+            f"history.{verb}({{mf: {mid}}}, '', {url});"
+            f"document.querySelector('.bb-mail-pane')?.scrollTo(0, 0);"
+            # a phone shows one thing at a time: keep the list's place for Back
+            f"if ({'true' if before is None else 'false'}) window.__mfListY = window.scrollY;"
+            f"if (getComputedStyle(document.querySelector('.bb-mail-list')).display === 'none') "
+            f"window.scrollTo(0, 0);"
+            f"else document.querySelector('.bb-row[data-mid=\"{mid}\"]')"
+            f"?.scrollIntoView({{block: 'nearest'}});")
+
+    def _close(*, history: bool = True) -> None:
+        """Back to the list, where it was. ``history`` False: the browser's Back did it."""
+        current = open_state["id"]
+        if current is None:
+            return
+        open_state.update(id=None, pos=visible_ids.index(int(current)) if int(current) in visible_ids else None)
+        pushed, open_state["pushed"] = open_state["pushed"], False
+        with workspace:
+            _drop_reader()
+            with pane:
+                _empty_pane()
+            workspace.classes(remove="has-selection")
+            el = row_elements.get(int(current))
+            if el is not None:
+                el.classes(remove="bb-row--selected")
+        if history:
+            list_url = json.dumps("/mail?" + urlencode({k: v for k, v in filters.items() if v}))
+            ui.run_javascript("history.back();" if pushed
+                              else f"history.replaceState(null, '', {list_url});")
+        ui.run_javascript("window.scrollTo(0, window.__mfListY || 0);")
+
+    def _on_history(e: Any) -> None:
+        """The browser's Back or Forward: close the open mail, or open the one it names."""
+        wanted = e.args if isinstance(e.args, int) else 0
+        if not wanted:
+            _close(history=False)
+        elif wanted != open_state["id"] and wanted in visible_ids:
+            _open(wanted)
+            open_state["pushed"] = True
+
+    def _run_hook(name: str) -> None:
+        hook = reader_hooks.get(name)
+        if hook is not None:
+            hook()
 
     def _repaint_row(row: Any) -> None:
         """Redraw one listed row in place with its stored state (dot, chips, line)."""
@@ -1992,7 +2265,9 @@ def render(
 
     def _refresh_reader() -> None:
         """The open message's action row, state and chips, from the store."""
-        for refresh in list(reader_hooks.values()):
+        for name, refresh in list(reader_hooks.items()):
+            if name == "reply":
+                continue  # an action, not a redraw
             try:
                 refresh()
             except Exception:  # noqa: BLE001 - the reader must never break an action
@@ -2006,26 +2281,10 @@ def render(
             if message_id is None:
                 _empty_pane()
             else:
-                with ui.row().classes("w-full bb-back-row"):
-                    ui.button(
-                        "Back to the list",
-                        icon="arrow_back",
-                        on_click=lambda: _go(),
-                    ).props("flat no-caps")
-                _message_reader(
-                    store,
-                    settings,
-                    message_id,
-                    bridge,
-                    filters=filters,
-                    neighbors=neighbors,
-                    on_dismiss=lambda ids, notice: _sync(ids, notice),
-                    on_quick=lambda ids, res: _sync(ids, res.message, res.action_id),
-                    on_changed=lambda ids: _sync(ids, keep_open=True),
-                    nav_buttons=nav_buttons,
-                    hooks=reader_hooks,
-                )
+                _fill_pane(int(message_id), seen=True)
     undo_bar = TV.UndoBar(_undo)
+    ui.add_head_html(TV.HISTORY_JS)
+    ui.on(TV.HISTORY_EVENT, _on_history)
     _sync_selection_controls()
 
     def _drop_empty_day_labels() -> None:
@@ -2057,7 +2316,9 @@ def render(
             opened = None if m is None else tuple(
                 str(_value(m, k, "")) for k in ("triage_state", "archived", "trashed",
                                                 "screening_status", "needs"))
-        return (sig, tags, repr(sorted(_counts().items())), opened)
+        shown = (sorted(now_state["t"].bulk), [w.sent_id for w in now_state["t"].waiting],
+                 sorted((n.message_id, n.why) for n in now_state["t"].needs)) if filter == "now" else None
+        return (sig, tags, repr(sorted(_counts().items())), opened, shown)
 
     def _return_refresh() -> None:
         # Changed elsewhere (another tab or window, the frame, an agent, new mail):
@@ -2116,17 +2377,25 @@ def render(
             # Still reading it: only j/k carry on from where its row was.
             open_state["pos"] = old_positions.get(int(current))
         elif current is not None and int(current) in gone:
-            open_state["pos"] = old_positions.get(int(current))
+            at = old_positions.get(int(current))
+            after = visible_ids[at] if at is not None and at < len(visible_ids) else None
+            if go_next and after is not None and len(gone) == 1 and action_id:
+                # Done with this one: the next mail is already open. Undo returns here.
+                open_state["left"] = int(current)
+                _open(after, seen=False)
+                return
+            open_state["pos"] = at
             open_state["id"] = None
             nav_buttons.clear()
             reader_hooks.clear()
             # The open message left: empty the pane, show the list again on a
             # phone, and point the address bar at the list (a reload must not
             # reopen it).
-            pane.clear()
+            _drop_reader()
             with pane:
                 _empty_pane()
             workspace.classes(remove="has-selection")
+            open_state["pushed"] = False
             list_url = "/mail?" + urlencode({k: v for k, v in filters.items() if v})
             ui.run_javascript(f"history.replaceState(null, '', {json.dumps(list_url)})")
 
@@ -2167,6 +2436,7 @@ def _reader_triage(
     screening_status: str,
     on_changed: Callable[[list[int]], None] | None = None,
     hooks: dict[str, Callable[[], None]] | None = None,
+    reply: Callable[[], None] | None = None,
 ) -> None:
     """The reader's action row (solid, labelled), the New/Later/Done state,
     the editable tags and the money facts.
@@ -2184,6 +2454,12 @@ def _reader_triage(
     def _changed() -> None:
         if on_changed is not None:
             on_changed([int(message_id)])
+
+    def _stored_day() -> str:
+        try:
+            return str(_value(store.get_message(int(message_id)), "remind_on", "") or "")
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _stored() -> tuple[Any, str, bool, bool, str]:
         try:
@@ -2214,7 +2490,11 @@ def _reader_triage(
 
     def _actions_for(state: str, archived: bool, trashed: bool, screening_status: str,
                      tagset: set[str], spammy: bool) -> None:
-        with ui.row().classes("w-full items-center mf-actions").style("gap: 6px"):
+        with ui.row().classes("w-full items-center mf-actions mf-reader-actions").style("gap: 6px"):
+            if reply is not None and not trashed:
+                # on a phone this row is the bottom bar: Reply belongs within reach there
+                ui.button("Reply", icon="reply", on_click=reply).props(
+                    "outline no-caps dense color=primary data-act=reply").classes("mf-act mf-phone-only")
             _action_buttons(state, archived, trashed, screening_status, tagset, spammy)
 
     def _action_buttons(state: str, archived: bool, trashed: bool, screening_status: str,
@@ -2229,6 +2509,7 @@ def _reader_triage(
                 TV.action_button("done", lambda: quick("done"))
             if state == "done":
                 TV.action_button("later", lambda: quick("later"))
+            TV.remind_button(lambda day: quick("remind", day=day), current=_stored_day())
             if archived:
                 ui.button("Back to inbox", icon="restore", on_click=restore).props(
                     "unelevated no-caps dense color=primary").classes("mf-act")
@@ -2300,7 +2581,7 @@ def _reader_triage(
         except Exception:  # noqa: BLE001
             current = []
         state = _stored()[1]
-        with ui.row().classes("w-full items-center").style("gap: 5px; flex-wrap: wrap"):
+        with ui.row().classes("w-full items-center mf-tagsrow").style("gap: 5px; flex-wrap: wrap"):
             label = {"new": "New", "later": "Later", "done": "Done"}.get(state, "")
             if label:
                 ui.html(f'<span class="mf-chip" title="New = not opened; Later = opened, '
@@ -2561,8 +2842,9 @@ def render_detail(
             sorted(str(t["tag"]) for t in tags))
 
     def _refresh() -> None:
-        for refresh in list(hooks.values()):
-            refresh()
+        for name, refresh in list(hooks.items()):
+            if name != "reply":  # an action, not a redraw
+                refresh()
 
     # Changed in another tab or window (the list it was opened from, say): the
     # action row and chips follow when the person comes back; the text and any

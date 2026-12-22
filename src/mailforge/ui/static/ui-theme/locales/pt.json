@@ -13,5 +13,9 @@
   "resetNamed": "Repor o valor predefinido de {name}",
   "basic": "Básico",
   "advanced": "Avançado",
-  "setByEnv": "Definido pelo ambiente"
+  "setByEnv": "Definido pelo ambiente",
+  "close": "Fechar",
+  "dismiss": "Dispensar",
+  "clear": "Limpar",
+  "notifications": "Notificações"
 }

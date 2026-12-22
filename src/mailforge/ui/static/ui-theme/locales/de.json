@@ -13,5 +13,9 @@
   "resetNamed": "{name} auf Standard zurücksetzen",
   "basic": "Einfach",
   "advanced": "Erweitert",
-  "setByEnv": "Von der Umgebung festgelegt"
+  "setByEnv": "Von der Umgebung festgelegt",
+  "close": "Schließen",
+  "dismiss": "Ausblenden",
+  "clear": "Leeren",
+  "notifications": "Benachrichtigungen"
 }

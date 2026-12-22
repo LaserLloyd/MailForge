@@ -800,7 +800,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "a.site_id AS site_id, c.category, c.priority, c.rationale, "
             "c.injection_risk, d.id AS draft_id, d.state AS draft_state, "
             "m.triage_state, m.preview, m.found_in_trash, m.unsubscribe, "
-            "m.needs, m.needs_source, m.needs_conf, m.needs_reason, m.summary "
+            "m.needs, m.needs_source, m.needs_conf, m.needs_reason, m.summary, m.remind_on "
             "FROM messages m LEFT JOIN accounts a ON a.id = m.account_id "
             "LEFT JOIN classifications c ON c.message_id = m.id "
             "LEFT JOIN drafts d ON d.id = ("

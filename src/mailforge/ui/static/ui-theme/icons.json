@@ -1,6 +1,6 @@
 {
   "name": "ThemeForge",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "sprite": "icons.svg",
   "source": {
     "name": "ThemeForge",
@@ -158,6 +158,17 @@
         "replay"
       ]
     },
+    "shuffle": {
+      "group": "actions",
+      "label": "Shuffle",
+      "use": "shuffle, random order, surprise me",
+      "emoji": [
+        "🔀"
+      ],
+      "material": [
+        "shuffle"
+      ]
+    },
     "undo-2": {
       "group": "actions",
       "label": "Undo",
@@ -169,7 +180,8 @@
       "material": [
         "undo",
         "restore"
-      ]
+      ],
+      "mirror": true
     },
     "reply": {
       "group": "actions",
@@ -180,7 +192,8 @@
       ],
       "material": [
         "reply"
-      ]
+      ],
+      "mirror": true
     },
     "search": {
       "group": "actions",
@@ -227,7 +240,8 @@
       "material": [
         "open_in_new",
         "launch"
-      ]
+      ],
+      "mirror": true
     },
     "pin": {
       "group": "actions",
@@ -432,7 +446,8 @@
         "chevron_right",
         "keyboard_arrow_right",
         "navigate_next"
-      ]
+      ],
+      "mirror": true
     },
     "chevron-left": {
       "group": "navigation",
@@ -449,7 +464,8 @@
         "chevron_left",
         "keyboard_arrow_left",
         "navigate_before"
-      ]
+      ],
+      "mirror": true
     },
     "arrow-left": {
       "group": "navigation",
@@ -462,7 +478,8 @@
       ],
       "material": [
         "arrow_back"
-      ]
+      ],
+      "mirror": true
     },
     "arrow-right": {
       "group": "navigation",
@@ -475,7 +492,8 @@
       ],
       "material": [
         "arrow_forward"
-      ]
+      ],
+      "mirror": true
     },
     "arrow-up": {
       "group": "navigation",
@@ -987,7 +1005,8 @@
       "material": [
         "send",
         "outbox"
-      ]
+      ],
+      "mirror": true
     },
     "chart-column": {
       "group": "areas",
@@ -1156,6 +1175,19 @@
         "lock_open",
         "no_encryption"
       ]
+    },
+    "log-out": {
+      "group": "system",
+      "label": "Sign out",
+      "use": "sign out, log out, leave",
+      "emoji": [
+        "🚪"
+      ],
+      "material": [
+        "logout",
+        "exit_to_app"
+      ],
+      "mirror": true
     },
     "key": {
       "group": "system",

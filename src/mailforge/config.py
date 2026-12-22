@@ -593,6 +593,9 @@ class TaggingSettings(BaseModel):
     quick_picks: list[str] = Field(
         default_factory=lambda: ["later", "done", "archive", "spam", "delete"]
     )
+    #: After Done, Later, Save, Spam or Delete on the open mail: open the next one, or
+    #: go back to the list.
+    after_action: Literal["next", "list"] = "next"
 
 
 class Settings(BaseSettings):

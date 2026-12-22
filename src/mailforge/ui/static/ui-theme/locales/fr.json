@@ -13,5 +13,9 @@
   "resetNamed": "Rétablir la valeur par défaut de {name}",
   "basic": "De base",
   "advanced": "Avancé",
-  "setByEnv": "Défini par l’environnement"
+  "setByEnv": "Défini par l’environnement",
+  "close": "Fermer",
+  "dismiss": "Ignorer",
+  "clear": "Effacer",
+  "notifications": "Notifications"
 }

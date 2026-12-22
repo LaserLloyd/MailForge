@@ -480,14 +480,14 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
             from . import nav_order
 
             landing = nav_order.landing_route(store, theme.NAV)
-            if landing != "/mail?filter=new":
+            if landing != "/mail?filter=now":
                 ui.navigate.to(landing)
                 return
         with theme.shell("inbox", "Inbox", bridge, store, max_width=1500):
             mail_page.render(
                 store, settings, bridge,
                 message_id=_int_or_none(message_id), account=account, q=q,
-                filter=filter or "new", tag=tag, page=max(0, _int_or_none(page) or 0), sort=sort,
+                filter=filter or ("now" if not (message_id or q or tag) else "new"), tag=tag, page=max(0, _int_or_none(page) or 0), sort=sort,
             )
 
     @ui.page("/setup")

@@ -246,6 +246,11 @@ def cmd_run(args) -> int:
     imap.log_to(home / "imap-commands.log")
     for folder, raw in fixture_messages():
         imap.add_message(folder, raw)
+    if args.rich:
+        from fixtures.rich_mailbox import rich_messages
+
+        for folder, raw, flags in rich_messages(MAILBOX_USER):
+            imap.add_message(folder, raw, flags)
     imap.start()
     sink = SmtpSink(log_path=home / "smtp-sink.jsonl",
                     connections_log=home / "smtp-connections.log").start()
@@ -391,6 +396,8 @@ def cmd_start(args) -> int:
         argv.append("--keep")
     if args.ai:
         argv.append("--ai")
+    if args.rich:
+        argv.append("--rich")
     for name in args.allowed_host or []:
         argv += ["--allowed-host", name]
     # A clean environment for the service: nothing from a calling test run (NiceGUI
@@ -465,6 +472,9 @@ def main(argv=None) -> int:
                     help="leave the mailbox out (add it in Settings: host/port/user below)")
     ap.add_argument("--keep", action="store_true",
                     help="start/run: reuse the existing scratch home instead of wiping it")
+    ap.add_argument("--rich", action="store_true",
+                    help="start/run: add about 45 more invented mails (people, bills, newsletters, "
+                         "notices, sent mail) over ten weeks: a mailbox worth triaging")
     ap.add_argument("--ai", action="store_true",
                     help="start/run: set the AI level to Local and point it at a fake model that answers "
                          "needs and summary requests; every request is logged to <home>/model-requests.jsonl")

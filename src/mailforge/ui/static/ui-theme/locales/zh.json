@@ -13,5 +13,9 @@
   "resetNamed": "将“{name}”重置为默认值",
   "basic": "基本",
   "advanced": "高级",
-  "setByEnv": "由环境设置"
+  "setByEnv": "由环境设置",
+  "close": "关闭",
+  "dismiss": "忽略",
+  "clear": "清除",
+  "notifications": "通知"
 }

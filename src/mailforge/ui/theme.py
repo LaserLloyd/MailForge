@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 # Later / Done views; the old menu items (Dashboard, New, Later, Done, AI Review, Compose,
 # Outbox) are redirects or buttons on those pages (ui/old_routes.py, nav_order.LEGACY_KEYS).
 NAV: list[tuple[str, str, str, str]] = [
-    ("inbox", "Inbox", "inbox", "/mail?filter=new"),
+    ("inbox", "Inbox", "inbox", "/mail?filter=now"),
     ("saved", "Saved", "bookmark", "/mail?filter=archived"),
     ("sent", "Sent", "send", "/sent"),
     ("spam", "Spam & held", "gpp_maybe", "/spam"),
@@ -414,7 +414,10 @@ a { color: var(--text-link); }
    Back control.  Reader pieces wrap by the width of THEIR container (the
    pane), so they behave the same on a phone and in a squeezed pane. */
 @media (max-width: 1099px) {
-  html, body, .q-page-container, .nicegui-content { overflow-x: hidden !important; }
+  /* clip, not hidden: hidden would make each of these a scroll box and sticky bars inside
+     them would never stick */
+  html { overflow-x: hidden !important; }
+  body, .q-page-container, .nicegui-content { overflow-x: clip !important; }
   .bb-menu-btn { display: inline-flex; }
   .bb-header-note { display: none; }
   .q-header.bb-header { gap: 4px; }
@@ -430,7 +433,8 @@ a { color: var(--text-link); }
 }
 @media (max-width: 760px) {
   .nicegui-content { padding: 12px !important; }
-  .bb-sync .bb-sync-text { display: none; }
+  .bb-sync:not(.bb-sync--error):not(.bb-sync--warn):not(.bb-sync--new) .bb-sync-text { display: none; }
+  .bb-sync .bb-sync-text { max-width: 38vw; }
   .bb-toolbar { align-items: stretch !important; }
   .bb-toolbar .bb-toolbar-grow { width: 100% !important; max-width: none !important; }
   .bb-toolbar .bb-toolbar-grow.col { flex: 1 1 100% !important; }
@@ -530,9 +534,86 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
 .mf-frame { width: 100%; height: min(72vh, 900px); border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--surface-2); }
 .mf-empty { color: var(--text-secondary); text-align: center; }
-@media (max-width: 599px) {
-  .mf-act.q-btn { min-height: 34px; padding: 0 12px; }
+.mf-phone-only { display: none !important; }
+.mf-time { font-size: 11.5px; color: var(--text-tertiary); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
+/* why a mail is on Today: a word, and a tone only when it is late */
+.mf-why { font-size: 11.5px; font-weight: 700; color: var(--text-link); white-space: nowrap; flex-shrink: 0; }
+.mf-why--late { color: var(--danger-text); }
+.mf-chip--back { background: var(--info-subtle); border-color: var(--info-border); color: var(--info-text); }
+.mf-day--needs { color: var(--text-link); font-size: 12.5px; }
+.mf-clear { padding: 10px 6px; color: var(--text-secondary); }
+.mf-fold { gap: 2px; padding: 6px 6px 6px 14px; border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md); font-size: 13px; color: var(--text-secondary); flex-wrap: nowrap !important; }
+.mf-waiting { border-style: dashed; }
+
+/* rows: the mail speaks, the actions stay quiet. One line of plain words; with a mouse
+   they appear on the row under the pointer (or holding the focus). */
+.bb-mail-list > .bb-row { position: relative; padding: 9px 12px; border-color: transparent;
+  background: transparent; content-visibility: auto; contain-intrinsic-size: auto 92px; }
+.bb-mail-list > .bb-row:hover { background: var(--surface-3); }
+.bb-mail-list > .bb-row.bb-row--selected { background: var(--accent-subtle); border-color: var(--accent); }
+.bb-mail-list { gap: 2px !important; }
+.bb-row .mf-line { -webkit-line-clamp: 1; }
+.bb-row .mf-act.q-btn { color: var(--text-secondary); padding: 0 8px; }
+.bb-row .mf-act.q-btn:hover { background: var(--surface-sunken); color: var(--text-primary); }
+.bb-row .mf-act.q-btn[data-act=delete]:hover, .bb-row .mf-act.q-btn[data-act=spam]:hover { color: var(--danger-text); }
+.bb-row .mf-actions { gap: 0; flex-wrap: nowrap; margin-left: -8px; }
+@media (hover: hover) and (pointer: fine) and (min-width: 761px) {
+  .bb-mail-list > .bb-row .mf-actions:not(.mf-actions--stay) { position: absolute; right: 8px; bottom: 6px;
+    margin: 0; padding: 2px; border-radius: var(--radius-sm); background: var(--surface-3);
+    border: 1px solid var(--border-strong); opacity: 0; pointer-events: none; }
+  .bb-mail-list > .bb-row:hover .mf-actions, .bb-mail-list > .bb-row:focus-within .mf-actions {
+    opacity: 1; pointer-events: auto; }
+}
+.mf-reader-actions .mf-act.q-btn { min-height: 34px; }
+.q-btn:focus-visible, .bb-row:focus-visible, .mf-tab:focus-visible, a:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+
+@media (max-width: 760px) {
+  .mf-wide-only { display: none !important; }
   .mf-frame { height: 70vh; }
+  .q-header.bb-header { min-height: 52px; padding-top: 4px; padding-bottom: 4px; }
+  /* search, compose and the mailbox share two short lines */
+  .bb-mail-filters { gap: 8px; }
+  .bb-mail-filters > .bb-toolbar-grow.q-input { width: auto !important; flex: 1 1 calc(100% - 60px) !important;
+    min-width: 0 !important; order: -2; }
+  .bb-mail-filters > .mf-compose { order: -1; width: 44px; padding: 0; }
+  .bb-mail-filters > .mf-compose .q-btn__content { font-size: 0; }
+  .bb-mail-filters > .mf-compose .q-icon { margin: 0; font-size: 22px; }
+  .bb-mail-filters > .mf-search-go { display: none; }
+  .mf-selectline { min-height: 40px; }
+  /* a tap on the sender opens the mail, like the rest of the row (the reader copies it) */
+  .bb-mail-list .bb-copy-addr { pointer-events: none; }
+  .bb-mail-list { padding: 4px !important; }
+  .bb-mail-list > .bb-row { padding: 9px 8px 2px; }
+  .bb-row .mf-act.q-btn { min-height: 44px; padding: 0 10px; font-size: 13px; }
+  .bb-row .mf-actions { margin-top: -6px; }
+  .mf-fold .mf-act.q-btn { min-height: 44px; padding: 0 8px; }
+  .mf-undo { bottom: calc(76px + env(safe-area-inset-bottom)); }
+}
+/* one thing at a time: an open mail gets the screen, its actions the bottom edge */
+@container page (max-width: 779px) {
+  .bb-main-column:has(.bb-mail-workspace.has-selection) .mf-listchrome { display: none; }
+  .bb-mail-workspace.has-selection { overflow: visible; border: 0; background: transparent; }
+  .has-selection .bb-mail-pane { overflow: visible; padding: 4px 2px 0; }
+  .has-selection .bb-mail-pane { position: relative; }
+  .has-selection .mf-step { position: absolute; top: 4px; right: 2px; }
+  /* the mail comes first; its label and tags follow it */
+  .has-selection .mf-needsbar, .has-selection .mf-tagsrow { order: 50; }
+  .has-selection .mf-phone-only { display: inline-flex !important; }
+  .has-selection .mf-reader-actions { order: 99; position: sticky; bottom: 0; z-index: 6; flex-wrap: nowrap;
+    justify-content: space-between; gap: 0 !important; margin: 0; overflow-x: auto; scrollbar-width: none;
+    padding: 4px 2px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-1);
+    border-top: 1px solid var(--border-strong); }
+  .has-selection .mf-reader-actions .mf-act.q-btn { flex: 1 0 58px; min-height: 52px; padding: 2px 4px;
+    font-size: 11.5px; background: transparent !important; color: var(--text-secondary) !important; }
+  .has-selection .mf-reader-actions .mf-act.q-btn:before { border: 0 !important; }
+  .has-selection .mf-reader-actions .mf-act.q-btn .q-btn__content { flex-direction: column; gap: 2px; flex-wrap: nowrap; }
+  .has-selection .mf-reader-actions .mf-act.q-btn .q-icon { margin: 0; font-size: 21px; }
+  .has-selection .mf-reader-actions .mf-act.q-btn[data-act=done] { color: var(--text-link) !important; }
+  .has-selection .mf-reader-actions .mf-act.q-btn[data-act=delete],
+  .has-selection .mf-reader-actions .mf-act.q-btn[data-act=spam] { color: var(--danger-text) !important; }
 }
 """
 

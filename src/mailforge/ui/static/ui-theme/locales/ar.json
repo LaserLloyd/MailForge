@@ -13,5 +13,9 @@
   "resetNamed": "إعادة تعيين {name} إلى الإعداد الافتراضي",
   "basic": "أساسي",
   "advanced": "خيارات متقدمة",
-  "setByEnv": "مضبوط من البيئة"
+  "setByEnv": "مضبوط من البيئة",
+  "close": "إغلاق",
+  "dismiss": "تجاهل",
+  "clear": "مسح",
+  "notifications": "الإشعارات"
 }

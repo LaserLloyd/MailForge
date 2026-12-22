@@ -8,7 +8,7 @@ is shown twice on a row (one chip per tag; the mailbox once, styled apart).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 from typing import Any, Callable
 
@@ -20,6 +20,7 @@ from ..triage.tags import MAIN_TAGS, MONEY_TAGS, TAGS
 
 #: Views shown as tabs, in order.
 STATE_TABS: list[tuple[str, str, str]] = [
+    ("now", "Today", "What needs you now: answers, bills, reminders; then everything new"),
     ("new", "New", "Mail you have not opened yet"),
     ("later", "Later", "Opened, kept for later"),
     ("done", "Done", "Handled"),
@@ -49,6 +50,119 @@ SEARCH_HELP = (
     "before:2026-12-01 · after:2026-01 · is:later · in:trash (Trash is left out unless asked for). "
     "Tag words (receipt, invoice, tax, 領収書…) also find mail tagged that way."
 )
+
+
+#: Seconds a mail the page opened by itself stays New while it is on screen.
+DWELL_S = 3.0
+KEYS: list[tuple[str, str]] = [
+    ("j  k", "Next, previous mail"),
+    ("e", "Done"),
+    ("l", "Later"),
+    ("b", "Back on a day (remind me)"),
+    ("a", "Answer"),
+    ("s", "Save"),
+    ("n", "Mark new"),
+    ("!", "Spam"),
+    ("#", "Delete"),
+    ("z", "Undo"),
+    ("x", "Select"),
+    ("/", "Search"),
+    ("c", "New mail"),
+    ("Esc", "Back to the list"),
+]
+
+HISTORY_EVENT = "mf_history"
+#: The open mail is a history entry: the browser's Back button (a phone's back gesture)
+#: closes it instead of leaving the inbox.
+HISTORY_JS = """<script>
+(function () {
+  if (window.__mfHistory) return;
+  window.__mfHistory = true;
+  window.addEventListener("popstate", function () {
+    var id = parseInt(new URLSearchParams(location.search).get("message_id") || "0", 10) || 0;
+    if (location.pathname === "/" || location.pathname === "/mail") {
+      if (typeof window.emitEvent === "function") window.emitEvent("%s", id);
+    }
+  });
+})();
+</script>""" % HISTORY_EVENT
+
+
+def remind_label(day: Any) -> str:
+    """"Back Fri 26 Dec" for a mail put away until a later day, else ''."""
+    try:
+        d = date.fromisoformat(str(day))
+    except (TypeError, ValueError):
+        return ""
+    if d <= datetime.now().astimezone().date():
+        return ""
+    return f"Back {d.strftime('%a')} {d.day} {d.strftime('%b')}"
+
+
+def reminder_dialog(on_pick: Callable[[str], Any]) -> None:
+    """Pick any day for a mail to come back."""
+    from ..triage.today import remind_choices
+
+    today = datetime.now().astimezone().date()
+    with ui.dialog() as dlg, ui.card().classes("bb-card").style(
+            "width: min(360px, 94vw); padding: 18px; gap: 10px"):
+        ui.label("Bring it back on").style("font-size: 17px; font-weight: 800")
+
+        def _pick(day: str) -> None:
+            dlg.close()
+            on_pick(day)
+
+        for label, d in remind_choices(today):
+            ui.button(f"{label}, {d.strftime('%a')} {d.day} {d.strftime('%b')}",
+                      on_click=lambda x=d.isoformat(): _pick(x)).props(
+                "flat no-caps align=left").classes("w-full")
+        field = ui.input("Another day", value=(today + timedelta(days=3)).isoformat()).props(
+            f'type=date outlined dense min={(today + timedelta(days=1)).isoformat()}').classes("w-full")
+
+        def _own() -> None:
+            try:
+                d = date.fromisoformat(str(field.value or ""))
+            except ValueError:
+                ui.notify("Pick a day first.", type="warning")
+                return
+            if d <= today:
+                ui.notify("Pick a day after today.", type="warning")
+                return
+            _pick(d.isoformat())
+
+        with ui.row().classes("w-full justify-end").style("gap: 8px"):
+            ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+            ui.button("Set", on_click=_own).props("unelevated no-caps color=primary")
+    dlg.on("hide", dlg.delete)
+    dlg.open()
+
+
+def remind_button(on_pick: Callable[[str], Any], *, current: str = "") -> Any:
+    """"Until...": Later, until a day."""
+    back = remind_label(current)
+    b = ui.button(back or "Until…", icon="event",
+                  on_click=lambda: reminder_dialog(on_pick)).props(
+        "outline no-caps dense color=primary data-remind=1").classes("mf-act")
+    b.tooltip("Put it away and bring it back in Today on a day you choose (b)")
+    return b
+
+
+def waiting_row(item: Any, *, on_write: Callable[[int], Any], on_stop: Callable[[int], Any]) -> None:
+    """A mail you sent that nobody answered. It is not a received mail: no quick picks."""
+    with ui.element("div").classes("bb-row mf-waiting w-full").props(f'data-waiting="{item.sent_id}"').on(
+            "click", lambda: ui.navigate.to(f"/sent/sent/{item.sent_id}")):
+        with ui.row().classes("w-full items-center no-wrap").style("gap: 6px"):
+            ui.label(f"To {item.to}").classes("bb-clip-1").style("font-weight: 650")
+            ui.space()
+            ui.html(f'<span class="mf-why">{item.days} days</span>')
+        ui.label(item.subject or "(no subject)").classes("bb-subject").style(
+            "font-size: 13px; color: var(--text-secondary)")
+        with ui.row().classes("mf-actions mf-actions--stay").on(
+                "click", js_handler="event => event.stopPropagation()"):
+            ui.button("Write again", on_click=lambda: on_write(item.sent_id)).props(
+                "flat no-caps dense").classes("mf-act")
+            ui.button("Stop waiting", on_click=lambda: on_stop(item.sent_id)).props(
+                "flat no-caps dense").classes("mf-act")
 
 
 def tag_chip_class(tag: str) -> str:
@@ -162,7 +276,13 @@ def view_tabs(
                 ui.label("Changed by agents")
                 ui.html(f'<span class="mf-count">{int(agents_changed)}</span>')
             b.tooltip("Mail an agent moved out of New in the last 7 days, wherever it is now")
+        if current == "now":  # already sorted by need: one quiet button leads to the rest
+            _more_filters(tag_totals, legacy_tags, url)
     counts = needs_counts or {}
+    if current == "now":
+        for note in cap_notes or ():
+            ui.label(note).classes("mf-capnote")
+        return
     with ui.row().classes("w-full items-center mf-tabs").props('data-needs-bar="1"'):
         ui.label("Needs").classes("mf-legend").style("flex-shrink: 0")
         for key in N.NEEDS:
@@ -183,26 +303,32 @@ def view_tabs(
             ui.label("Draft ready")
             ui.html(f'<span class="mf-count">{int(counts.get("ready", 0))}</span>')
         b.tooltip("Mail with a reply already drafted for you; open it to edit and send")
-        with ui.button("More filters", icon="expand_more").props("flat no-caps dense").classes("mf-tab"):
-            with ui.menu():
-                for key in MAIN_TAGS:
-                    n = int(tag_totals.get(key, 0))
-                    ui.menu_item(f"{TAGS[key].label} ({n})", on_click=lambda k=key: ui.navigate.to(
-                        url(tag=TAG_PREFIX + k, filter="all", needs="", ready="")))
-                for key, tag in TAGS.items():
-                    if key in MAIN_TAGS:
-                        continue
-                    n = int(tag_totals.get(key, 0))
-                    ui.menu_item(f"{tag.label} ({n})", on_click=lambda k=key: ui.navigate.to(
-                        url(tag=TAG_PREFIX + k, filter="all", needs="", ready="")))
-                ui.separator()
-                for key, label in (legacy_tags or {}).items():
-                    ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(tag=k, filter="all")))
-                for key, label in MORE_VIEWS:
-                    ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(filter=k, tag="")))
+        _more_filters(tag_totals, legacy_tags, url)
     for note in cap_notes or ():
         ui.label(note).classes("mf-capnote")
-    ui.label(LEGEND).classes("mf-legend")
+    if current in {"new", "later", "done"}:
+        ui.label(LEGEND).classes("mf-legend mf-wide-only")
+
+
+def _more_filters(tag_totals: dict[str, int], legacy_tags: dict[str, str] | None,
+                  url: Callable[..., str]) -> None:
+    with ui.button("More filters", icon="expand_more").props("flat no-caps dense").classes("mf-tab"):
+        with ui.menu():
+            for key in MAIN_TAGS:
+                n = int(tag_totals.get(key, 0))
+                ui.menu_item(f"{TAGS[key].label} ({n})", on_click=lambda k=key: ui.navigate.to(
+                    url(tag=TAG_PREFIX + k, filter="all", needs="", ready="")))
+            for key, tag in TAGS.items():
+                if key in MAIN_TAGS:
+                    continue
+                n = int(tag_totals.get(key, 0))
+                ui.menu_item(f"{tag.label} ({n})", on_click=lambda k=key: ui.navigate.to(
+                    url(tag=TAG_PREFIX + k, filter="all", needs="", ready="")))
+            ui.separator()
+            for key, label in (legacy_tags or {}).items():
+                ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(tag=k, filter="all")))
+            for key, label in MORE_VIEWS:
+                ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(filter=k, tag="")))
 
 
 # --------------------------------------------------------------------------- #
@@ -243,12 +369,18 @@ ACTION_STYLE = {
 }
 
 
-def action_button(action: str, on_click: Callable[[], Any], *, size: str = "") -> Any:
+def action_button(action: str, on_click: Callable[[], Any], *, quiet: bool = False) -> Any:
+    """``quiet``: a plain word on a list row. Else a tonal button with its icon; only Done
+    is filled, so one action leads."""
     label, icon, hint = A.ACTIONS[action]
-    extra = ACTION_STYLE.get(action, "color=primary")
-    b = ui.button(label, icon=icon, on_click=on_click).props(
-        f"unelevated no-caps dense {extra}"
-    ).classes("mf-act")
+    if quiet:
+        b = ui.button(label, on_click=on_click).props(f"flat no-caps dense color=none data-act={action}")
+    else:
+        style = "unelevated color=primary" if action == "done" else "outline " + ACTION_STYLE.get(
+            action, "color=primary")
+        b = ui.button(label, icon=icon, on_click=on_click).props(
+            f"{style} no-caps dense data-act={action}")
+    b.classes("mf-act")
     b.tooltip(hint)
     return b
 
@@ -273,17 +405,24 @@ def mail_row(
     line: str = "",
     draft_ready: bool = False,
     place: str = "",
+    on_open: Callable[[int], Any] | None = None,
+    why: Any = None,
+    remind_text: str = "",
 ) -> tuple[Any, Any, Any]:
     """One message row. Returns ``(row element, checkbox, dot)``.
 
     ``needs`` = (label key, source, confidence, reason); ``line`` is the one
     "why" line under the subject; ``draft_ready`` adds the Draft ready chip that
     opens the mail straight into its draft; ``place`` ("In Trash", "Saved") says
-    where the mail is now, in views that span every place (search)."""
+    where the mail is now, in views that span every place (search).
+
+    ``on_open(id)`` opens the mail in place (else the row is a page load); ``why`` is
+    the Today view's reason (:class:`mailforge.triage.today.Need`); ``remind_text``
+    says when a mail put away comes back."""
     mid = int(_v(row, "id"))
     is_new = _v(row, "triage_state") == "new"
     with ui.element("div").classes("bb-row w-full" + (" bb-row--selected" if selected else "")).on(
-        "click", lambda: ui.navigate.to(href)
+        "click", lambda: on_open(mid) if on_open is not None else ui.navigate.to(href)
     ).props(f'data-mid="{mid}"') as el:
         with ui.row().classes("w-full items-start no-wrap").style("gap: 9px"):
             box = None
@@ -305,8 +444,13 @@ def mail_row(
                     else:
                         ui.label(sender).classes("bb-clip-1")
                     ui.space()
-                    ui.label(time_text).style(
-                        "font-size: 10.5px; color: var(--text-tertiary); flex-shrink: 0")
+                    if int(_v(row, "has_attachments", 0) or 0):
+                        ui.icon("attach_file", size="15px").props('aria-label="Has attachments"').style(
+                            "color: var(--text-tertiary); flex-shrink: 0").tooltip("Has attachments")
+                    if why is not None:
+                        ui.html(f'<span class="mf-why{" mf-why--late" if why.late else ""}" '
+                                f'data-why="{why.section}">{escape(why.why)}</span>')
+                    ui.label(time_text).classes("mf-time")
                 ui.label(" ".join(str(_v(row, "subject") or "(no subject)").split())).classes(
                     "bb-subject").style(("font-weight: 700; " if is_new else "")
                                         + "font-size: 13px; color: var(--text-secondary)")
@@ -325,11 +469,14 @@ def mail_row(
                     if place:
                         ui.html(f'<span class="mf-chip mf-chip--place" data-place="{escape(place)}" '
                                 f'title="Where this mail is now">{escape(place)}</span>')
+                    if remind_text:
+                        ui.html(f'<span class="mf-chip mf-chip--back" data-back="1" title="Put away until '
+                                f'then">{escape(remind_text)}</span>')
                     if show_account:
                         ui.html(
                             '<span class="mf-acct" title="Mailbox it arrived in">'
                             f'@ {escape(str(_v(row, "account_name") or ""))}</span>')
-                    if needs is not None:
+                    if needs is not None and why is None:  # Today's reason says it already
                         key, source, conf, why = needs
                         tip = f"{N.LABELS[key]}: {N.HINTS[key]} ({N.source_text(source, conf)}). {why}".strip()
                         ui.html(f'<span class="mf-chip mf-needs mf-needs--{key}" data-needs-chip="{key}" '
@@ -344,20 +491,19 @@ def mail_row(
                     for label, cls, tip in row_chips(tags, row, rule_label):
                         if needs is not None and needs[0] == "pay" and label == TAGS["invoice"].label:
                             continue  # the Pay chip says it already
+                        if why is not None and label in {TAGS["personal"].label, TAGS["compliance"].label}:
+                            continue
                         ui.html(f'<span class="{cls}" title="{escape(tip)}">{escape(label)}</span>')
                     if agent_label:
                         ui.html(f'<span class="mf-chip mf-chip--agent" data-agent-chip="1" '
                                 f'title="An agent changed this mail in the last 7 days. Open it to see '
                                 f'what and to undo.">{escape(agent_label)}</span>')
-                    if int(_v(row, "has_attachments", 0) or 0):
-                        ui.icon("attach_file", size="14px").style(
-                            "color: var(--text-tertiary)").tooltip("Has attachments")
                 if actions:
                     with ui.row().classes("mf-actions").on(
                         "click", js_handler="event => event.stopPropagation()"
                     ):
                         for act in actions:
-                            action_button(act, lambda a=act: on_action(a, mid))
+                            action_button(act, lambda a=act: on_action(a, mid), quiet=True)
     return el, box, dot
 
 

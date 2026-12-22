@@ -39,3 +39,17 @@ def render(ctx: Ctx) -> None:
             kit.checks("quickpick", "Quick pick buttons",
                        {k: quick.ACTIONS[k][0] for k in quick.CONFIGURABLE},
                        set(quick.picks(tg.quick_picks)), save)
+
+    with kit.section("After you deal with a mail", "", id="triage-after"):
+        def set_after(v: str) -> None:
+            if v not in {"next", "list"}:
+                raise ValueError(f"unknown choice: {v}")
+            old = tg.after_action
+            kit.persist(settings, lambda: setattr(tg, "after_action", v),
+                        lambda: setattr(tg, "after_action", old))
+
+        with kit.card():
+            kit.select_row("Done, Later, Save, Spam, Delete", "What happens to the open mail's place.",
+                           id="triage-after-action", options={"next": "Open the next mail",
+                                                              "list": "Go back to the list"},
+                           value=str(tg.after_action), on_save=set_after)

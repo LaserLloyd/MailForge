@@ -76,7 +76,7 @@ declare global {
     'copyFailed' | 'reset' | 'resetNamed' | 'basic' | 'advanced' | 'setByEnv';
 
   /** An icon in ui-theme/icons.svg (docs/ICONS.md). */
-  type UIIconName = /*@icon-names*/'plus' | 'x' | 'check' | 'pencil' | 'trash' | 'copy' | 'save' | 'download' | 'upload' | 'refresh-cw' | 'undo-2' | 'reply' | 'search' | 'link' | 'unlink' | 'external-link' | 'pin' | 'archive' | 'tag' | 'flag' | 'eraser' | 'eye' | 'eye-off' | 'sliders-horizontal' | 'user-plus' | 'list-checks' | 'menu' | 'ellipsis' | 'ellipsis-vertical' | 'chevron-down' | 'chevron-up' | 'chevron-right' | 'chevron-left' | 'arrow-left' | 'arrow-right' | 'arrow-up' | 'arrow-down' | 'arrow-up-down' | 'grip-vertical' | 'list' | 'maximize-2' | 'info' | 'triangle-alert' | 'circle-check' | 'circle-x' | 'ban' | 'circle-question-mark' | 'bell' | 'clock' | 'history' | 'activity' | 'cloud-off' | 'settings' | 'wrench' | 'palette' | 'sun' | 'moon' | 'folder' | 'file-text' | 'book-open' | 'clipboard-list' | 'paperclip' | 'image' | 'image-off' | 'camera' | 'message-circle' | 'messages-square' | 'mail' | 'mail-open' | 'inbox' | 'send' | 'chart-column' | 'puzzle' | 'code' | 'music' | 'target' | 'user' | 'users' | 'bot' | 'brain' | 'sparkles' | 'life-buoy' | 'lock' | 'lock-open' | 'key' | 'shield' | 'shield-check' | 'shield-alert' | 'monitor' | 'smartphone' | 'terminal' | 'cpu' | 'database' | 'gauge' | 'power' | 'plug' | 'globe' | 'flask-conical' | 'zap' | 'play' | 'pause' | 'square' | 'mic' | 'thumbs-up' | 'thumbs-down'/*@end-icon-names*/;
+  type UIIconName = /*@icon-names*/'plus' | 'x' | 'check' | 'pencil' | 'trash' | 'copy' | 'save' | 'download' | 'upload' | 'refresh-cw' | 'shuffle' | 'undo-2' | 'reply' | 'search' | 'link' | 'unlink' | 'external-link' | 'pin' | 'archive' | 'tag' | 'flag' | 'eraser' | 'eye' | 'eye-off' | 'sliders-horizontal' | 'user-plus' | 'list-checks' | 'menu' | 'ellipsis' | 'ellipsis-vertical' | 'chevron-down' | 'chevron-up' | 'chevron-right' | 'chevron-left' | 'arrow-left' | 'arrow-right' | 'arrow-up' | 'arrow-down' | 'arrow-up-down' | 'grip-vertical' | 'list' | 'maximize-2' | 'info' | 'triangle-alert' | 'circle-check' | 'circle-x' | 'ban' | 'circle-question-mark' | 'bell' | 'clock' | 'history' | 'activity' | 'cloud-off' | 'settings' | 'wrench' | 'palette' | 'sun' | 'moon' | 'folder' | 'file-text' | 'book-open' | 'clipboard-list' | 'paperclip' | 'image' | 'image-off' | 'camera' | 'message-circle' | 'messages-square' | 'mail' | 'mail-open' | 'inbox' | 'send' | 'chart-column' | 'puzzle' | 'code' | 'music' | 'target' | 'user' | 'users' | 'bot' | 'brain' | 'sparkles' | 'life-buoy' | 'lock' | 'lock-open' | 'log-out' | 'key' | 'shield' | 'shield-check' | 'shield-alert' | 'monitor' | 'smartphone' | 'terminal' | 'cpu' | 'database' | 'gauge' | 'power' | 'plug' | 'globe' | 'flask-conical' | 'zap' | 'play' | 'pause' | 'square' | 'mic' | 'thumbs-up' | 'thumbs-down'/*@end-icon-names*/;
 
   /** How emojify() draws emoji: as icons, in the text colour, or in their own colours. */
   type UIEmojiStyle = 'icon' | 'text' | 'color';
@@ -91,7 +91,19 @@ declare global {
     confirm(options: UIDialogOptions | string): Promise<boolean>;
     alert(options: UIDialogOptions | string): Promise<void>;
     prompt(options: UIPromptOptions | string): Promise<string | null>;
-    toast(message: string, options?: { kind?: 'info' | 'success' | 'warning' | 'danger'; timeout?: number }): HTMLElement;
+    /** A toast in the top layer. timeout: 4000 ms by default, 0 (until acted on or closed) with an action; the timer waits while the pointer or focus is on it. */
+    toast(message: string, options?: {
+      kind?: 'info' | 'success' | 'warning' | 'danger';
+      timeout?: number;
+      action?: { label: string; onClick?: () => void };
+      close?: boolean;
+    }): HTMLElement;
+    /** Close a toast early (with its exit transition). */
+    dismissToast(toast: HTMLElement): void;
+    /** Every toast shown so far (the last 50), oldest first. */
+    toastLog(): Array<{ message: string; kind: 'info' | 'success' | 'warning' | 'danger'; time: number }>;
+    /** Grow a textarea with its text where CSS field-sizing is missing; a no-op where it is not. */
+    autosize(textarea: HTMLTextAreaElement): { update(): void; destroy(): void };
     /** An <svg class="ui-icon"> that uses the sprite; decorative (aria-hidden) unless it has a label. */
     icon(name: UIIconName, options?: { label?: string; size?: 'sm' | 'md' | 'lg'; className?: string }): SVGSVGElement;
     /** The icon an emoji or symbol stands for ('⚙️' -> 'settings'), or null. */
@@ -143,5 +155,6 @@ declare global {
 
   interface DocumentEventMap {
     'ui-theme-change': CustomEvent<UIThemeChange>;
+    'ui-toast': CustomEvent<{ message: string; kind: 'info' | 'success' | 'warning' | 'danger'; time: number }>;
   }
 }

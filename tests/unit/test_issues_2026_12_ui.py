@@ -140,13 +140,13 @@ def test_landing_page_follows_the_first_menu_item(tmp_path):
     from mailforge.ui import nav_order, theme
 
     with open_store(tmp_path / "l.db") as store:
-        assert nav_order.landing_route(store, theme.NAV) == "/mail?filter=new"
+        assert nav_order.landing_route(store, theme.NAV) == "/mail?filter=now"
         nav_order.save_order(store, ["taxes", "inbox"])
         assert nav_order.landing_route(store, theme.NAV) == "/taxes"
         nav_order.save_order(store, ["sent"])
         assert nav_order.landing_route(store, theme.NAV) == "/sent"
         nav_order.reset_order(store)
-        assert nav_order.landing_route(store, theme.NAV) == "/mail?filter=new"
+        assert nav_order.landing_route(store, theme.NAV) == "/mail?filter=now"
 
 
 def test_menu_order_reset_and_bad_values(tmp_path):
@@ -195,7 +195,7 @@ def test_nav_has_six_entries():
     labels = [e[1] for e in theme.NAV]
     assert labels == ["Inbox", "Saved", "Sent", "Spam & held", "Taxes", "Settings"]
     routes = {e[0]: e[3] for e in theme.NAV}
-    assert routes["inbox"] == "/mail?filter=new" and routes["sent"] == "/sent"
+    assert routes["inbox"] == "/mail?filter=now" and routes["sent"] == "/sent"
     # every page key a page passes to the shell highlights one of the six
     for page_key in ("new", "later", "done", "mail", "dashboard", "drafts", "compose", "outbox"):
         assert theme.ACTIVE_ALIASES[page_key] in {e[0] for e in theme.NAV}

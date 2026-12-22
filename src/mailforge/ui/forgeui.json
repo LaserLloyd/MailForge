@@ -1,6 +1,6 @@
 {
   "dest": "src/mailforge/ui/static/ui-theme",
-  "version": "2.0",
+  "version": "2.1",
   "adapters": ["quasar"],
   "extra_files": {},
   "settings": {

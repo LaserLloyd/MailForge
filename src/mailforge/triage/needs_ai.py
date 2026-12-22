@@ -228,6 +228,8 @@ async def run_forever(store: Any, settings: Any, stop_event: Any) -> None:
     delay = POLL_S
     while not stop_event.is_set():
         try:
+            while store.retag_outdated():  # after an upgrade changed the rules: batch by batch
+                await asyncio.sleep(0.05)
             N.backfill_all(store)
             results = [await run_needs_pass(store, settings), await run_summary_pass(store, settings)]
             try:

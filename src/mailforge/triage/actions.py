@@ -133,6 +133,19 @@ def apply(store: Any, action: str, message_ids: Iterable[int], *, role: str = ""
     return ActionResult(action_id, n, msg)
 
 
+def remind(store: Any, message_ids: Iterable[int], day: str) -> ActionResult:
+    """Later, until ``day`` (YYYY-MM-DD). Undoable like every quick pick."""
+    from datetime import date
+
+    when = date.fromisoformat(str(day))
+    ids = _ids(message_ids)
+    if not ids:
+        return ActionResult(0, 0, "Nothing selected")
+    action_id = store.record_action("remind", ids, store.snapshot(ids))
+    n = store.set_reminder(ids, when.isoformat())
+    return ActionResult(action_id, n, f"{n} back on {when.strftime('%a')} {when.day} {when.strftime('%b')}")
+
+
 def undo(store: Any, action_id: int) -> int:
     """Raises ``MoveInProgress`` while a move of the action runs at the provider
     (the caller says so and keeps the Undo bar)."""

@@ -32,7 +32,7 @@ CONFIDENT = 0.8
 #: Hits below this are not stored at all.
 FLOOR = 0.45
 #: Bumped when the rules change; the backfill re-tags rows tagged by an older version.
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -83,6 +83,8 @@ TAGS: dict[str, Tag] = {
 }
 MAIN_TAGS: tuple[str, ...] = tuple(k for k, t in TAGS.items() if t.main)
 MONEY_TAGS = frozenset({"receipt", "payment", "invoice", "tax", "statement"})
+#: Subject tags a hand-written mail may well carry ("your booking on Friday?").
+_TOPIC_TAGS = frozenset({"travel"})
 #: Tags that file into a mailbox folder (see mail/folders.py).
 FOLDER_TAGS = {"receipt": "receipts", "payment": "payments"}
 
@@ -244,6 +246,20 @@ _NOREPLY = _rx(
     r"^(?:no-?reply|do-?not-?reply|donotreply|notifications?|notify|info|news|newsletter|"
     r"marketing|hello|support|service|billing|receipts?|orders?|accounts?|team|mailer|"
     r"updates?|alerts?|bounce|postmaster|admin|system|automated?|contact)\b"
+)
+#: A mail written by hand to you: it opens with a greeting or closes with a sign-off.
+_GREETS = re.compile(
+    r"^\s*(?:hi|hello|hey|dear|good\s+(?:morning|afternoon|evening))\b[^\n]{0,40}(?:[,!.:]|$)|"
+    r"^\s*(?:thanks|thank\s+you|many\s+thanks|regards|(?:best|kind|warm)\s+(?:regards|wishes)|best|cheers|"
+    r"sincerely|yours)\b[^\n]{0,24}$|様\s*$|お世話になっ|よろしくお願い",
+    re.I | re.M,
+)
+#: ... but not a mail merge or cold outreach dressed up as one.
+_FORM_LETTER = _rx(
+    r"dear\s+(?:customer|user|sir|madam|member|subscriber|client|valued|website|site|account|friend)|"
+    r"hi\s+(?:there|friend)\b|unsubscribe|opt[- ]?out|view\s+(?:this\s+)?(?:email\s+)?in\s+(?:your\s+)?browser|"
+    r"do\s+not\s+reply|automated\s+(?:message|email|notification)|privacy\s+policy|all\s+rights\s+reserved|"
+    r"配信停止|自動(?:送信|配信)|送信専用"
 )
 _FREEMAIL = frozenset({
     "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.jp", "outlook.com", "hotmail.com",
@@ -546,6 +562,19 @@ def tag_message(
         result.add("personal", 0.85 if allowlisted else 0.7,
                    "rule: a person (" + ("you have written to them" if allowlisted
                                          else "personal mail service, no list headers") + ")")
+    elif (
+        # Someone new writing from a company or their own domain. Missing a person who
+        # asks something costs more than one wrong chip, so hand-written signs are enough
+        # for the People tag (below CONFIDENT: nothing files or restores on it).
+        not bulk and not promo and dom and not financial and not _GOV.search(dom)
+        and not _NOREPLY.match(local)
+        and status not in {"SPAM", "POTENTIAL_SPAM", "POTENTIAL_ISSUE", "FILED"}
+        and not (result.hits.keys() - {"personal", "compliance", "newsletter"} - _TOPIC_TAGS)
+        and "newsletter" not in result.hits
+        and len(body.strip()) >= 30 and _GREETS.search(body[:3000]) and not _FORM_LETTER.search(body)
+    ):
+        result.add("personal", 0.65, "rule: reads like a person wrote it (greeting or sign-off, "
+                                     "no list headers)")
 
     result.vendor = find_vendor(from_name, from_addr) if result.hits.keys() & MONEY_TAGS else ""
     for key in [k for k, h in result.hits.items() if h.confidence < FLOOR]:
