@@ -1092,6 +1092,7 @@ def private_add(
     settings.private_rules.append(rule)
     settings.save_private_rules()
     n = privacy.apply_rules(store, settings, added=rule)
+    n += privacy.scan_rest(store)
     typer.secho(f"Added {rule.name}. {n} stored message(s) are now private.", fg="green")
     if not n:
         typer.secho("No stored message matched: check the pattern against a real one if there should be some.",

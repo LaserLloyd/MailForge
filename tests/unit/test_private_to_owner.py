@@ -80,10 +80,82 @@ def test_the_detector_reads_every_spelling_and_leaves_other_text_alone(how):
         assert not privacy.holds(other, [VISITOR]), other  # another person's address
 
 
+REAL = "visitor.trap@gmail.com"
+
+
+@pytest.mark.parametrize("tail", [".It is urgent", ".My number is 5", ".so", "Phone: 1", "-Tokyo", "--Tel 5", ".", ",", "まで"])
+def test_a_real_domain_with_a_sentence_stuck_to_it(world, tail):
+    """Many words are real domain endings (.it, .my, .so): the text after an address must hide nothing."""
+    assert privacy.holds(f"Please answer {REAL}{tail}", [REAL])
+    world.collect(raw_mail(subject="[Site] Feedback 9", sender=f"Site <{FORM}>", to=OWNER,
+                           body=f"Hello\nEmail: {REAL}{tail if tail[0] in '.,-' else ' ' + tail}", msgid="<f9@example.test>"),
+                  raw_mail(subject="Later", sender=f"V <{REAL}>", to=OWNER, body="Hi", msgid="<l@example.test>"))
+    assert _row(world.store, "Later")["owner_private"] == 1
+
+
+@pytest.mark.parametrize("front", ["+", "1.", "Contact.", "Mail us.", "{{name}}", "$", "%", "^", "}", "me+"])
+def test_nothing_stuck_to_the_front_gets_past_the_two_nets(front):
+    text = f"x {front}{REAL} y"
+    assert privacy.mask(text, [REAL]) == privacy.WITHHELD, front
+    assert not privacy.holds(f"x{REAL}", [REAL], wide=True)  # another person: xvisitor.trap@
+
+
+@pytest.mark.parametrize("text", ["visitor.trap @ gmail . com", "visitor.trap\u3010at\u3011gmail.com",
+                                  "visitor.trap\u3010@\u3011gmail\u3010dot\u3011com", "visitor.trap\uff08at\uff09gmail.com"])
+def test_written_out_spellings_of_japanese_and_careful_people(text):
+    assert privacy.holds(f"please write to {text} soon", [REAL])
+
+
+@pytest.mark.parametrize("data", [
+    ("a,b\n" * 40_000 + "visitor.trap at gmail.com\n").encode(),
+    b"\x1b$B$3\x1b(Bvisitor.trap@gmail.com\x1b$B$^\x1b(B",
+    b"x " * 150 + "visitor.trap@gmail.com".encode("utf-16-le"),
+    ("a,b\n" * 40_000 + "visitor.trap=40gmail.com\n").encode(),
+    ("a,b\n" * 40_000 + "visitor.trap@\n gmail.com\n").encode(),
+    b"%PDF" + bytes(4_100_000),  # too large to vouch for
+], ids=["large csv", "iso-2022-jp", "late utf-16", "large qp", "large folded", "huge"])
+def test_a_file_is_handed_out_only_after_it_was_read(data):
+    assert privacy.mask(base64.b64encode(data).decode(), [REAL]) == privacy.WITHHELD
+
+
+def test_an_ordinary_file_is_handed_out():
+    import os
+
+    for data in (os.urandom(500_000), b"a,b\n" * 50_000, b"%PDF-1.4 " + os.urandom(3_000)):
+        text = base64.b64encode(data).decode()
+        assert privacy.mask(text, [REAL]) == text
+
+
+def test_a_form_full_of_addresses_is_quick_and_still_finds_the_visitor(world):
+    import time
+
+    st = world.store
+    acc = st.upsert_account("sales", "imap", "127.0.0.1", 993, OWNER, "main")
+    for i in range(300):
+        st.insert_message(account_id=acc, folder="Old", uid=i + 1, message_id=f"<o{i}@x>", thread_id=f"o{i}",
+                          from_addr=f"p{i}@list.example", from_name="", to_addrs=OWNER, cc_addrs="", subject="s",
+                          received_at="2026-12-01T00:00:00+00:00", raw_html=None, has_attachments=0, link_count=0,
+                          sanitized_text="".join(f"user{k}@list.example some text here\n" for k in range(300)))
+    flood = "\n".join(f"user{k}@list.example" for k in range(1000))
+    t = time.monotonic()
+    world.collect(raw_mail(subject="[Site] Feedback 9", sender=f"Site <{FORM}>", to=OWNER,
+                           body=f"{flood}\nEmail: {REAL}\n{flood}", msgid="<f9@example.test>"))
+    assert time.monotonic() - t < 20
+    known = privacy.people(st)
+    assert REAL in known and len(known) <= 2 * privacy._LEARN
+
+
+def test_an_international_domain_with_text_after_it():
+    assert privacy.holds("宛先 v@b\u00fccher.deまで", ["v@b\u00fccher.de"])
+    assert privacy.holds("v+x@gmail.comPhone", ["v@gmail.com"]) and not privacy.holds("dv@gmail.comPhone", ["v@gmail.com"])
+
+
 def test_an_owner_on_a_three_label_domain_stays_himself():
     for own in ("me@firm.co.jp", "me@mail.firm.co.uk"):
         found = privacy.addresses_in(f"Sent to {own}. Email: v@reader.co.jp, thanks")
-        assert found == {own, "v@reader.co.jp"}
+        kept = privacy._strangers(found, {own}, {own.split("@")[1]})
+        assert found == {own, "v@reader.co.jp"} and "v@reader.co.jp" in kept
+        assert not [a for a in kept if a.startswith("me@")]
 
 
 def _form_mail(n: int, who: str, *, html_part: str | None = None) -> bytes:
@@ -340,15 +412,15 @@ def test_a_busy_database_loses_neither_the_person_nor_the_sweep(world, monkeypat
     import sqlite3
 
     world.collect(raw_mail(subject="Earlier", sender=f"V <{VISITOR}>", to=OWNER, body="Hi", msgid="<e@example.test>"))
-    real, calls = privacy._sweep, []
+    real, calls = privacy.mark, []
 
-    def busy(store, fresh):
+    def busy(*a, **k):
         calls.append(1)
         if len(calls) == 1:
             raise sqlite3.OperationalError("database is locked")
-        real(store, fresh)
+        real(*a, **k)
 
-    monkeypatch.setattr(privacy, "_sweep", busy)
+    monkeypatch.setattr(privacy, "mark", busy)
     with pytest.raises(sqlite3.OperationalError):
         privacy.remember(world.store, {VISITOR}, "t")
     assert not privacy.people(world.store)
@@ -544,10 +616,11 @@ def test_the_detector_is_fast_on_text_made_to_be_slow():
     import time
 
     t = time.monotonic()
-    for text in ("a@" + "\u00e9." * 10_000, "a@\u00e9.\u00e9 " * 5_000, "\u3042@" * 20_000, " " * 60_000, "a" * 60_000, "@" * 30_000, " at " * 15_000, "<" * 60_000, "a@" + "a." * 30_000,
+    for text in (base64.b64encode(b"@" * 140_000).decode(), base64.b64encode(b"a@a." * 35_000).decode(),
+                 base64.b64encode(b"@" * 5_000_000).decode(), "a@" + "\u00e9." * 10_000, "a@\u00e9.\u00e9 " * 5_000, "\u3042@" * 20_000, " " * 60_000, "a" * 60_000, "@" * 30_000, " at " * 15_000, "<" * 60_000, "a@" + "a." * 30_000,
                  "[ at " * 15_000, "A" * 100_000, base64.b64encode(b"q" * 5_000_000).decode()):
         privacy.holds(text, [VISITOR])
-    assert time.monotonic() - t < 5
+    assert time.monotonic() - t < 8
 
 
 # ------------------------------------------------------------------ rules
@@ -595,6 +668,7 @@ def test_a_new_rule_marks_stored_mail_and_the_people_in_it(world):
     assert st.conn.execute("SELECT COUNT(*) FROM messages WHERE owner_private=1").fetchone()[0] == 0
     world.s.private_rules = [RULE]
     privacy.apply_rules(st, world.s)
+    privacy.scan_rest(st)
     assert {r["subject"] for r in st.conn.execute("SELECT subject FROM messages WHERE owner_private=0")} == {"Lunch"}
     assert privacy.apply_rules(st, world.s) == 0
     assert VISITOR in privacy.people(st) and SECOND in privacy.people(st)

@@ -284,6 +284,29 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     return
                 await asyncio.sleep(1)
 
+    async def _private_scan() -> None:
+        """Old mail that names a private person in an unusual spelling (privacy.scan_rest)."""
+        def run() -> None:
+            own = open_store(db_path, init=False)
+            try:
+                privacy.scan_rest(own, pause=0.02, stop=stop_event)
+            finally:
+                own.close()
+
+        while not stop_event.is_set():
+            for _ in range(60):
+                if stop_event.is_set():
+                    return
+                await asyncio.sleep(1)
+            try:
+                await asyncio.to_thread(run)
+            except Exception:  # noqa: BLE001 - tried again at the next round
+                log.exception("Private-mail scan failed")
+            for _ in range(3600):
+                if stop_event.is_set():
+                    return
+                await asyncio.sleep(1)
+
     async def _daily_snapshot() -> None:
         """One checked copy of the database a day, kept for a week (see backup.py)."""
         while not stop_event.is_set():
@@ -363,6 +386,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         nicegui_app.on_startup(lambda: asyncio.create_task(_refresh_bot_knowledge()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_retention_sweep()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_daily_snapshot()))
+        nicegui_app.on_startup(lambda: asyncio.create_task(_private_scan()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_translator()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_mover()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_tagger()))
@@ -389,6 +413,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     _refresh_bot_knowledge(),
                     _retention_sweep(),
                     _daily_snapshot(),
+                    _private_scan(),
                     _translator(),
                     _mover(),
                     _tagger(),

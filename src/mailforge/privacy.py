@@ -55,9 +55,11 @@ _ZERO = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad\u200e\u200f
 #: Every pattern here is linear: runs on text a stranger wrote, of any length. White space is
 #: collapsed to single blanks before the "at"/"dot" patterns see it.
 _SPACE = re.compile(r"\s+")
-_AT = re.compile(r" ?[\[({<] ?(?:at|@) ?[\])}>] ?| (?:at|@) | @|@ ")
-_DOT = re.compile(r" ?[\[({<] ?(?:dot|\.) ?[\])}>] ?| dot ")
+_AT = re.compile(r" ?[\[({<\u3010\u300c] ?(?:at|@) ?[\])}>\u3011\u300d] ?| (?:at|@) | @|@ ")
+_DOT = re.compile(r" ?[\[({<\u3010\u300c] ?(?:dot|\.) ?[\])}>\u3011\u300d] ?| dot |(?<=\w) \. ?(?=\w)")
 _ESC = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
+#: Switches of character set in Japanese mail text (ISO-2022): invisible, right beside an address.
+_ISO2022 = re.compile(rb"\x1b[$(),\-.][\x20-\x7e]{1,2}")
 _BREAK = re.compile(r"\\[nrt]")
 _QP = re.compile(r"=([0-9A-Fa-f]{2})")
 _TAG = re.compile(r"<[^<>@]{0,300}>")
@@ -71,6 +73,10 @@ _GLUE = re.compile(r"[=/?&*{|`'#!]")
 _HINT = re.compile(r"[%&=\\\uff20\ufe6b]|\bat\b|[\[({<] ?at|[A-Za-z0-9+/_\-]{16}", re.I)
 #: A string longer than this that is one encoded block (an attachment) is searched as bytes.
 _BIG = 200_000
+#: New addresses are read from at most this much of one encoded block.
+_READ = 1_000_000
+#: The largest file an agent may be given once somebody is private: all of it is checked first.
+_FILE = 4_000_000
 
 
 class OutgoingBlocked(httpx.HTTPError):
@@ -135,11 +141,44 @@ def _decode(text: str) -> str:
     return out.lower()
 
 
-def _around(text: str, found: set[str]) -> None:
+class _Found(set):
+    """Addresses read, plus what holds() and learning need: the decoded texts, and shorter
+    readings that end properly too ("x@example.com" in "x@example.com.My name is...")."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.texts: list[str] = []
+        self.order: list[str] = []  # as they stand in the text, full readings only
+        self.shorter: dict[str, str] = {}  # shorter reading -> the full one it was cut from
+
+
+@lru_cache(maxsize=4096)
+def _cuts(domain: str) -> tuple[str, ...]:
+    parts = domain.split(".")
+    out = []
+    tries = [".".join(parts[:n]) for n in range(len(parts) - 1, 1, -1)]
+    if len(parts) >= 2 and not _extractor()(domain).suffix:  # "gmail.comphone", "gmail.com-tokyo"
+        last = parts[-1][:24]
+        tries += [".".join([*parts[:-1], last[:k]]) for k in range(len(last) - 1, 1, -1)]
+    for cut in tries:
+        try:
+            got = _extractor()(cut)
+        except Exception:  # noqa: BLE001
+            continue
+        if got.domain and got.suffix:
+            out.append(cut)
+    return tuple(out)
+
+
+def _around(text: str, found: _Found) -> None:
     """Add every address in ``text``, read outward from each "@". Text glued to it ("email=",
     "*x@y*", "x@y.example.Thanks") yields the address with and without the glue."""
+    found.texts.append(text)
     at = text.find("@")
     while at >= 0:
+        if at == 0 or at + 1 >= len(text) or text[at + 1] in "@ \n" or text[at - 1] in "@ \n":
+            at = text.find("@", at + 1)
+            continue
         end = at - 1 if at and text[at - 1] == '"' else at  # "name"@host
         # Each side is read twice: as far as an address may reach, and only over ASCII. Japanese
         # text, a curly quote or an arrow right beside an address is not part of it.
@@ -173,27 +212,39 @@ def _around(text: str, found: set[str]) -> None:
             names |= {x.strip("_*-.'~") for x in tuple(names)}
             for b in {min(ends), max(ends)}:
                 for domain in _readings(text[at + 1:b].strip(".-")):
-                    found.update(canonical(n, domain) for n in names if n)
+                    for n in names:
+                        if n:
+                            full = canonical(n, domain)
+                            if full not in found:
+                                found.order.append(full)
+                            found.add(full)
+                            for cut in _cuts(domain):
+                                found.shorter[canonical(n, cut)] = full
         at = text.find("@", at + 1)
 
 
-def _in_binary(data: bytes, found: set[str]) -> None:
+def _in_binary(data: bytes, found: _Found) -> None:
     """Addresses standing as plain text in any bytes (a file with a binary head)."""
-    at = data.find(b"@")
-    while at >= 0:
-        _around(data[max(0, at - 64): at + 200].decode("ascii", "replace").lower(), found)
-        at = data.find(b"@", at + 1)
+    if b"@" in data:
+        data = _ISO2022.sub(b" ", data).replace(b"\x00", b"")  # Japanese mail text; UTF-16
+        text = data.decode("ascii", "replace").lower()
+        _around(text[:_READ], found)
+        if len(text) > _READ:
+            found.texts.append(text)  # known people are still looked for in all of it
 
 
-def addresses_in(*texts: Any, _depth: int = 0) -> set[str]:
+def addresses_in(*texts: Any, _depth: int = 0, _found: _Found | None = None) -> _Found:
     """Every email address in the texts, in any common spelling: escaped, "name at host dot
     com", spread out, broken over lines or by markup, quoted-printable, base64 or hex."""
-    found: set[str] = set()
+    found = _Found() if _found is None else _found
     for text in texts:
         if isinstance(text, bytes):
+            text = _ISO2022.sub(b" ", text)
+            if b"\x00" in text:
+                _in_binary(text, found)  # UTF-16 anywhere in it
             if b"\x00" in text[:200]:
                 for wide in ("utf-16-le", "utf-16-be"):
-                    found |= addresses_in(text.decode(wide, "ignore"), _depth=_depth)
+                    addresses_in(text.decode(wide, "ignore"), _depth=_depth, _found=found)
             text = text.decode("utf-8", "replace")
         raw = str(text or "")
         if not raw:
@@ -228,14 +279,14 @@ def addresses_in(*texts: Any, _depth: int = 0) -> set[str]:
                 except (binascii.Error, ValueError):
                     continue
                 if _mentions(got):
-                    found |= addresses_in(got, _depth=_depth + 1)
+                    addresses_in(got, _depth=_depth + 1, _found=found)
                 _in_binary(got, found)
         for m in _HEX.finditer(raw):
             run = m.group(0)
             for shift in (0, 1):
                 got = bytes.fromhex(run[shift: shift + (len(run) - shift) // 2 * 2])
                 if _mentions(got):
-                    found |= addresses_in(got, _depth=_depth + 1)
+                    addresses_in(got, _depth=_depth + 1, _found=found)
     return found
 
 
@@ -250,33 +301,65 @@ def _mentions(data: bytes) -> bool:
     return odd * 25 <= len(sample)
 
 
-def _in_bytes(data: bytes, people: set[str]) -> bool:
-    """A whole file (an attachment): the plain, UTF-16 and URL spellings, fast at any size."""
-    found: set[str] = set()
-    _in_binary(data, found)
-    if found & people:
-        return True
-    low = data.lower()
-    for p in people:
-        for form in (p, p.replace("@", "%40"), p.replace("@", "&#64;")):
-            if form.encode() in low or form.encode("utf-16-le") in low:
-                return True
-    return False
-
-
-def holds(text: str, people: Iterable[str]) -> bool:
+def holds(text: str, people: Iterable[str], *, wide: bool = False) -> bool:
     """True when ``text`` names one of ``people`` in any spelling. Whole addresses only:
-    "johnsmith@" does not name "smith@"."""
+    "johnsmith@" does not name "smith@". ``wide`` (the two nets: what goes to an agent or a
+    model) also takes text stuck to the front, "Contact.smith@", at the price of now and then
+    withholding a "john.smith@" too."""
     people = {canonical(*p.rsplit("@", 1)) for p in people if p and "@" in p}
     text = str(text or "")
     if not people or not text:
         return False
     if len(text) > _BIG and not re.search(r"\s", text[:2000]):
         try:
-            return _in_bytes(base64.b64decode(text, validate=True), people)
+            data = base64.b64decode(text, validate=True)
         except (binascii.Error, ValueError):
-            pass
-    return bool(addresses_in(text) & people)
+            data = b""
+        if len(data) > _FILE:
+            return True  # a file too large to be read in full is not vouched for
+        if data:
+            found = addresses_in(data)
+            _in_binary(data, found)
+            return bool(found & people) or _glued(found.texts, people, wide)
+    found = addresses_in(text)
+    return bool(found & people) or _glued(found.texts, people, wide)
+
+
+def _glued(texts: Iterable[str], people: Iterable[str], wide: bool = False) -> bool:
+    """A known address with anything at all stuck to its end ("...@example.com" + "Phone: 1",
+    "x@example.com.It is urgent"). Only for people already on the list, so reading generously
+    can at worst withhold a longer address that starts the same way."""
+    by_domain: dict[str, set[str]] = {}
+    for p in people:
+        name, _at, domain = p.partition("@")
+        by_domain.setdefault(domain, set()).add(name)
+        if "xn--" in domain:
+            try:
+                by_domain.setdefault(domain.encode("ascii").decode("idna"), set()).add(name)
+            except UnicodeError:
+                pass
+    for text in texts:
+        if "@" not in text:
+            continue
+        for domain, names in by_domain.items():
+            at = text.find("@" + domain)
+            while at >= 0:
+                end = at - 1 if at and text[at - 1] == '"' else at
+                lo = end
+                while lo > 0 and end - lo < 64 and text[lo - 1] in _LOCAL:
+                    lo -= 1
+                local = text[lo:end]
+                for x in (local, _GLUE.split(local)[-1]):
+                    if x.strip("_*-.'~").split("+", 1)[0] in names or x.split("+", 1)[0] in names:
+                        return True
+                if wide and any(local.endswith(n) and not local[: len(local) - len(n)][-1:].isalnum() for n in names):
+                    return True
+                if wide and "+" in local:  # "smith+tag@" with something before it
+                    stem = local.rsplit("+", 1)[0]
+                    if any(stem.endswith(n) and not stem[: len(stem) - len(n)][-1:].isalnum() for n in names):
+                        return True
+                at = text.find("@" + domain, at + 1)
+    return False
 
 
 class AsWritten(str):
@@ -341,19 +424,45 @@ def _own_addresses(settings: Any, rules: Iterable[Any]) -> tuple[set[str], set[s
     return own, {sender_domain(a) for a in own} - _FREEMAIL - {""}
 
 
+#: One mail makes at most this many people private: a form filled with a thousand addresses
+#: must not keep the service busy, nor hide a thousand strangers.
+_LEARN = 20
+_LABEL = re.compile(r"(?im)^.{0,30}(?:e-?mail|reply|address|\u30e1\u30fc\u30eb).{0,300}$")
+
+
+def _strangers(found: _Found, own: set[str], domains: set[str], first: Iterable[str] = ()) -> list[str]:
+    """Who to keep, likeliest first: ``first`` (Reply-To, labelled lines), then as they stand
+    in the text. Never the owner. A shorter reading that also ends like a domain is kept
+    beside the full one, unless the full one is the owner's."""
+    def theirs(a: str) -> bool:
+        return a not in own and sender_domain(a) not in domains
+
+    ranked = [a for a in dict.fromkeys([*(a for a in first if a in found), *found.order]) if theirs(a)][:_LEARN]
+    chosen = set(ranked)
+    return ranked + [short for short, full in found.shorter.items() if full in chosen and theirs(short)]
+
+
+def _labelled(*texts: str) -> list[str]:
+    """Addresses on lines that call themselves one ("Email: ...")."""
+    return addresses_in(*(m.group(0) for t in texts for m in list(_LABEL.finditer(t[:_BIG]))[:20])).order
+
+
 def remember(store: Any, addresses: Iterable[str], why: str) -> None:
     """Add people, and in the same step make their mail that is already stored private."""
     known = people(store)
     fresh = {canonical(*a.rsplit("@", 1)) for a in addresses if "@" in a} - known
     if not fresh:
         return
+    # Search first, write after: the search may take a moment and must not hold the write lock.
+    ids = _sweep(store, fresh)
     # One transaction: a busy database undoes both, and the mail that brought them is read again.
     now = datetime.now(timezone.utc).isoformat()
     try:
         for addr in fresh:
             store.conn.execute("INSERT OR IGNORE INTO private_people(addr,why,added_at) VALUES(?,?,?)",
                                (addr, str(why)[:80], now))
-        _sweep(store, fresh)
+        for mid in ids:
+            mark(store, mid, "conversation", commit=False)
         store.conn.commit()
     except BaseException:
         store.conn.rollback()
@@ -361,11 +470,12 @@ def remember(store: Any, addresses: Iterable[str], why: str) -> None:
     people(store)
 
 
-def _sweep(store: Any, fresh: set[str]) -> None:
-    """Mark stored mail from, to or naming ``fresh`` (no commit). SQL narrows it to mail that
-    holds a word of the name AND one of the domain; :func:`holds` decides."""
+def _sweep(store: Any, fresh: set[str]) -> set[int]:
+    """Stored mail from, to or naming ``fresh``. SQL narrows it to mail that holds a word of the
+    name AND one of the domain; each is then read once. Unusual spellings in old mail are left
+    to :func:`scan_rest` (and until then to the two nets)."""
     cols = ("from_addr", "from_name", "to_addrs", "cc_addrs", "subject", "sanitized_text", "raw_html")
-    ids: set[int] = set()
+    maybe: set[int] = set()
     for addr in fresh:
         local, _at, domain = addr.partition("@")
         where, args = [], []
@@ -374,13 +484,17 @@ def _sweep(store: Any, fresh: set[str]) -> None:
             if len(word) >= 3 and not word.startswith("xn"):  # too short, or stored in another script
                 where.append("(" + " OR ".join(f"CAST({c} AS TEXT) LIKE ?" for c in cols) + ")")
                 args += [f"%{word}%"] * len(cols)
-        for r in store.conn.execute(
-            f"SELECT id, {', '.join(cols)} FROM messages WHERE owner_private=0 AND purged_at IS NULL"
-            + "".join(f" AND {w}" for w in where), args):
-            if int(r["id"]) not in ids and any(holds(_text(r[c]), fresh) for c in cols):
-                ids.add(int(r["id"]))
-    for mid in ids:
-        mark(store, mid, "conversation", commit=False)
+        maybe |= {int(r["id"]) for r in store.conn.execute(
+            "SELECT id FROM messages WHERE owner_private=0 AND purged_at IS NULL"
+            + "".join(f" AND {w}" for w in where), args)}
+    ids: set[int] = set()
+    for mid in maybe:
+        r = store.conn.execute(f"SELECT {', '.join(cols)} FROM messages WHERE id=?", (mid,)).fetchone()
+        texts = [_decode(_text(v)) for v in tuple(r)]
+        texts += [_DOT.sub(".", _AT.sub("@", f" {_SPACE.sub(' ', t)} ")) for t in texts]
+        if _glued(texts, fresh):
+            ids.add(mid)
+    return ids
 
 
 def _text(value: Any) -> str:
@@ -430,12 +544,11 @@ def decide(store: Any, settings: Any, *, mailbox: str, from_addr: str, to_addrs:
         party += [got] if isinstance(got, str) else [str(x) for x in got]
     own, domains = _own_addresses(settings, rules)
 
-    def others(found: set[str]) -> set[str]:
-        return {a for a in found if a not in own and sender_domain(a) not in domains}
 
     if rule is not None:
         # Not the To line: that is the owner, often under an alias. A visitor never stands there.
-        named = others(addresses_in(from_addr, subject, *texts, *party))
+        named = _strangers(addresses_in(*party, from_addr, subject, *texts), own, domains,
+                           [*addresses_in(*party).order, *_labelled(*texts)])
         if not named:
             log.warning("A mail matched the private rule %r but no address was found in it; it is kept private, "
                         "but later mail from the same person cannot be recognised", rule.name)
@@ -503,26 +616,41 @@ def apply_rules(store: Any, settings: Any, *, added: Any = None) -> int:
             "SELECT filename FROM attachments WHERE message_id=?", (mid,))]
         found = addresses_in(r["from_addr"], r["from_name"], r["subject"], _text(body[0]), _text(body[1]), *names)
         mark(store, mid, rule.name)
-        remember(store, {a for a in found if a not in own and sender_domain(a) not in domains}, rule.name)
-    # What names one of them in a spelling SQL cannot search for: all mail once for every change
-    # of the list, later only mail that is new since (each was judged when it arrived).
-    known = people(store)
-    if known:
-        digest = hashlib.sha256("\n".join(sorted(known)).encode()).hexdigest()[:16]
-        done_for, _sep, upto = str(store.triage_meta("private_scan") or "").partition("|")
-        floor = int(upto or 0) if done_for == digest else 0
-        top = floor
-        for r in store.conn.execute(
-            "SELECT id, from_addr, from_name, to_addrs, cc_addrs, subject, sanitized_text, raw_html FROM messages "
-            "WHERE owner_private=0 AND purged_at IS NULL AND id>? ORDER BY id", (floor,)).fetchall():
-            top = int(r["id"])
-            if any(holds(_text(v), known) for v in tuple(r)[1:]):
-                mark(store, top, "conversation")
-        store.set_triage_meta("private_scan", f"{digest}|{top}")
+        remember(store, _strangers(found, own, domains, _labelled(_text(body[0]))), rule.name)
     done = count() - before
     if done:
         log.info("%d stored message(s) are now private to the owner", done)
     return done
+
+
+def scan_rest(store: Any, *, pause: float = 0.0, stop: Any = None) -> int:
+    """Mark stored mail that names a private person in a spelling SQL cannot search for: all
+    mail once for every change of the list, later only mail that is new since (each was judged
+    when it arrived). Slow on a large store, so the service runs it in a thread with its own
+    connection and ``pause`` between mails. Returns how many were marked."""
+    import time
+
+    known = people(store)
+    if not known:
+        return 0
+    digest = hashlib.sha256("\n".join(sorted(known)).encode()).hexdigest()[:16]
+    done_for, _sep, upto = str(store.triage_meta("private_scan") or "").partition("|")
+    top = int(upto or 0) if done_for == digest else 0
+    marked = 0
+    ids = [int(r["id"]) for r in store.conn.execute(
+        "SELECT id FROM messages WHERE owner_private=0 AND purged_at IS NULL AND id>? ORDER BY id", (top,))]
+    for mid in ids:
+        if stop is not None and stop.is_set():
+            return marked
+        r = store.conn.execute("SELECT from_addr, from_name, to_addrs, cc_addrs, subject, sanitized_text, raw_html "
+                               "FROM messages WHERE id=?", (mid,)).fetchone()
+        if r is not None and any(holds(_text(v), known) for v in tuple(r)):
+            mark(store, mid, "conversation")
+            marked += 1
+        top = mid
+        time.sleep(pause)
+    store.set_triage_meta("private_scan", f"{digest}|{top}")
+    return marked
 
 
 # --------------------------------------------------------------------------- questions callers ask
@@ -607,7 +735,7 @@ def mask(value: Any, known: Iterable[str]) -> Any:
     if isinstance(value, AsWritten):
         return value
     if isinstance(value, str):
-        return WITHHELD if holds(value, known) else value
+        return WITHHELD if holds(value, known, wide=True) else value
     if isinstance(value, dict):
         return {mask(k, known): mask(v, known) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -624,7 +752,7 @@ def check_outgoing(body: Any) -> None:
 
     def walk(v: Any) -> bool:
         if isinstance(v, str):
-            return holds(v, known)
+            return holds(v, known, wide=True)
         if isinstance(v, dict):
             return any(walk(x) for x in v.values())
         return isinstance(v, (list, tuple)) and any(walk(x) for x in v)
