@@ -20,11 +20,11 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 
 ## Features
 
-**Never sends on its own.** The model can only propose drafts and labels. SMTP fires after a human clicks Approve, and the send path checks that an approval record exists. Recipients are limited to people already in the thread, your contacts or an allowlist. Pre-send checks (personal data, secrets, bad links, cross-thread leaks) run again after you edit. [How and why](docs/safety.md).
+**Never sends on its own.** The model can only propose drafts and labels. SMTP fires after a human clicks Approve, and the send path checks that an approval record exists. Recipients are limited to people already in the thread, your contacts or an allowlist. Pre-send checks (personal data, secrets, bad links) run again after you edit. [How and why](docs/safety.md).
 
 **Agents with exact permissions.** Give an assistant or a script its own key and tick what it may do in each mailbox: read, tag, move between New, Later and Done, file, move to folders you choose, write drafts. There is no permission to send, approve, purge or read passwords. Every call is logged and every change has an Undo, including a folder move after it ran. [Agents and permissions](docs/agents.md), [the API](docs/api.md).
 
-**Works with no AI, and with any AI.** With AI off, rules still sort, tag, label and search your mail. Switch on a local model server, a hosted provider (MiniMax, DeepSeek, OpenAI, OpenRouter, Anthropic or any OpenAI-compatible API) or an agent platform, one level at a time, with a daily cap on hosted calls. Held and quarantined mail never goes to any model. [AI backends](docs/ai-backends.md).
+**Works with no AI, and with any AI.** With AI off, rules still sort, tag, label and search your mail. Switch on a local model server, a hosted provider (MiniMax, DeepSeek, OpenAI, OpenRouter, Anthropic or any OpenAI-compatible API) or an agent platform, one level at a time, with a daily cap on hosted calls. Quarantined mail never goes to any model, and held mail only if you let your own local one translate it. [AI backends](docs/ai-backends.md).
 
 **Additionally:**
 - Mail is screened before any model sees it: cleaned, scored for prompt injection, quarantined when too risky, links inert until you confirm ([How a message flows](docs/how-it-works.md#how-a-message-flows))
@@ -37,7 +37,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - Sign-in by PIN or password, with recovery that needs only access to the machine ([Accounts](docs/accounts.md))
 - Runs as a background service or in Docker on Linux, Windows and macOS; demo mode with fictional mail ([Install](docs/install.md), [Commands](docs/commands.md#demo-mode))
 
-Current version: 0.11.0, see the [changelog](CHANGELOG.md).
+Current version: 0.12.0, see the [changelog](CHANGELOG.md).
 
 ## Quick start
 

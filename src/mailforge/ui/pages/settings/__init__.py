@@ -100,6 +100,7 @@ INDEX: list[tuple[str, str, str, str]] = [
     ("ai", "ai-tag-model", "Ask a model about mail the rules are unsure of", "tagging ai tags"),
     ("ai", "ai-needs", "Work out what each mail needs from you", "needs label pay reply"),
     ("ai", "ai-summaries", "One-line summaries", "summary cost"),
+    ("ai", "ai-hosted-unscreened", "Let a hosted service read all ordinary mail", "hosted privacy unscreened standard"),
     ("ai", "ai-auto-drafts", "Prepare reply drafts ahead of time", "drafts auto reply"),
     ("ai", "ai-learning", "Learn from the replies you edit", "learning style edits"),
     ("ai", "ai-translate", "Translate mail that is not in English", "translation language"),

@@ -27,10 +27,13 @@ bug report:
   `security.require_human_approval` is true, enforced at startup by
   `Settings.assert_invariants()`. Any path that puts mail on the wire without an
   explicit human approval is the most serious report you can make.
-- **A quarantined or unscreened body never reaches a model.** Messages held by
+- **A quarantined or held body never reaches a model or an agent.** Messages held by
   injection quarantine or by site screening (`POTENTIAL_SPAM`,
-  `POTENTIAL_ISSUE`, `SPAM`) are human-only; neither the local LLM nor the
-  machine bridge may see their content until a human releases them.
+  `POTENTIAL_ISSUE`, `SPAM`) are human-only until a human releases them. The one
+  exception is the owner's own: a local model may translate held mail for display
+  when `translation.held_mail` is on (off by default) or, for spam, on request. A hosted model
+  gets arriving mail that screening did not mark as content only when
+  `ai.features.hosted_unscreened` is on (off by default).
 - **Recipients are bound, not invented.** A draft may only address someone
   already in the thread, in the allowlist, or re-typed by hand.
 - **The UI is local-only.** It binds `127.0.0.1` on a persisted random high
@@ -43,16 +46,17 @@ bug report:
 - **Secrets stay in the keyring.** Mailbox passwords and OAuth tokens live in
   the OS keyring; config and database must never contain them. A path that
   writes a credential to disk, a log, or a model prompt is in scope.
-- **The LLM API key never leaves the environment.** The bearer key for the
-  local LLM server (`[llm] api_key_env`, default `MAILFORGE_LLM_API_KEY`) is read
-  from the environment, sent only to `llm.lm_studio_host`, and never written to
-  config, database, logs or the UI. The heavy-lift endpoint has a separate key
+- **Model keys go nowhere but their server.** The bearer key for the local LLM
+  server is read from the environment (`[llm] api_key_env`, default
+  `MAILFORGE_LLM_API_KEY`) or the OS keyring, sent only to that server, and never
+  written to config, database, logs or the UI. The heavy-lift endpoint has a separate key
   and never receives it. A path that persists or leaks either key is in scope.
 - **Deleting is bounded.** Provider-side deletion may only ever target the
   `(folder, uid)` pairs this app recorded at ingest — never a search, never a
   whole folder. A way to make it delete anything else is in scope.
-- **The audit chain is append-only.** `mailforge audit-verify` must detect
-  tampering; a way to rewrite history undetected is in scope.
+- **The audit chain is append-only.** `mailforge audit-verify` must detect changed
+  and deleted rows. Rebuilding the whole chain with write access to the database file
+  is out of scope (see below).
 
 ## What does not count
 

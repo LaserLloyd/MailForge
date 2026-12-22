@@ -21,6 +21,7 @@ import logging
 from dataclasses import asdict
 from typing import Any
 
+from ..ai.registry import effective_ai, hosted_may_read
 from ..audit.log import AuditLog
 from ..config import Settings
 from ..db.store import Store
@@ -29,6 +30,7 @@ from ..mail.normalize import spotlight_wrap
 from ..security import run_output_guardrails, score_injection
 from ..security.inbound_screening import ai_may_read, sender_domain, spoofed_brand
 from ..signatures import append_signature, signature_for
+from ..triage import needs_ai
 from . import tools, worker
 from .planner import SymbolicRefs, freeze_plan
 
@@ -280,6 +282,13 @@ class AgentGraph:
             self._retire_deferred(message_id, f"screened_{screening_status.lower()}")
             return None
 
+        ai = effective_ai(self.settings)
+        if needs_ai.is_remote(self.settings) and not hosted_may_read(self.settings, screening_status):
+            log.info("Message %s was not screened as content: the rules handle it, no hosted model "
+                     "reads it (Settings, AI).", message_id)
+            self._retire_deferred(message_id, "not_for_hosted")
+            return None
+
         site_id = account["site_id"]
         thread_id = msg["thread_id"]
         text = msg["sanitized_text"] or ""
@@ -318,13 +327,15 @@ class AgentGraph:
             link_count=msg["link_count"] or 0,
             has_attachments=bool(msg["has_attachments"]),
         )
-        if not self._spend():
-            return self._defer_for_cap(message_id, msg, thread_id, injection_risk)
-        plan = await freeze_plan(self.bridge, refs, self.settings)
-        self.audit.llm_call(
-            {"node": "plan_freeze", **asdict(plan)},
-            subject_table="messages", subject_id=message_id,
-        )
+        plan = None  # no plan, no draft: only the category is asked for
+        if ai.features.auto_drafts:
+            if not self._spend():
+                return self._defer_for_cap(message_id, msg, thread_id, injection_risk)
+            plan = await freeze_plan(self.bridge, refs, self.settings)
+            self.audit.llm_call(
+                {"node": "plan_freeze", **asdict(plan)},
+                subject_table="messages", subject_id=message_id,
+            )
 
         # --- classify (quarantined worker → typed Category) ---
         # A boolean only: the display name itself is attacker text and stays
@@ -399,16 +410,18 @@ class AgentGraph:
             self._file_model_spam(message_id, msg, rationale)
 
         # --- decide whether to draft (action choice fixed by plan, not content) ---
-        if not plan.should_draft or category not in _REPLYABLE:
+        should_draft = plan is not None and plan.should_draft
+        if not should_draft or category not in _REPLYABLE:
             existing = self.store.latest_draft_for_message(message_id)
             if existing is not None and existing["state"] == "DEFERRED_NO_LLM":
                 self.store.update_draft_state(
                     existing["id"],
                     "REJECTED",
                     expect_states=["DEFERRED_NO_LLM"],
-                    guardrail_flags={"reason": "classification_no_reply", "category": category},
+                    guardrail_flags={"reason": "classification_no_reply" if plan is not None else "auto_drafts_off",
+                                     "category": category},
                 )
-            log.info("Message %s classified %s — no draft (plan=%s).", message_id, category, plan.should_draft)
+            log.info("Message %s classified %s — no draft (plan=%s).", message_id, category, should_draft)
             return None
 
         # --- recipient binding (§0.4) ---

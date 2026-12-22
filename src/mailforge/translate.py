@@ -15,7 +15,7 @@ it is kept on the far side of every wall the rest of the app builds:
   reach anything that acts.
 * **Quarantine is absolute.** Quarantined mail is never translated, even on
   request. Mail merely *held for review* (potential spam / potential issue)
-  is translated unless ``translation.include_held`` is off: the gate on held
+  is translated unless ``translation.held_mail`` is off: the gate on held
   mail exists to keep it from AIs that can act, and this one cannot.
 * **Untrusted output.** The result is shown as plain text (never Markdown or
   HTML, so nothing in it is clickable), stripped of control characters and
@@ -142,9 +142,16 @@ def _model_name(bridge: Any) -> str:
 def allowed_statuses(settings: Any) -> frozenset[str]:
     cfg = getattr(settings, "translation", None)
     statuses = set(AUTO_STATUSES)
-    if cfg is None or getattr(cfg, "include_held", True):
+    if getattr(cfg, "held_mail", False):
         statuses |= HELD_STATUSES
     return frozenset(statuses)
+
+
+def hosted_statuses(settings: Any) -> frozenset[str]:
+    """What a hosted model may translate unasked (``ai.features.hosted_unscreened``)."""
+    from .ai.registry import hosted_may_read
+
+    return frozenset(x for x in AUTO_STATUSES if hosted_may_read(settings, x))
 
 
 def leaves_machine(bridge: Any, settings: Any) -> bool:
@@ -158,7 +165,7 @@ def may_translate(msg: Any, settings: Any, *, on_request: bool = False, remote: 
 
     ``on_request`` (the person pressed Translate) also allows SPAM/FILED mail
     and anything outside the auto window, but never quarantined mail, and held
-    mail only while ``include_held`` is on. ``remote`` (the text would leave this
+    mail only while ``held_mail`` is on. ``remote`` (the text would leave this
     machine) never allows held, spam or filed mail, whatever the settings say.
     """
     def get(name: str, default: Any = None) -> Any:
@@ -171,13 +178,13 @@ def may_translate(msg: Any, settings: Any, *, on_request: bool = False, remote: 
         return False
     status = str(get("screening_status", "") or "UNSCREENED").strip().upper() or "UNSCREENED"
     cfg = getattr(settings, "translation", None)
-    if status in HELD_STATUSES and cfg is not None and not getattr(cfg, "include_held", True):
+    if status in HELD_STATUSES and not getattr(cfg, "held_mail", False):
         return False
     if remote and status not in AUTO_STATUSES:
         return False
     if on_request:
         return True
-    return status in allowed_statuses(settings)
+    return status in (hosted_statuses(settings) if remote else allowed_statuses(settings))
 
 
 async def translate_message(
@@ -269,7 +276,7 @@ async def run_pass(store: Any, bridge: Any, settings: Any, *, limit: int = 10) -
         return 0
     now = datetime.now(timezone.utc)
     rows = store.translation_candidates(
-        statuses=AUTO_STATUSES if leaves_machine(bridge, settings) else allowed_statuses(settings),
+        statuses=hosted_statuses(settings) if leaves_machine(bridge, settings) else allowed_statuses(settings),
         since_iso=(now - timedelta(days=int(cfg.backfill_days))).isoformat(),
         max_attempts=MAX_ATTEMPTS,
         retry_after_iso=(now - RETRY_AFTER).isoformat(),

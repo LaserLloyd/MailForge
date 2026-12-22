@@ -99,7 +99,7 @@ allow_remote = false             # the agent API answers only plain loopback req
 
 [translation]                    # non-English mail, translated for display only
 enabled = true
-include_held = true              # also mail held for review (never quarantined mail)
+held_mail = false                # true: your local model may translate mail held for review too
 backfill_days = 14
 max_chars = 4000
 local_only = false               # true: never send mail text to an API model for this

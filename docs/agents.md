@@ -95,7 +95,7 @@ does not cancel a folder move it queued in the last 20 seconds: undo that one.
 
 Per agent, adjustable with `mailforge agents limits <id> --set name=value`: 120 calls and 30
 changes a minute, 50 messages a call, and daily counts for tags and state changes, Trash, spam,
-filing and folder moves, drafts and exports. Ten failed key checks a minute for one key id lock
+filing and folder moves, drafts, exports and notes. Ten failed key checks a minute for one key id lock
 that id out for 60 seconds.
 
 ## What an agent can never do

@@ -84,6 +84,7 @@ LIMIT_LABELS: dict[str, tuple[str, str]] = {
     "day_file_move": ("Filings and folder moves a day", "Counted in messages."),
     "day_drafts": ("Drafts a day", "Counted in drafts."),
     "day_exports": ("Exports a day", "Counted in exports."),
+    "day_notes": ("Notes a day", "Counted in notes."),
 }
 
 SINCE_CHOICES = {"3600": "the last hour", "86400": "the last 24 hours", "604800": "the last 7 days"}

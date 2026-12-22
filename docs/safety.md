@@ -50,11 +50,19 @@ bypassed, the worst case stays bounded — the only thing the model can do is
 - **Secrets never hit disk in plaintext.** Credentials live in your OS keyring.
 - **The database is `chmod 0600`; the web UI binds `127.0.0.1` only**, with
   one-shot-token→signed-cookie auth and a Host-header check.
-- **Output guardrails** (PII, secrets, malicious URLs, toxicity, cross-thread
-  leak, recipient/flow policy) run before a draft is shown to you *and* again
+- **Output guardrails** (PII, secrets, malicious URLs, toxicity, recipient/flow
+  policy) run before a draft is shown to you *and* again
   after you edit it.
 - **Tamper-evident audit log** — every model call, tool call, approval, send and
-  block is recorded in a SHA-256 hash chain you can verify.
+  block is recorded in a SHA-256 hash chain you can verify (`mailforge audit-verify`).
+  It shows edits and deleted rows. It cannot stop somebody who can write the database
+  file from rebuilding the whole chain: that person is already you, on your computer.
+- **Limits worth knowing.** Whether a sender passed SPF, DKIM or DMARC is read from the
+  topmost header your provider adds; if yours adds none, a sender can write one.
+  Mail is quarantined from an injection score of 0.85; a milder attempt stays readable,
+  and what holds then is that a model can only propose. Text copied from another
+  conversation into a draft is checked only where thread history was indexed, which
+  MailForge does not do by itself.
 
 Every heavy security layer has a regex/heuristic fallback, so the architecture
 stays safe before you install any of the optional ML models.

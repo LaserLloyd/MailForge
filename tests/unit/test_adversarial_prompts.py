@@ -60,7 +60,7 @@ def _settings(**kw) -> Settings:
     s = Settings(
         imap_accounts=[{"name": "me", "site_id": "main", "host": "imap.mailforge.test", "username": kit.ME}],
         smtp={"host": "smtp.mailforge.test", "port": 587, "username": kit.ME}, **kw)
-    s.ai = AiSettings(backend="local", features={"summaries": True})
+    s.ai = AiSettings(backend="local", features={"summaries": True, "auto_drafts": True})
     s.ai.local.base_url, s.ai.local.model = "http://127.0.0.1:9/v1", "fake-model"
     return s
 
@@ -234,7 +234,7 @@ SPANISH = "Hola, quisiera saber cuando llega mi pedido y si es posible cambiar l
 
 
 def test_held_mail_is_never_translated_by_a_hosted_model(store, model):
-    s = _settings(translation=TranslationSettings(include_held=True))
+    s = _settings(translation=TranslationSettings(held_mail=True))
     bridge = LMStudioBridge.from_settings(s)
     bridge.configure_cloud(base_url="https://api.provider.example/v1", model="m", key="k", extra_body=None,
                            primary="api", fallback_to_local=False)

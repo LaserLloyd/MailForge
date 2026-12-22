@@ -57,6 +57,17 @@ def effective_ai(settings: Any) -> AiSettings:
     return AiSettings.model_validate(data)
 
 
+def hosted_may_read(settings: Any, status: Any) -> bool:
+    """Whether arriving mail with this screening status may go to a hosted or platform model
+    without the owner asking for it: mail screened as content, and the rest that is not held
+    only when he switched ``hosted_unscreened`` on."""
+    from ..security.inbound_screening import ai_may_read, normalize_status
+
+    if not ai_may_read(status):
+        return False
+    return normalize_status(status) == "CONTENT" or bool(effective_ai(settings).features.hosted_unscreened)
+
+
 def sync_ai_from_llm(settings: Any) -> None:
     """After the older settings page changed ``[llm]``, write the same choice into
     ``[ai]`` so the two agree at the next start (``[ai]`` wins when it exists).

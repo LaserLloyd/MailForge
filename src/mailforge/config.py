@@ -223,7 +223,12 @@ class AiFeatures(_WarnsOnUnknown):
     #: the draft are one call each). Counts hosted and platform calls only; a model server
     #: of your own is free. At the cap new mail is left to the rules and drafts wait.
     arrival_daily_cap: int = Field(default=300, ge=0, le=100000)
+    #: Write reply drafts for arriving mail ahead of time. Off: mail is only sorted, and a
+    #: draft is written when you ask for one.
     auto_drafts: bool = False
+    #: Let a hosted service or platform read arriving mail that the screening had no opinion
+    #: on (all ordinary mail of a "standard" site). Off: only mail screened as content goes.
+    hosted_unscreened: bool = False
     learning: bool = True
     #: Most model requests per day for the model-assisted learning pass (one request carries up
     #: to 10 edits). Counts hosted and platform calls only. 0 = never ask a model to learn.
@@ -583,10 +588,11 @@ class TranslationSettings(BaseModel):
     """
 
     enabled: bool = True
-    # Mail held for human review (potential spam / potential issue) is withheld
-    # from every AI that can act. The translator cannot act — no tools, its only
-    # reader is the person — so it may translate those too, unless this is off.
-    include_held: bool = True
+    # Mail held for human review (potential spam / potential issue) reaches no model.
+    # On = your own local model may translate it for you (never a hosted service, never
+    # quarantined or private mail). Replaces ``include_held``, which was on by default and
+    # written to every config, so an old ``true`` there says nothing about what you want.
+    held_mail: bool = False
     # Only mail received this many days back is translated automatically
     # (older mail can still be translated on demand from the message view).
     backfill_days: int = Field(default=14, ge=0, le=365)

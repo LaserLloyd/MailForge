@@ -127,13 +127,13 @@ def test_quarantined_mail_is_never_translated_even_on_request(store):
     assert store.get_translation(mid) is None
 
 
-def test_held_mail_follows_include_held(store):
+def test_held_mail_is_translated_only_when_switched_on(store):
     mid = _msg(store, 1, status="POTENTIAL_SPAM")
-    off = _settings(include_held=False)
+    off = _settings()
     assert _run(translate.translate_message(store, FakeBridge(), off, mid)) == "skipped"
     assert _run(translate.translate_message(
         store, FakeBridge(), off, mid, on_request=True)) == "skipped"
-    assert _run(translate.translate_message(store, FakeBridge(), _settings(), mid)) == "done"
+    assert _run(translate.translate_message(store, FakeBridge(), _settings(held_mail=True), mid)) == "done"
 
 
 def test_spam_is_not_auto_translated_but_can_be_on_request(store):
@@ -167,7 +167,7 @@ def test_failed_answer_is_recorded_and_retried_later(store):
     assert row["status"] == "failed" and row["attempts"] == 1
     # Not retried straight away, retried after the back-off window.
     now = datetime.now(timezone.utc)
-    statuses = translate.allowed_statuses(_settings())
+    statuses = translate.allowed_statuses(_settings(held_mail=True))
     assert store.translation_candidates(
         statuses=statuses, since_iso=_recent(14),
         retry_after_iso=(now - translate.RETRY_AFTER).isoformat()) == []
@@ -240,9 +240,9 @@ def test_translation_never_reaches_the_agent_bridge(store):
 
 
 def test_settings_round_trip_through_toml():
-    s = _settings(enabled=False, include_held=False, backfill_days=3)
+    s = _settings(enabled=False, held_mail=False, backfill_days=3)
     assert "[translation]" in s.to_toml()
-    assert "include_held = false" in s.to_toml()
+    assert "held_mail = false" in s.to_toml()
 
 
 def test_purge_during_the_model_call_leaves_no_translation(store):

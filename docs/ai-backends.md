@@ -10,8 +10,17 @@ goes, in one place: **Settings, AI** (or `[ai]` in `config.toml`).
 | Hosted service | `hosted` | A provider's API you pay or subscribe to (MiniMax, DeepSeek, OpenAI, OpenRouter, Anthropic or another compatible one) | To the provider. |
 | Platform | `platform` | An agent platform's OpenAI-compatible endpoint | To the platform, where it may stay in session memory. |
 
-Mail that is held or quarantined is never sent to any model, at any level. Whatever the level,
-a model can only propose: labels, summaries, drafts. A person approves and sends.
+Quarantined mail, mail private to you, spam and filed mail are never given to a model unasked, at any
+level (you can press Translate on spam or filed mail with a local model). Mail held for review is not
+either, unless you switch on "Also translate mail held for review" (`translation.held_mail`, off by
+default): then your own local model may translate it for you, never a hosted one. Whatever the level, a
+model can only propose: labels, summaries, drafts. A person approves and sends.
+
+A hosted service or platform gets less than a local model: of arriving mail, only what the screening
+recognised as about your site (`CONTENT`). On a site with `standard` screening most ordinary mail has no
+such mark, so the rules handle it alone until you switch on "Let a hosted service read all ordinary
+mail" (`hosted_unscreened`, off by default). When you ask for a draft or a translation of one mail
+yourself, that mail goes to the model you chose.
 
 ## What a model does
 
@@ -19,10 +28,11 @@ Each of these is a switch under `[ai.features]` and works without a model, by ru
 
 | Feature | Without a model | With one |
 |---|---|---|
+| (always, when a level is chosen) | The rules' labels | A category and priority for each arriving mail, one call a mail |
 | `tags` | Rule tags (receipt, payment, tax and others) | Sorts mail the rules were unsure about |
 | `needs` | A Reply / Pay / File / FYI / Junk label from rules | Labels only unsure mail, up to 8 mails a request |
 | `summaries` (off by default) | The extracted fact or first sentence | A one-line summary |
-| `auto_drafts` (off by default) | You start drafts yourself | A reply is prepared for new mail that needs one |
+| `auto_drafts` (off by default) | You start drafts yourself | A reply is prepared for new mail that needs one (two more calls a mail) |
 | `learning` | Style notes from your edits by rules | Also a batched pass over short pieces of your edits |
 | `translation` | Not translated | Non-English mail shown translated under the original |
 
@@ -34,6 +44,7 @@ alone. A model of your own is not counted.
 
 - Local: give the server's address and model id. `mailforge llm-check` says whether the server
   answers and serves that model.
+- A local server that asks for a key: Settings > Keys, or `mailforge keys set model:local`.
 - Hosted and platform: the key is kept in the OS keyring (entries `llm/api` and `llm/platform`),
   or in the environment variable named by `key_env`. It is never written to `config.toml` and
   never shown again on the page. A hosted or platform choice can only be saved after the Test

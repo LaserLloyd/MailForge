@@ -30,6 +30,7 @@ DEFAULTS: dict[str, int] = {
     "day_file_move": 100,
     "day_drafts": 20,
     "day_exports": 5,
+    "day_notes": 50,
 }
 
 #: Day bucket -> (ops counted, count items (message ids) instead of calls).
@@ -40,6 +41,7 @@ DAY_BUCKETS: dict[str, tuple[frozenset[str], bool]] = {
     "day_file_move": (frozenset({"file", "move"}), True),
     "day_drafts": (frozenset({"propose", "revise", "reply", "compose"}), False),
     "day_exports": (frozenset({"export-taxes"}), False),
+    "day_notes": (frozenset({"note-add"}), False),
 }
 
 BAD_KEY_PER_ID_PER_MIN = 10

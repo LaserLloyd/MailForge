@@ -26,7 +26,7 @@ from ..bridge_cli import BridgeInputError
 from . import store as astore
 from .capabilities import Capability
 from .keys import KeyRefused, presented_key_id, verify_key
-from .limits import LIMITER, RateLimited, bucket_for, day_used, effective
+from .limits import DAY_BUCKETS, LIMITER, RateLimited, bucket_for, day_used, effective
 from .undo import UndoFailed
 from .ops import (
     IMPLICIT, OPS, Ctx, OpConflict, OpInputError, draft_in_mailbox, ids_of, message_in_mailbox,
@@ -209,7 +209,7 @@ def call(
     bucket = bucket_for(spec.name)
     if bucket is not None:
         used, oldest = day_used(store, agent_id, bucket)
-        wanted = max(1, len(ids)) if bucket not in ("day_drafts", "day_exports") else 1
+        wanted = max(1, len(ids)) if DAY_BUCKETS[bucket][1] else 1
         if used + wanted > limits[bucket]:
             refuse(GateError(429, "rate_limited",
                              f"daily limit {bucket} reached ({used} of {limits[bucket]} in 24 h)",

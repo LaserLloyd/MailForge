@@ -338,7 +338,11 @@ FEATURES: list[tuple[str, str, str, str]] = [
     ("summaries", "ai-summaries", "One-line summaries",
      "A short line for each mail. On a hosted service every summary costs a little."),
     ("auto_drafts", "ai-auto-drafts", "Prepare reply drafts ahead of time",
-     "Only for mail that needs a reply. A draft is never sent without you."),
+     "Only for mail that needs a reply. A draft is never sent without you. Off: a draft is written when you "
+     "ask for one."),
+    ("hosted_unscreened", "ai-hosted-unscreened", "Let a hosted service read all ordinary mail",
+     "Off: it only gets mail the screening recognised as about your site. On: also the rest that is not held. "
+     "Has no effect with a local model."),
     ("learning", "ai-learning", "Learn from the replies you edit",
      "Notes about your wording are stored on this computer."),
     ("translation", "ai-translate", "Translate mail that is not in English",
@@ -410,9 +414,9 @@ def _advanced(ctx: Ctx, ai: Any) -> None:
                            on_save=setter(llm, "context_length", int))
             if tr is not None:
                 kit.switch_row("Also translate mail held for review",
-                               "Held mail stays withheld from every AI that can act. Turn this off to keep it "
-                               "away from all AI.", id="ai-translate-held", value=bool(tr.include_held),
-                               on_change=setter(tr, "include_held", bool))
+                               "Off: held mail reaches no model at all. On: your own local model may translate it "
+                               "for you, never a hosted one.", id="ai-translate-held", value=bool(tr.held_mail),
+                               on_change=setter(tr, "held_mail", bool))
                 kit.switch_row("Translate on the local server only",
                                "Never send mail text to a provider for translation.",
                                id="ai-translate-local", value=bool(tr.local_only),

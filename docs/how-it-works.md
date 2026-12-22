@@ -16,8 +16,8 @@ new mail (IMAP IDLE)
   → plan freeze (policy + symbolic facts only — never raw content)
   → classify (typed category)
   → retrieve context (site-scoped: style guides, context docs, Knowledge library)
-  → draft reply (recipient bound to the thread)
-  → output guardrails (PII / secrets / URLs / toxicity / cross-thread / policy)
+  → draft reply, when prepared drafts are on (recipient bound to the thread)
+  → output guardrails (PII / secrets / URLs / toxicity / policy)
        PASS → PENDING  →  you Approve/Edit/Reject in the UI  →  SMTP send
        FAIL → BLOCKED  →  you are notified, nothing is sendable
   (LLM server down? → DEFERRED_NO_LLM, resumes automatically — no mail is lost)

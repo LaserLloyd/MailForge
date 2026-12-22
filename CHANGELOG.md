@@ -3,14 +3,34 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
-## Unreleased
+## 0.12.0 — 2026-12-23
 
-- **Security.** An agent with only the `tag` permission could run script in the owner's page through a tag's reason text. A recipient field could show one address in the Send confirm and send to another. Mail text could carry chat control tokens to a local model server, and a few kilobytes of crafted text could stall mail collection for minutes. All fixed; `docs/REVIEW-20261222.md` has the full list.
-- **Collecting mail.** A message that cannot be parsed no longer blocks the mailbox or vanishes: it is stored with what could be read, held for review. Attachments over a cap, odd charsets and broken headers cost only the part that is broken.
-- **Sending.** A send whose result is unknown is recorded as unknown and never repeated without a warning; a draft cut off by a crash waits for you again; nothing is sent when it cannot be recorded first.
-- **Deleting and moving on the server** is refused while a renumbered folder has not been matched again. A second delete starts a new holding period.
-- **Asking first.** Releasing quarantined mail, teaching the spam filter, discarding a draft and deleting a saved draft or template now ask. Undo refuses, with a reason, when the mail changed since.
-- **Tests.** An adversarial set of 52 attacks and 17 harmless look-alikes runs through the real ingest and drafting with a model that obeys the attacker (`tests/fixtures/adversarial/`).
+**Security: update from 0.11.0.**
+
+- **An agent with only the `tag` permission could run script in the owner's page**, through the reason text of a tag, and so act as the owner. Text from outside is no longer built into element properties anywhere, and a test checks that.
+- **Mail goes to exactly the addresses the Send confirm shows.** A recipient field such as `x@one.example <y@two.example>` showed one address and went to the other; `a@…; b@…` showed two and went to one. An address with invisible characters is refused.
+- **A send whose result is unknown is never called "Not sent".** When the connection drops after the text was handed over, or MailForge stops mid-send, the result is recorded as unknown and the next Send warns first. A mail the server accepted is never offered again, whatever state its draft is in. Nothing is sent when it cannot be recorded first.
+- **Mail text stays data in every prompt.** Chat control tokens and look-alikes of the data markers are removed before a request leaves, and links a model invents are blocked.
+
+**Which mail a model reads**
+
+- **Mail held for review reaches no model.** Translating it was on by default, against the documentation. The new switch is `translation.held_mail`, off; the old `include_held` is ignored.
+- **Prepared drafts obey their switch**, "Prepare reply drafts ahead of time", which is off by default and was ignored until now. If you want them, switch it on.
+- **A hosted service or platform only gets arriving mail the screening recognised as about your site.** The rest of the ordinary mail goes there only with the new switch "Let a hosted service read all ordinary mail". A local model is not affected.
+
+**Keys**
+
+- The key of a local model server can be saved, tested and removed under Settings > Keys (`mailforge keys set model:local`). An environment variable still wins. A changed model key is used at once.
+- Test no longer accepts a wrong key from a service that shows its model list to anyone: it sends one made-up word to the model, and says so when a key could not be confirmed.
+
+**Everything else**
+
+- **Collecting mail.** A message that cannot be parsed no longer blocks the mailbox or vanishes: it is stored with what could be read, held for review. A few kilobytes of crafted text no longer stall collection.
+- **Deleting and moving on the server** is refused when the folder was renumbered. A second delete starts a new holding period.
+- **Asking first.** Releasing quarantined mail, teaching the spam filter, discarding a draft and deleting a saved draft or template ask. Undo refuses, with a reason, when the mail changed since.
+- The Send confirm lists "Nothing copied from someone else's emails" only when it could compare. The audit log no longer holds the subject of mail you write, and `audit-verify` notices rows removed from its end. Agents may add 50 notes a day.
+- Reply scrolls to the editor. Backups work on Windows.
+- **Tests.** 52 attacks and 17 harmless look-alikes run through the real ingest and drafting with a model that obeys the attacker (`tests/fixtures/adversarial/`).
 
 ## 0.11.0 — 2026-12-23
 

@@ -527,7 +527,7 @@ def _arrival_store(tmp_path, n, backend="hosted", cap=300):
     mails = [(f"arr{i}", f"a{i}@company.example", "A", f"Arrival {i}", "Checking in.", 0, [], 0) for i in range(n)]
     store, ids = build_store(tmp_path / "arr.db", mails)
     s = Settings(imap_accounts=[])
-    s.ai = AiSettings(backend=backend, features={"arrival_daily_cap": cap})
+    s.ai = AiSettings(backend=backend, features={"arrival_daily_cap": cap, "auto_drafts": True, "hosted_unscreened": True})
     s.ai.local.base_url = "http://127.0.0.1:1/v1"
     s.ai.local.model = "m"
     return store, ids, s
