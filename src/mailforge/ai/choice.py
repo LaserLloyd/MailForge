@@ -124,21 +124,36 @@ def key_source(typed: str) -> KeyFor:
     return key_for
 
 
-def key_for_other_host(settings: Any, ai: AiSettings) -> str:
-    """The host of the chosen service when the stored key was saved for another one ("" = the
-    same, or none was chosen before). A key goes to its own service only."""
+def wrong_key(settings: Any, ai: AiSettings, typed: str = "") -> str:
+    """Why the key at hand must not go to the chosen server ("" = it may): it was saved for
+    another one. A key goes to its own service only."""
+    import os
     from urllib.parse import urlsplit
 
+    from ..llm.bridge import SHARED_API_KEY_ENV
+    from ..secrets import credential_state
     from .registry import hosted_preset
 
-    def base(a: AiSettings) -> str:
-        url = hosted_preset(a)[0] if ai.backend == "hosted" else a.platform.base_url
+    def host(a: AiSettings) -> str:
+        url = {"hosted": lambda: hosted_preset(a)[0], "platform": lambda: a.platform.base_url,
+               "local": lambda: a.local.base_url}[ai.backend]()
         return (urlsplit(url.strip()).hostname or "").lower()
 
-    if ai.backend not in REMOTE_LEVELS:
+    if ai.backend == "none":
         return ""
-    before, now = base(effective_ai(settings)), base(ai)
-    return now if before and before != now else ""
+    before, now = host(effective_ai(settings)), host(ai)
+    if not before or before == now:
+        return ""
+    if ai.backend == "local":
+        names = (ai.local.key_env, SHARED_API_KEY_ENV)
+        if any((os.environ.get(n) or "").strip() for n in names if n) or credential_state("llm", "local") != "present":
+            return ""
+        return f"the saved key belongs to {before}: remove it under Settings, Keys first, then change the address"
+    env = ai.hosted.key_env if ai.backend == "hosted" else ai.platform.key_env
+    if env and (os.environ.get(env) or "").strip():
+        return (f"the key in the environment variable {env} belongs to {before} and would be used for {now}: "
+                "remove the variable where the service's environment is set, restart, then enter the new key here")
+    return "" if typed.strip() else f"enter the key for {now}: the saved one belongs to {before}"
 
 
 def backend_for(ai: AiSettings, typed_key: str = "") -> Any:

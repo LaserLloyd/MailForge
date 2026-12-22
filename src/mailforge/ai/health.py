@@ -17,6 +17,7 @@ _lock = threading.Lock()
 _last_ok: float = 0.0
 _last_fail: float = 0.0
 _last_reason: str = ""
+_service_down: bool = False
 
 
 def note_ok() -> None:
@@ -25,11 +26,14 @@ def note_ok() -> None:
         _last_ok = time.monotonic()
 
 
-def note_failure(reason: str = "") -> None:
-    global _last_fail, _last_reason
+def note_failure(reason: str = "", *, service: bool = True) -> None:
+    """``service=False``: the server answered, but with nothing usable for this one request. That
+    says something about the mail in it, not about the server."""
+    global _last_fail, _last_reason, _service_down
     with _lock:
         _last_fail = time.monotonic()
         _last_reason = reason
+        _service_down = service
 
 
 def reset() -> None:
@@ -47,10 +51,10 @@ def unavailable(now: float | None = None) -> bool:
         return _last_fail > _last_ok and (t - _last_fail) < STALE_AFTER_S
 
 
-def failed_within(seconds: float) -> bool:
-    """True when the newest outcome is a failure less than ``seconds`` old."""
+def service_failed(seconds: float = STALE_AFTER_S) -> bool:
+    """True when the newest outcome is the server itself failing, less than ``seconds`` ago."""
     with _lock:
-        return _last_fail > _last_ok and time.monotonic() - _last_fail < seconds
+        return _service_down and _last_fail > _last_ok and time.monotonic() - _last_fail < seconds
 
 
 def last_reason() -> str:

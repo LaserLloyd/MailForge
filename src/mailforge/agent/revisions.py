@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..ai.registry import hosted_may_read
 from ..security import run_output_guardrails
 from ..security.inbound_screening import ai_may_read, sender_domain
+from ..triage.needs_ai import is_remote
 from . import worker
 
 
@@ -55,6 +57,10 @@ async def revise_draft(
         raise ValueError(
             "source message is withheld by inbound screening — mark it content-related first"
         )
+    if source is not None and is_remote(settings) and not hosted_may_read(settings, source["screening_status"]):
+        raise ValueError(
+            "the model is a hosted service and the owner did not open ordinary mail to it (Settings, AI)"
+        )
     if draft["state"] not in _REVISABLE:
         raise ValueError(
             f"draft state {draft['state']} is immutable"
@@ -82,6 +88,7 @@ async def revise_draft(
         site_id=site_id,
         reference_only=True,
     )
+    allowed = source is None or hosted_may_read(settings, source["screening_status"])
     proposed = await worker.revise_reply(
         bridge,
         draft["subject"] or "",
@@ -91,6 +98,7 @@ async def revise_draft(
         draft["recipient"],
         site_id=site_id,
         site_rule=getattr(settings, "site_guidance", lambda _s: None)(site_id),
+        heavy=allowed or not getattr(bridge, "heavy_leaves_machine", False),
     )
     body = (proposed.body or "").strip()
     if not body:

@@ -20,6 +20,7 @@ import asyncio
 import logging
 import os
 import queue
+import random
 import threading
 
 from .agent.graph import AgentGraph
@@ -220,15 +221,17 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
             if bridge is None or not await asyncio.to_thread(bridge.is_up):
                 return
             # A hosted service that just failed gets ten minutes, not a call a minute.
-            if bridge.use_cloud and health.failed_within(HOSTED_RETRY_S):
+            if bridge.use_cloud and health.service_failed(HOSTED_RETRY_S):
                 return
             failed = 0
-            for d in store.deferred_drafts():
+            waiting = list(store.deferred_drafts())
+            random.shuffle(waiting)  # a pass may end early: nobody waits behind the same mails each time
+            for d in waiting:
                 try:
                     await graph.process_message(d["message_id"])
                 except Exception as e:
                     log.error("Resume of deferred draft %s failed: %s", d["id"], e)
-                failed = failed + 1 if health.failed_within(HOSTED_RETRY_S) else 0
+                failed = failed + 1 if health.service_failed(HOSTED_RETRY_S) else 0
                 if bridge.use_cloud and failed >= 3:
                     return  # it is the service, not one mail
 

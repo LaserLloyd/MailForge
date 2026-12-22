@@ -216,9 +216,9 @@ def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
             cand = ch.candidate(settings, c)
             if level == "hosted" and not (typed.strip() or _key_stored(cand, "hosted")):
                 raise ValueError("enter the provider's key")
-            other = "" if typed.strip() else ch.key_for_other_host(settings, cand)
-            if other:
-                raise ValueError(f"enter the key for {other}: the saved one belongs to another service")
+            why = ch.wrong_key(settings, cand, typed)
+            if why:
+                raise ValueError(why)
             backend = ch.backend_for(cand, typed) if level != "none" else None
         except ValueError as exc:
             kit.say(res, f"Not saved: {kit.reason_of(exc)}" if holder.get("saving") else kit.reason_of(exc), False)

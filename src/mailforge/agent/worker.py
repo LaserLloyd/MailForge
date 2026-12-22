@@ -113,6 +113,7 @@ async def revise_reply(
     recipient: str,
     site_id: str = "",
     site_rule: str | None = None,
+    heavy: bool = True,
 ) -> ProposedDraft:
     """Revise a stored draft from explicit human feedback; still no tools/send."""
     system = load("system_worker")
@@ -131,7 +132,7 @@ async def revise_reply(
         [{"role": "system", "content": system}, {"role": "user", "content": user}],
         json_schema_for(ProposedDraft),
         schema_name="revised_draft",
-        heavy=True,
+        heavy=heavy,
     )
     return coerce(raw, ProposedDraft)
 

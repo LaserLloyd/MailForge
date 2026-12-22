@@ -541,16 +541,18 @@ class IMAPListener:
         row under a UID the server cannot have issued, so nothing can act on another mail
         by mistake."""
         on_server: dict[int, str] = {}
+        who: dict[int, tuple[str, str]] = {}
         uids = sorted(int(u) for u in mailbox.uids())
         for start in range(0, len(uids), FETCH_CHUNK):
             chunk = [str(u) for u in uids[start : start + FETCH_CHUNK]]
             for msg in mailbox.fetch(AND(uid=chunk), mark_seen=False, headers_only=True, bulk=True):
-                ident = SafeMessage(msg).message_id or ""
                 if msg.uid:
-                    on_server[int(msg.uid)] = ident
+                    seen = SafeMessage(msg)
+                    on_server[int(msg.uid)] = seen.message_id or ""
+                    who[int(msg.uid)] = (seen.from_, _received_at(seen.date))
         if len(on_server) < len(uids):
             raise RuntimeError(f"the server listed {len(uids)} messages and returned {len(on_server)}")
-        known = self.store.renumber_folder(self._account_id, folder, on_server)
+        known = self.store.renumber_folder(self._account_id, folder, on_server, who)
         unknown = [u for u in sorted(on_server) if u not in known]
         # Mail older than what we ever collected stays uncollected, as on a first connect.
         floor = min(known) if known else (unknown[-BACKFILL_COUNT:] or [0])[0]

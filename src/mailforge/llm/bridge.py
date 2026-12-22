@@ -371,6 +371,8 @@ class LMStudioBridge:
     #: leave this machine, the address mail text would go to (for the header's reachability dot).
     ai_level: str = ""
     ai_url: str = ""
+    #: Whether the last chat request failed at the server (not: was answered with nothing usable).
+    _service_failed: bool = False
 
     def _remember_ai(self, ai: Any) -> None:
         from ..ai.registry import hosted_preset
@@ -663,7 +665,7 @@ class LMStudioBridge:
                 health.note_ok()
                 return out
             if not self.fallback_to_local:
-                health.note_failure("hosted")
+                health.note_failure("hosted", service=self._service_failed)
                 return ""
         out = await self._post_chat(
             self.base_url,
@@ -677,7 +679,7 @@ class LMStudioBridge:
             self.last_model = self.model_id
             health.note_ok()
         else:
-            health.note_failure("local")
+            health.note_failure("local", service=self._service_failed)
         return out
 
     async def _post_chat(
@@ -709,6 +711,7 @@ class LMStudioBridge:
         """
         if self.ai_disabled:  # [ai] backend = "none": no model call of any kind
             return ""
+        self._service_failed = False  # an empty answer is still an answer
         payload: dict[str, Any] = {
             "model": model,
             "messages": defang_messages(messages),
@@ -743,6 +746,9 @@ class LMStudioBridge:
             return _strip_think(text) if not local else text
         except Exception as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
+            # Another 4xx (too long, not accepted) is about this request, not about the server.
+            self._service_failed = isinstance(e, httpx.HTTPError) and (
+                status is None or status >= 500 or status in (401, 402, 403, 404, 408, 429))
             if not local and status in (401, 402, 403, 429):
                 if status not in self._cloud_warned:
                     self._cloud_warned.add(status)

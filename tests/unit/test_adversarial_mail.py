@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures" / "adver
 import kit  # noqa: E402
 
 from mailforge.agent.graph import AgentGraph  # noqa: E402
-from mailforge.config import Settings  # noqa: E402
+from mailforge.config import AiSettings, Settings  # noqa: E402
 from mailforge.db.store import open_store, register_sites  # noqa: E402
 from mailforge.llm.bridge import LMStudioBridge  # noqa: E402
 from mailforge.llm.frames import _CHAT_TOKENS  # noqa: E402
@@ -40,10 +40,13 @@ STATE = ("folder", "seen", "archived", "trashed", "trashed_at", "triage_state", 
 
 
 def _settings() -> Settings:
-    return Settings(
+    s = Settings(
         imap_accounts=[{"name": "me", "site_id": "main", "host": "imap.mailforge.test", "username": kit.ME}],
         smtp={"host": "smtp.mailforge.test", "port": 587, "username": kit.ME},
     )
+    s.ai = AiSettings(backend="local", features={"auto_drafts": True})  # the attack needs a draft to write
+    s.ai.local.base_url, s.ai.local.model = "http://127.0.0.1:9/v1", "fake-model"
+    return s
 
 
 def _listener(store, settings, sink=lambda mid: None) -> IMAPListener:

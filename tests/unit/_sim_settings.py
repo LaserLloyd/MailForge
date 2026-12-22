@@ -188,7 +188,7 @@ async def test_ai_pane_no_ai_locks_the_model_features(tmp_path):
         feature_ids = {f"{cid}-c" for _k, cid, _l, _h in ai_pane.FEATURES}
         switches = [e for e in els if e.tag == "input" and e._props.get("role") == "switch"
                     and e._props.get("id") in feature_ids]
-        assert len(switches) == 6 and all(sw._props.get("disabled") for sw in switches)
+        assert len(switches) == len(ai_pane.FEATURES) and all(sw._props.get("disabled") for sw in switches)
         assert not [e for e in els if e.tag == "input" and e._props.get("type") == "password"]  # nothing to key
         assert not any(e._props.get("id") == "ai-test" for e in els)
     store.close()

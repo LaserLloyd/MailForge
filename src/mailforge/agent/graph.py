@@ -189,7 +189,7 @@ class AgentGraph:
     def _count_down(so_far: dict[str, int]) -> dict[str, int]:
         """No answer at all (plan spent, rate limit, timeout) is the service's trouble, not
         this mail's: counted apart, with a far higher limit."""
-        return {**so_far, "down_attempts": so_far["down_attempts"] + 1} if health.unavailable() else so_far
+        return {**so_far, "down_attempts": so_far["down_attempts"] + 1} if health.service_failed() else so_far
 
     def _style_block(self, message_id: int, recipient: str) -> str:
         """Learned style notes for this recipient, framed as data ("" when learning is off)."""
@@ -387,7 +387,7 @@ class AgentGraph:
             recipient = self._bind_recipient(msg, thread_id) or (msg["from_addr"] or "")
             so_far = self._attempts(message_id)
             so_far = self._count_down(so_far)
-            attempts = so_far["classify_attempts"] + (0 if health.unavailable() else 1)
+            attempts = so_far["classify_attempts"] + (0 if health.service_failed() else 1)
             if attempts >= MAX_CLASSIFY_ATTEMPTS or so_far["down_attempts"] >= MAX_DOWN_ATTEMPTS:
                 log.error(
                     "Classification failed %d times for message %s — leaving it for a human.",
@@ -489,7 +489,7 @@ class AgentGraph:
             # enqueue an empty PENDING draft.
             so_far = self._attempts(message_id)
             so_far = self._count_down(so_far)
-            attempts = so_far["draft_attempts"] + (0 if health.unavailable() else 1)
+            attempts = so_far["draft_attempts"] + (0 if health.service_failed() else 1)
             if attempts >= MAX_DRAFT_ATTEMPTS or so_far["down_attempts"] >= MAX_DOWN_ATTEMPTS:
                 log.error("No usable draft after %d tries for message %s — leaving it for a human.",
                           attempts, message_id)

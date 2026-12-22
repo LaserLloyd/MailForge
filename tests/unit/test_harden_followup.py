@@ -4,6 +4,7 @@ model reads mail that nobody switched on, and only form mail is private after a 
 from __future__ import annotations
 
 import asyncio
+import json
 import smtplib
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -220,14 +221,22 @@ def test_a_local_server_that_checks_no_key_never_vouches_for_one(key_store, sett
     assert {m for m, _b in net.seen} == {"GET"}  # no model is loaded for a test
 
 
-def test_a_saved_key_is_never_tried_on_another_service(settings):
+def test_a_saved_key_is_never_tried_on_another_service(settings, ring, monkeypatch):
     from mailforge.ai import choice
 
     settings.ai = _hosted()
     same, other = _hosted(), _hosted()
     same.hosted.model, other.hosted.base_url = "another", "https://api.elsewhere.example/v1"
-    assert choice.key_for_other_host(settings, same) == ""
-    assert choice.key_for_other_host(settings, other) == "api.elsewhere.example"
+    assert choice.wrong_key(settings, same) == ""
+    assert "enter the key for api.elsewhere.example" in choice.wrong_key(settings, other)
+    assert choice.wrong_key(settings, other, "typed") == ""
+    monkeypatch.setenv("MAILFORGE_CLOUD_API_KEY", "old")  # would win over the typed one
+    assert "MAILFORGE_CLOUD_API_KEY" in choice.wrong_key(settings, other, "typed")
+    settings.ai = AiSettings(backend="local", local={"base_url": "http://one.example:1/v1"})
+    moved = AiSettings(backend="local", local={"base_url": "http://two.example:1/v1"})
+    assert choice.wrong_key(settings, moved) == ""  # no key, nothing to protect
+    ring[("llm", "local")] = KEY
+    assert "one.example" in choice.wrong_key(settings, moved)
 
 
 # ------------------------------------------------------------------ what a model may read
@@ -332,6 +341,38 @@ def test_an_outage_of_the_service_does_not_give_up_on_the_mail(store, monkeypatc
         health.reset()
 
 
+@pytest.mark.parametrize("reply, counts", [
+    (lambda: httpx.Response(200, json={"choices": [{"message": {"content": ""}}]}), True),
+    (lambda: httpx.Response(400, json={}), True),
+    (lambda: httpx.Response(429, json={}), False), (lambda: httpx.Response(503, json={}), False)])
+def test_only_the_servers_own_failure_is_an_outage(store, monkeypatch, reply, counts):
+    from mailforge.ai import health
+    from mailforge.llm import bridge as B
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(B.httpx, "AsyncClient",
+                        lambda **kw: client(transport=httpx.MockTransport(lambda _r: reply()), **kw))
+    s, mid = model_settings(), _put(store)
+    bridge = LMStudioBridge.from_settings(s)
+    monkeypatch.setattr(bridge, "is_up", lambda: True)
+    try:
+        asyncio.run(AgentGraph(store, s, bridge).process_message(mid))
+        flags = json.loads(store.latest_draft_for_message(mid)["guardrail_flags"])
+        assert (flags["classify_attempts"], flags["down_attempts"]) == ((1, 0) if counts else (0, 1))
+    finally:
+        health.reset()
+
+
+def test_an_agent_cannot_have_ordinary_mail_rewritten_by_a_hosted_model(store):
+    from mailforge.agent.revisions import revise_draft
+
+    s = model_settings()
+    s.ai.backend = "hosted"
+    did = _reply(store)
+    with pytest.raises(ValueError, match="hosted"):
+        asyncio.run(revise_draft(store, s, None, did, "shorter", site_id="main", revised_by="bot"))
+
+
 def test_held_mail_reaches_no_model_until_switched_on_even_with_an_old_config(store, model):
     old = TranslationSettings.model_validate({"enabled": True, "include_held": True})  # 0.11 wrote its default out
     assert old.held_mail is False
@@ -404,8 +445,14 @@ def test_a_reused_message_id_does_not_take_over_the_stored_mail(store):
     _reply(store)
     acc, first = store.conn.execute("SELECT account_id, id FROM messages").fetchone()
     # the folder was renumbered; 51 is the stored mail, 90 a later one with the same id
-    assert store.renumber_folder(acc, "INBOX", {51: "<q@example.test>", 90: "<q@example.test>"}) == {51}
+    row, ident = store.get_message(first), "<q@example.test>"
+    mine, theirs = (row["from_addr"], row["received_at"]), ("mallory@example.test", "2026-12-20T00:00:00+00:00")
+    server = {5: ident, 51: ident, 90: ident}  # 5: an old copy that was never collected
+    assert store.renumber_folder(acc, "INBOX", server, {5: theirs, 51: mine, 90: theirs}) == {51}
     assert store.get_message(first)["uid"] == 51
+    # nothing tells them apart: not matched, so no delete or move can hit the wrong mail
+    assert store.renumber_folder(acc, "INBOX", server) == set()
+    assert store.get_message(first)["uid"] >= store.GONE_UID_BASE
 
 
 def test_only_form_mail_is_private_when_ordinary_mail_comes_with_it(tmp_path, monkeypatch):

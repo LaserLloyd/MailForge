@@ -218,7 +218,7 @@ def test_platform_key_comes_from_the_environment_then_the_keyring(monkeypatch):
 
     import mailforge.secrets as sec
 
-    monkeypatch.setattr(sec, "get_secret", lambda kind, acct: (seen.update(k=(kind, acct)) or _S()))
+    monkeypatch.setattr(sec, "get_secret", lambda kind, acct, **_kw: (seen.update(k=(kind, acct)) or _S()))
     assert providers.resolve_platform_key("S7B_PLATFORM_KEY") == "ring-key" and seen["k"] == ("llm", "platform")
 
 

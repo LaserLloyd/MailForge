@@ -131,7 +131,7 @@ def test_simulated_mailbox_reports_and_honours_refresh():
         deadline = time.monotonic() + 2
         while registry.get("test-sim").checks < 1 and time.monotonic() < deadline:
             time.sleep(0.02)
-        before = registry.seqs()
+        before = {"test-sim": registry.seqs()["test-sim"]}  # other tests leave mailboxes behind
         assert registry.request_refresh("test-sim") == 1
         assert registry.wait_for_check(before, timeout=3.0) is True
         st = registry.get("test-sim")

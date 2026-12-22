@@ -265,7 +265,7 @@ def _drive_dialog(monkeypatch, clicks, *, flight_key=None, gap=0.02, recheck=0.1
     async def transmit(_over):
         calls["transmit"] += 1
         await asyncio.sleep(0.05)
-        return None
+        return 1  # the outbox record
 
     async def main():
         task = asyncio.ensure_future(presend.confirm(

@@ -688,9 +688,13 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             (int(account_id), folder, max(0, int(last_uid)), _now(), int(uidvalidity)))
         self.conn.commit()
 
-    def renumber_folder(self, account_id: int, folder: str, on_server: dict[int, str]) -> set[int]:
+    def renumber_folder(self, account_id: int, folder: str, on_server: dict[int, str],
+                        who: dict[int, tuple[str, str]] | None = None) -> set[int]:
         """Point the stored rows of ``folder`` at the server's new UIDs, by Message-ID.
-        ``on_server`` = {new uid: Message-ID}. All or nothing. Returns the matched new UIDs."""
+        ``on_server`` = {new uid: Message-ID}; ``who`` = {new uid: (sender, received_at)}, which
+        tells mails with one Message-ID apart (a sender can reuse somebody's). A row that stays
+        ambiguous is not matched: collecting a mail twice is harmless, acting on the wrong one is
+        not. All or nothing. Returns the matched new UIDs."""
         def ident(value: Any) -> str:  # older rows hold a long id as it came: folded
             return "".join(str(value or "").split())
 
@@ -700,13 +704,11 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 by_ident.setdefault(ident(on_server[uid]), []).append(uid)
         # Of two copies with one Message-ID the live one gets the live number.
         rows = self.conn.execute(
-            "SELECT id, message_id FROM messages WHERE account_id=? AND folder=? "
+            "SELECT id, message_id, from_addr, received_at FROM messages WHERE account_id=? AND folder=? "
             "ORDER BY (purged_at IS NOT NULL), trashed, uid DESC",
             (int(account_id), folder)).fetchall()
-        # More copies on the server than here: the extra ones came later and were not collected
-        # yet (somebody may have reused the id), so the stored rows get the oldest numbers.
         held = Counter(ident(r["message_id"]) for r in rows)
-        by_ident = {k: uids[:held[k]] for k, uids in by_ident.items() if held[k]}
+        copies = {k: len(uids) for k, uids in by_ident.items()}
         matched: set[int] = set()
         try:
             # Two steps: a new UID may still be another row's old one (UNIQUE).
@@ -719,12 +721,22 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 "AND status='pending' AND message_id IS NOT NULL",
                 (self.GONE_UID_BASE, int(account_id), folder))
             for r in rows:
-                free = by_ident.get(ident(r["message_id"]))
+                key = ident(r["message_id"])
+                free = by_ident.get(key)
                 if not free:
                     continue
-                # Rows come newest first, so the newest number: the order is what tells two
-                # mails with one Message-ID apart (a sender can reuse somebody's).
-                uid = free.pop()
+                if copies[key] == held[key] == 1:
+                    uid = free.pop()
+                else:
+                    me = (str(r["from_addr"] or ""), str(r["received_at"] or ""))
+                    same = [u for u in free if (who or {}).get(u) == me]
+                    if same:
+                        uid = same[-1]
+                    elif copies[key] == held[key]:
+                        uid = free[-1]  # as many there as here: rows come newest first, so the newest
+                    else:
+                        continue
+                    free.remove(uid)
                 self.conn.execute("UPDATE messages SET uid=? WHERE id=?", (uid, int(r["id"])))
                 self.conn.execute(
                     "UPDATE server_moves SET from_uid=? WHERE message_id=? AND from_folder=? "
