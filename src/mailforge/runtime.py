@@ -31,6 +31,9 @@ from .security.logging_filter import install_redaction
 
 log = logging.getLogger(__name__)
 DEFERRED_RETRY_INTERVAL_S = 60
+#: How long one wait for new mail lasts. A thread blocked in ``Queue.get`` for good
+#: would keep a stopping service from ending.
+QUEUE_WAIT_S = 1.0
 
 
 def _make_bridge(settings):
@@ -248,7 +251,9 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
             log.exception("Startup triage recovery failed; continuing with live mail")
         while not stop_event.is_set():
             try:
-                mid = await loop.run_in_executor(None, work_q.get)
+                mid = await loop.run_in_executor(None, work_q.get, True, QUEUE_WAIT_S)
+            except queue.Empty:
+                continue
             except Exception:
                 break
             if mid is None:
@@ -406,19 +411,26 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         # Headless: own event loop.
         _start_background()
         try:
+            async def _alone(job) -> None:
+                # One helper that dies must not take the mail listeners with it.
+                try:
+                    await job()
+                except Exception:  # noqa: BLE001
+                    log.exception("Background job %s stopped", job.__name__)
+
             async def _headless() -> None:
-                await asyncio.gather(
-                    _consumer(),
-                    _deferred_resumer(),
-                    _refresh_bot_knowledge(),
-                    _retention_sweep(),
-                    _daily_snapshot(),
-                    _private_scan(),
-                    _translator(),
-                    _mover(),
-                    _tagger(),
-                    _needs(),
-                )
+                await asyncio.gather(*(_alone(job) for job in (
+                    _consumer,
+                    _deferred_resumer,
+                    _refresh_bot_knowledge,
+                    _retention_sweep,
+                    _daily_snapshot,
+                    _private_scan,
+                    _translator,
+                    _mover,
+                    _tagger,
+                    _needs,
+                )))
 
             asyncio.run(_headless())
         except KeyboardInterrupt:

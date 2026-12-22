@@ -68,7 +68,7 @@ def parse_authentication_results(value: str) -> dict[str, Any]:
     facts: dict[str, Any] = {}
     if not value:
         return facts
-    serv = value.split(";", 1)[0].strip().split()[0] if value.strip() else ""
+    serv = (value.split(";", 1)[0].split() or [""])[0]
     serv_domain = _domain(serv)
     if serv_domain:
         facts["auth_serv"] = serv_domain

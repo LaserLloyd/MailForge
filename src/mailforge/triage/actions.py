@@ -93,10 +93,16 @@ def apply(store: Any, action: str, message_ids: Iterable[int], *, role: str = ""
             store.record_screening_feedback(mid, "CONTENT", learn_similar=True,
                                             note="quick pick")
         store.conn.execute(
-            f"UPDATE messages SET trashed=0, archived=0 WHERE id IN ({','.join('?' * n)})", ids)
+            f"UPDATE messages SET trashed=0, trashed_at=NULL, trashed_by=NULL, archived=0 "
+            f"WHERE id IN ({','.join('?' * n)})", ids)
         store.set_triage_state(ids, "later")
         msg = f"{n} back in the inbox"
     elif action == "delete":
+        # A date left from an earlier stay in Trash (Not spam, Save and Restore do
+        # not all clear it) must not count: the holding period starts now.
+        store.conn.execute(
+            f"UPDATE messages SET trashed_at=NULL, trashed_by=NULL WHERE trashed=0 "
+            f"AND id IN ({','.join('?' * n)})", ids)
         store.set_messages_trashed(ids, True)
         msg = f"{n} moved to Trash"
     elif action == "file":

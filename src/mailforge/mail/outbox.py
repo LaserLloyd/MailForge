@@ -9,12 +9,14 @@ produce the same durable evidence:
   1. a ``sent_messages`` row is opened BEFORE the socket, outcome ``UNKNOWN``;
   2. SMTP runs;
   3. the row is stamped ``SENT`` (with the Message-ID) or ``FAILED`` (with the
-     error) — and the exception is re-raised unchanged, so every existing
+     error), or stays ``UNKNOWN`` when the connection died after the text was
+     handed over — and the exception is re-raised unchanged, so every existing
      caller's failure handling still works;
   4. on success only, a copy is appended to the mailbox's IMAP Sent folder,
      best effort, recorded on the same row.
 
-A row still reading ``UNKNOWN`` means the process died between (1) and (3).
+A row still reading ``UNKNOWN`` means the process died between (1) and (3), or
+the server never answered.
 That is a real state and the Outbox shows it as one — it is never rendered as
 sent.
 
@@ -98,7 +100,8 @@ def transmit_and_record(
     except Exception as e:
         if record_id:
             try:
-                store.finish_send_record(record_id, "FAILED", error_text=str(e))
+                outcome = "UNKNOWN" if smtp_sender.outcome_unknown(e) else "FAILED"
+                store.finish_send_record(record_id, outcome, error_text=str(e))
             except Exception:  # noqa: BLE001
                 log.exception("could not record send failure")
         raise
@@ -107,7 +110,11 @@ def transmit_and_record(
     raw = getattr(result, "raw", b"") or b""
     if record_id:
         try:
-            store.finish_send_record(record_id, "SENT", smtp_message_id=message_id or None)
+            refused = ", ".join(getattr(result, "refused", ()) or ())
+            store.finish_send_record(
+                record_id, "SENT", smtp_message_id=message_id or None,
+                error_text=f"The mail server refused these recipients: {refused}" if refused else None,
+            )
         except Exception:  # noqa: BLE001
             log.exception("could not record send success")
 

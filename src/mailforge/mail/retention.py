@@ -110,11 +110,17 @@ def _server_delete(
         if row["header_message_id"]:
             expected.setdefault(name, {})[mid] = str(row["header_message_id"])
     for name, targets in by_account.items():
+        account_id = store.account_id(name)
+        validity = {
+            f: v for f in targets if account_id is not None
+            and (v := store.mailbox_uidvalidity(account_id, f)) is not None
+        }
         outcome = delete_uids(
             accounts[name],  # type: ignore[arg-type]
             targets,
             mode=mode,
             expected_ids=expected.get(name, {}),
+            **({"uidvalidity": validity} if validity else {}),
         )
         report.modes.add(outcome.mode)
         if outcome.deleted_ids:
@@ -162,9 +168,10 @@ def purge_now(store: Store, settings: Settings, message_ids: list[int]) -> Purge
 
     _server_delete(store, settings, message_ids, report)
 
-    paths = store.attachment_paths(message_ids)
+    # Files first: the purge drops the rows that say where they are, so a crash
+    # in between would leave them on disk for good.
+    report.files_removed = _remove_files(store.attachment_paths(message_ids))
     report.purged = store.purge_messages(message_ids)
-    report.files_removed = _remove_files(paths)
     log.info(
         "Purged %d/%d message(s); server deleted=%d failed=%d",
         report.purged, report.requested, report.server_deleted, report.server_failed,

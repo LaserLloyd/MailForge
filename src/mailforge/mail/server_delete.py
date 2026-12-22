@@ -16,6 +16,8 @@ the ONLY place that removes provider mail, and it is deliberately narrow:
 * before touching a UID it re-reads that message's ``Message-ID`` and skips
   any UID that now holds a different message (a mailbox rebuild can reassign
   UIDs), so a stale locator can never delete someone else's mail;
+* it checks the folder's UIDVALIDITY against the one recorded at ingest: after a
+  reset every stored UID names some other message;
 * a per-account failure is returned, never raised — one unreachable mailbox
   must not stop the others, and the caller records the error against the
   messages so the UI can say "deleted locally, not yet at the provider".
@@ -32,7 +34,8 @@ from imap_tools.errors import ImapToolsError
 from imap_tools.utils import encode_folder
 
 from ..config import IMAPAccount
-from .imap_listener import _login, open_mailbox
+from .imap_listener import _login, folder_uidvalidity, open_mailbox
+from .safe_parse import clean
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +61,9 @@ NO_TRASH_ERROR = (
 
 #: Must equal ``Store.UID_MISMATCH_ERROR``: rows recorded with it are not retried.
 UID_MISMATCH_ERROR = "uid no longer matches the stored message"
+#: Both start with UID_MISMATCH_ERROR: trying again cannot help either.
+UIDVALIDITY_ERROR = UID_MISMATCH_ERROR + ": the mail server renumbered the folder"
+NO_ID_ERROR = UID_MISMATCH_ERROR + " for certain: it has no Message-ID to check"
 
 
 class DeleteRefused(RuntimeError):
@@ -102,7 +108,8 @@ def find_trash_folder(mailbox: MailBox) -> str | None:
 
 
 def _norm_msgid(value: object) -> str:
-    return "".join(str(value or "").split()).strip("<>").lower()
+    # clean(): stored ids went through it, so the server's copy must too.
+    return "".join(clean(value).split()).strip("<>").lower()
 
 
 def _check(result: tuple, what: str) -> None:
@@ -179,6 +186,7 @@ def delete_uids(
     *,
     mode: str = "trash",
     expected_ids: dict[int, str] | None = None,
+    uidvalidity: dict[str, int] | None = None,
 ) -> DeleteOutcome:
     """Remove ``{folder: [(message_id, uid), ...]}`` from one account's mailbox.
 
@@ -186,7 +194,10 @@ def delete_uids(
     through untouched so the caller can record exactly which local rows the
     provider actually accepted. ``expected_ids`` maps a local message id to the
     ``Message-ID`` header stored at ingest; a UID whose current message has a
-    different header is left alone and reported as failed.
+    different header is left alone and reported as failed. ``uidvalidity`` maps a
+    folder to the value recorded at ingest; a folder that has another one now is
+    left alone entirely, and a message without a Message-ID (when
+    ``expected_ids`` is given) is only touched where the value was confirmed.
     """
     outcome = DeleteOutcome(account=account.name, mode=mode)
     expected = dict(expected_ids or {})
@@ -217,6 +228,21 @@ def delete_uids(
                 ids = [mid for mid, _uid in pairs]
                 try:
                     mailbox.folder.set(folder)
+                    known = (uidvalidity or {}).get(folder)
+                    current = folder_uidvalidity(mailbox, folder) if known is not None else None
+                    if current is not None and current != known:
+                        log.error("Provider delete on '%s'/%s refused: UIDVALIDITY changed.",
+                                  account.name, folder)
+                        _fail(ids, UIDVALIDITY_ERROR)
+                        continue
+                    if expected_ids is not None and current is None:
+                        unsure = [mid for mid in ids if not expected.get(mid)]
+                        if unsure:
+                            _fail(unsure, NO_ID_ERROR)
+                            pairs = [p for p in pairs if p[0] not in unsure]
+                            ids = [mid for mid, _uid in pairs]
+                            if not pairs:
+                                continue
                     keep, gone, mismatched = _verify_targets(mailbox, list(pairs), expected)
                     # Nothing at that UID any more (another client deleted it):
                     # the provider copy is already gone.

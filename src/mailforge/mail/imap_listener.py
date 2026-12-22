@@ -42,6 +42,7 @@ from ..paths import data_dir
 from ..secrets import get_imap_secret, store_locked
 from . import header_facts, normalize, sanitize, seen_sync
 from .problems import LOCKED, MISSING, explain
+from .safe_parse import SafeMessage, TolerantMailMessage, clean
 from .sync_state import SyncRegistry
 from .sync_state import registry as default_registry
 
@@ -61,26 +62,38 @@ SOCKET_TIMEOUT_S = 30        # every blocking IMAP op (login/select/fetch/NOOP/
 #                              DONE) gives up after this instead of hanging the
 #                              listener forever on a half-open NAT/VPN socket.
 #                              IDLE itself polls with select() and is unaffected.
+FETCH_BULK = 10              # messages held in memory at once: a few hundred
+#                              25 MB mails in one FETCH would exhaust it.
 FETCH_CHUNK = 200            # max UIDs per SEARCH/FETCH during catch-up — one
 #                              giant command fails on most servers and would then
 #                              fail identically on every retry.
 MAX_INGEST_ATTEMPTS = 3      # a UID that fails this many times in a row is
-#                              skipped (logged at ERROR) so it cannot pin the
-#                              cursor forever.
+#                              stored as a stub held for review (logged at
+#                              ERROR) so it cannot pin the cursor forever.
+MAX_SKIPPED_ROWS = 50        # attachments over the cap that still get a row each
+MAX_CLOCK_SKEW = timedelta(days=1)  # a Date further ahead than this is not believed
 SEEN_ADOPT_EVERY_S = 300     # how often the server's \\Seen flags are re-read.
 BACKFILL_COUNT = 50          # most-recent existing messages pulled once on first
 #                              connect so the Mail page isn't empty. Idempotent
 #                              (UNIQUE account,folder,uid); these messages enter
 #                              the normal autonomous draft workflow.
 SENT_FOLDER_CANDIDATES = ("Sent", "Sent Items", "Sent Mail", "[Gmail]/Sent Mail", "INBOX.Sent")
+UNREADABLE_NOTICE = (
+    "MailForge could not read this message. It is still on the mail server: open it in "
+    "another mail program if you were expecting it."
+)
 _RE_SUBJECT_PREFIX = re.compile(r"^\s*(re|fwd|fw|aw|wg)\s*:\s*", re.IGNORECASE)
 
 
 def _safe_attachment_name(name: str) -> str:
     """Path-traversal-safe display/storage basename for an attachment."""
     base = Path((name or "attachment").replace("\\", "/")).name
-    stem = re.sub(r"[^A-Za-z0-9._ -]+", "_", base).strip(" .")
-    return (stem or "attachment")[:150]
+    stem = re.sub(r"[^A-Za-z0-9._ -]+", "_", base).strip(" .") or "attachment"
+    if len(stem) > 150:  # keep the extension: it is what says how the file opens
+        root, ext = os.path.splitext(stem)
+        ext = ext if len(ext) <= 12 else ""
+        stem = root[: 150 - len(ext)].rstrip(" .") + ext
+    return stem
 
 
 def _received_at(date: datetime | None) -> str:
@@ -90,14 +103,21 @@ def _received_at(date: datetime | None) -> str:
     ``Date:`` header and may return naive datetimes; a 1900 row sorts to the
     bottom of every list and is the first thing cut by the startup
     ``unprocessed`` sweep. Fall back to "now" and store everything in UTC so
-    the TEXT column sorts as instants.
+    the TEXT column sorts as instants. The sender writes this header: a date
+    in the future (which would pin the mail to the top of every list) or one
+    that does not fit a datetime in UTC also becomes "now".
     """
+    now = datetime.now(timezone.utc)
     dt = date
     if dt is None or dt.year < 1990:
-        dt = datetime.now(timezone.utc)
-    elif dt.tzinfo is None:
+        return now.isoformat()
+    if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat()
+    try:
+        dt = dt.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return now.isoformat()
+    return (now if dt > now + MAX_CLOCK_SKEW else dt).isoformat()
 
 
 # --------------------------------------------------------------------------- #
@@ -106,7 +126,8 @@ def _received_at(date: datetime | None) -> str:
 def _parse_msgid_list(value: str | None) -> list[str]:
     if not value:
         return []
-    return re.findall(r"<[^>]+>", value)
+    # No "<" inside: a header of a million "<" would otherwise cost n*n steps.
+    return re.findall(r"<[^<>]+>", value)
 
 
 def _unsubscribe_target(value: str | None) -> str:
@@ -174,7 +195,10 @@ def tls_context() -> ssl.SSLContext:
 
 def open_mailbox(host: str, port: int, timeout: float | None = SOCKET_TIMEOUT_S) -> MailBox:
     """``MailBox`` over verified TLS (see :func:`tls_context`)."""
-    return MailBox(host, port, timeout=timeout, ssl_context=tls_context())
+    mailbox = MailBox(host, port, timeout=timeout, ssl_context=tls_context())
+    # One message that cannot be parsed must not fail the whole fetch.
+    mailbox.email_message_class = TolerantMailMessage
+    return mailbox
 
 
 def refresh_capabilities(mailbox: MailBox) -> tuple[str, ...]:
@@ -245,7 +269,9 @@ def bootstrap_allowlist(account: IMAPAccount, store: Store) -> int:
             return 0
         mailbox.folder.set(sent)
         seen: set[str] = set()
-        for msg in mailbox.fetch(AND(date_gte=since), headers_only=True, mark_seen=False):
+        for raw_msg in mailbox.fetch(AND(date_gte=since), headers_only=True, mark_seen=False,
+                                     bulk=FETCH_CHUNK):
+            msg = SafeMessage(raw_msg)
             for addr in (*msg.to, *msg.cc):
                 a = addr.strip().lower()
                 if a and a not in seen:
@@ -598,6 +624,11 @@ class IMAPListener:
             targets = [u for u in server_uids if u > cursor]
             if initial and not stored_uids:
                 targets = targets[-BACKFILL_COUNT:]
+            if targets:
+                # Pin the start now. Without a cursor the next pass would start
+                # from the highest UID stored, silently passing over any message
+                # of this range that failed.
+                self.store.set_mailbox_cursor(self._account_id, folder, targets[0] - 1)
         else:
             # Only ask the server for UIDs past the cursor; "SEARCH ALL" on
             # every 30 s cycle scales with mailbox size for no reason.
@@ -613,7 +644,7 @@ class IMAPListener:
             criteria = AND(uid=[str(u) for u in chunk])
             complete = True
             failures = self.__dict__.setdefault("_ingest_failures", {})
-            for msg in mailbox.fetch(criteria, mark_seen=False, bulk=True):
+            for msg in mailbox.fetch(criteria, mark_seen=False, bulk=FETCH_BULK):
                 try:
                     if self._ingest_one(msg, folder, notify=True):
                         inserted += 1
@@ -631,10 +662,12 @@ class IMAPListener:
                         # chunk every 30 s forever, starving later mail.
                         log.exception(
                             "Giving up on UID %s on '%s' after %d failed ingest attempts; "
-                            "skipping it so later mail is not blocked.",
+                            "storing a stub so later mail is not blocked.",
                             msg.uid, self.account.name, failures[key],
                         )
                         failures.pop(key, None)
+                        if self._store_stub(msg, folder):
+                            inserted += 1
                         continue
                     complete = False
                     log.exception("Failed to ingest UID %s on '%s'", msg.uid, self.account.name)
@@ -657,29 +690,25 @@ class IMAPListener:
         ``notify=False`` is available to callers which need persistence without
         drafting. Returns True when a new row was inserted, False on duplicate.
         """
+        msg = SafeMessage(msg)
         hdr = msg.headers  # lowercase keys, values are tuples
-
-        def _h(name: str) -> str | None:
-            vals = hdr.get(name)
-            return vals[0] if vals else None
-
-        message_id = _h("message-id")
+        message_id = msg.message_id
         try:
             facts = header_facts.extract_header_facts(hdr)
         except Exception:  # noqa: BLE001 — facts only sharpen screening
             log.warning("Header fact extraction failed for UID %s", msg.uid, exc_info=True)
             facts = {}
-        in_reply_to = _h("in-reply-to")
-        references = _h("references")
-        # Unfold the subject: folded headers arrive with embedded CRLF +
-        # whitespace which breaks single-line UI rendering and search.
-        subject = " ".join((msg.subject or "").split())
+        in_reply_to = msg.header("in-reply-to")
+        references = msg.header("references")
+        subject = msg.subject
         thread_id = compute_thread_id(message_id, in_reply_to, references, subject)
 
         # §4.1 prefer text/plain, else sanitize HTML → text.
-        body = sanitize.prefer_plain(msg.text, msg.html)
-        is_html = not (msg.text and msg.text.strip())
-        norm = normalize.normalize_email(body if not is_html else msg.html, is_html=is_html)
+        is_html = not msg.text.strip()
+        body = msg.html if is_html else sanitize.prefer_plain(msg.text, None)
+        norm = normalize.normalize_email(body, is_html=is_html)
+        if msg.unparsed:
+            norm.text = UNREADABLE_NOTICE
 
         received_at = _received_at(msg.date)
 
@@ -694,9 +723,8 @@ class IMAPListener:
 
                 # Subject and display name reach agents too (bridge metadata),
                 # so an injection payload there must be scored as well.
-                from_name = msg.from_values.name if msg.from_values else ""
-                scored = "\n".join(p for p in (subject, from_name, norm.text or "") if p)
-                risk = float(score_injection(scored))
+                scored = "\n".join(p for p in (subject, msg.from_name, norm.text or "") if p)
+                risk = float(score_injection(normalize.squeeze(scored)))
                 if risk >= float(self.security.quarantine_threshold):
                     quarantined = 1
                     quarantine_reason = f"ingest injection score {risk:.2f}"
@@ -712,8 +740,8 @@ class IMAPListener:
         try:
             screening = assess_inbound(
                 mode=self.screening_mode,
-                from_addr=msg.from_ or "",
-                from_name=(msg.from_values.name if msg.from_values else "") or "",
+                from_addr=msg.from_,
+                from_name=msg.from_name,
                 headers=facts,
                 category_rules=self.category_rules,
                 site_id=self.account.site_id,
@@ -736,12 +764,20 @@ class IMAPListener:
             screening = ScreeningResult(
                 "POTENTIAL_ISSUE", f"screening failed ({type(e).__name__}); held for review"
             )
+        if msg.unparsed:
+            screening = ScreeningResult(
+                "POTENTIAL_ISSUE", "the message structure could not be read; held for review"
+            )
 
         # A message MailForge itself is moving into this folder (restore, undo
         # of a filing) is the same mail, not new mail: point the stored row at
         # its new UID instead of ingesting a duplicate.
         if msg.uid and message_id:
             moved = self.store.find_moved_row(self._account_id, folder, message_id)
+            if moved is None:  # rows stored before ids were unfolded hold the raw header
+                raw_id = (hdr.get("message-id") or (None,))[0]
+                if isinstance(raw_id, str) and raw_id != message_id:
+                    moved = self.store.find_moved_row(self._account_id, folder, clean(raw_id))
             if moved is not None:
                 self.store.relocate_message(moved, folder, int(msg.uid))
                 return False
@@ -754,9 +790,10 @@ class IMAPListener:
             private_why = privacy.decide(
                 self.store, self.settings, mailbox=self.account.name, from_addr=msg.from_ or "",
                 to_addrs=",".join((*msg.to, *msg.cc)), subject=subject,
-                texts=(norm.text, msg.html, msg.text, msg.from_values.name if msg.from_values else "",
-                       *(str(getattr(a, "filename", "") or "") for a in msg.attachments or ())),
+                texts=(norm.text, msg.html, msg.text, msg.from_name, *msg.attachment_names),
                 headers=hdr, thread_id=thread_id)
+            if msg.unparsed and not private_why:
+                private_why = "check failed"  # its text could not be read: unsure means private
         except sqlite3.OperationalError:
             raise  # the store is busy: the mail is fetched again, never stored unmarked
         except Exception:  # noqa: BLE001 - fail closed: unsure means private
@@ -772,7 +809,7 @@ class IMAPListener:
             message_id=message_id,
             thread_id=thread_id,
             from_addr=msg.from_,
-            from_name=(msg.from_values.name if msg.from_values else None),
+            from_name=msg.from_name or None,
             to_addrs=",".join(msg.to),
             cc_addrs=",".join(msg.cc),
             subject=subject,
@@ -792,7 +829,7 @@ class IMAPListener:
         )
         if message_pk is not None and not private_why:
             privacy.settle(self.store, message_pk, known_before)
-        if message_pk is not None and "\\Seen" in (getattr(msg, "flags", None) or ()):
+        if message_pk is not None and "\\Seen" in msg.flags:
             # Already read on the server (another client): show it read here.
             try:
                 self.store.adopt_server_seen(self._account_id, folder, [int(msg.uid)])
@@ -805,6 +842,8 @@ class IMAPListener:
             if notify and msg.uid:
                 try:
                     existing = self.store.message_pk_for_uid(self._account_id, folder, int(msg.uid))
+                    if existing is not None:
+                        self._complete_interrupted(msg, existing, norm.links)
                     if existing is not None and self.store.message_needs_processing(existing):
                         log.info("Re-queuing stored-but-untriaged message %d", existing)
                         self._finish_ingest(existing, True)
@@ -840,9 +879,21 @@ class IMAPListener:
                 message_pk, screening.status, screening.reason,
             )
 
+        self._store_extras(msg, message_pk, norm.links)
+
+        # No header text here: a Message-ID is the sender's to choose.
+        log.info(
+            "Ingested '%s' uid=%s msg=%d links=%d notify=%s",
+            self.account.name, msg.uid, message_pk, len(norm.links), notify,
+        )
+        return self._finish_ingest(message_pk, notify)
+
+    def _store_extras(self, msg: SafeMessage, message_pk: int, links: list) -> None:
+        """Everything that belongs to a stored message row: links, attachment
+        files, tags and the search index. Best effort, step by step."""
         try:
-            if norm.links:
-                self.store.add_links(message_pk, norm.links)
+            if links:
+                self.store.add_links(message_pk, links)
         except Exception:  # noqa: BLE001 — link rows are secondary; the message must still triage
             log.exception("Link persistence failed for msg %d", message_pk)
 
@@ -852,7 +903,7 @@ class IMAPListener:
             log.exception("Attachment persistence failed for msg %d", message_pk)
 
         try:
-            unsubscribe = _unsubscribe_target(_h("list-unsubscribe"))
+            unsubscribe = _unsubscribe_target(msg.header("list-unsubscribe"))
             if unsubscribe:
                 self.store.conn.execute(
                     "UPDATE messages SET unsubscribe=? WHERE id=?", (unsubscribe, message_pk)
@@ -861,11 +912,43 @@ class IMAPListener:
         except Exception:  # noqa: BLE001 — tags and search are extras; mail is stored
             log.exception("Triage indexing failed for msg %d", message_pk)
 
-        log.info(
-            "Ingested '%s' uid=%s msg=%d thread=%s links=%d notify=%s",
-            self.account.name, msg.uid, message_pk, thread_id, len(norm.links), notify,
-        )
-        return self._finish_ingest(message_pk, notify)
+    def _complete_interrupted(self, msg: SafeMessage, message_pk: int, links: list) -> None:
+        """Finish a message whose first ingest died right after its row was
+        written (process killed): its links, attachments, tags and search entry
+        are missing. ``state_at`` is set by the last of those steps."""
+        row = self.store.get_message(message_pk)
+        if row is None or row["state_at"] is not None or row["purged_at"] is not None:
+            return
+        log.warning("Completing the interrupted ingest of message %d", message_pk)
+        for table in ("message_links", "attachments"):
+            self.store.conn.execute(f"DELETE FROM {table} WHERE message_id=?", (message_pk,))
+        self.store.conn.commit()
+        self._store_extras(msg, message_pk, links)
+
+    def _store_stub(self, raw_msg, folder: str) -> bool:
+        """Keep a visible trace of a message that could not be ingested: a row
+        held for review that says so. Never raises."""
+        try:
+            msg = SafeMessage(raw_msg)
+            message_pk = self.store.insert_message(
+                account_id=self._account_id, folder=folder, uid=int(msg.uid),
+                message_id=msg.message_id,
+                thread_id=f"unreadable:{self._account_id}:{folder}:{msg.uid}",
+                from_addr=msg.from_, from_name=msg.from_name or None,
+                to_addrs="", cc_addrs="", subject=msg.subject or "(message could not be read)",
+                received_at=_received_at(msg.date), raw_html=None,
+                sanitized_text=UNREADABLE_NOTICE, has_attachments=0, link_count=0,
+                screening_status="POTENTIAL_ISSUE",
+                screening_reason="the message could not be read; held for review",
+                owner_private=1, private_rule="check failed",  # unsure means private
+            )
+            if message_pk is None:
+                return False
+            self.store.on_ingested(message_pk)
+            return True
+        except Exception:  # noqa: BLE001 — the cursor must move on whatever happens here
+            log.exception("Could not store a stub for UID %s", getattr(raw_msg, "uid", "?"))
+            return False
 
     def _save_attachments(self, msg, message_pk: int) -> None:
         """Persist attachment files to disk (size-capped, 0600, sanitized
@@ -878,31 +961,49 @@ class IMAPListener:
         max_count = int(self.security.attachment_max_count)
         root = data_dir() / "attachments" / str(int(message_pk))
         for index, att in enumerate(attachments):
-            name = _safe_attachment_name(getattr(att, "filename", "") or f"part-{index + 1}")
-            payload = getattr(att, "payload", b"") or b""
-            content_type = getattr(att, "content_type", None)
-            if index >= max_count:
+            if index >= max_count + MAX_SKIPPED_ROWS:
                 self.store.add_attachment(
-                    message_pk, name, content_type, len(payload), None,
+                    message_pk, f"{len(attachments) - index} more", None, 0, None,
                     skipped_reason=f"over per-message cap ({max_count})",
                 )
-                continue
-            if len(payload) > max_bytes:
+                break
+            name = f"part-{index + 1}"
+            content_type = None
+            try:
+                content_type = clean(getattr(att, "content_type", None)) or None
+                name = _safe_attachment_name(clean(getattr(att, "filename", "")) or name)
+                if index >= max_count:
+                    # Not decoded: a part past the cap must cost nothing, so its
+                    # size is not known either.
+                    self.store.add_attachment(
+                        message_pk, name, content_type, 0, None,
+                        skipped_reason=f"over per-message cap ({max_count})",
+                    )
+                    continue
+                payload = getattr(att, "payload", b"") or b""
+                if len(payload) > max_bytes:
+                    self.store.add_attachment(
+                        message_pk, name, content_type, len(payload), None,
+                        skipped_reason=f"over size cap ({max_bytes} bytes)",
+                    )
+                    continue
+                root.mkdir(parents=True, exist_ok=True)
+                os.chmod(root, stat.S_IRWXU)
+                target = root / f"{index + 1:02d}_{name}"
+                with open(target, "wb") as fh:
+                    fh.write(payload)
+                os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
                 self.store.add_attachment(
-                    message_pk, name, content_type, len(payload), None,
-                    skipped_reason=f"over size cap ({max_bytes} bytes)",
+                    message_pk, name, content_type, len(payload), str(target),
+                    sha256=hashlib.sha256(payload).hexdigest(),
                 )
-                continue
-            root.mkdir(parents=True, exist_ok=True)
-            os.chmod(root, stat.S_IRWXU)
-            target = root / f"{index + 1:02d}_{name}"
-            with open(target, "wb") as fh:
-                fh.write(payload)
-            os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
-            self.store.add_attachment(
-                message_pk, name, content_type, len(payload), str(target),
-                sha256=hashlib.sha256(payload).hexdigest(),
-            )
+            except Exception as e:  # noqa: BLE001 — one bad part must not cost the others
+                log.warning("Attachment %d of msg %d could not be saved: %s",
+                            index + 1, message_pk, type(e).__name__)
+                self.store.add_attachment(
+                    message_pk, name, content_type, 0, None,
+                    skipped_reason=f"could not be read or saved ({type(e).__name__})",
+                )
 
     def _finish_ingest(self, message_pk: int, notify: bool) -> bool:
         if notify:

@@ -30,6 +30,8 @@ import lxml.html
 from lxml import etree
 from lxml_html_clean import Cleaner
 
+from .normalize import replace_md_links
+
 # --------------------------------------------------------------------------- #
 # Shared helpers
 # --------------------------------------------------------------------------- #
@@ -52,7 +54,6 @@ _BOILERPLATE = re.compile(
     r"|メールが正しく表示されない(?:場合)?(?:は)?.*"
     r")\W*$"
 )
-_MD_LINK = re.compile(r"\[([^\]]*)\]\((?:[^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _LINK_TOKEN = re.compile(r"\[link_\d+\]")
 _BARE_URL = re.compile(r"(?:https?://|mailto:)\S+")
 
@@ -80,6 +81,15 @@ _HIDDEN_STYLE = re.compile(
 _CLICKABLE = ("http://", "https://", "mailto:")
 
 
+#: HTML beyond this is not parsed (a mail that large is not one to read here).
+MAX_HTML_CHARS = 5_000_000
+
+
+def _unlink(text: str) -> str:
+    """Markdown links reduced to their text."""
+    return replace_md_links(text, lambda label, _url: label)
+
+
 def clean_inline(text: str) -> str:
     """Drop invisible padding characters and fold every kind of space."""
     return _SPACES.sub(" ", _INVISIBLE.sub("", text or ""))
@@ -88,16 +98,57 @@ def clean_inline(text: str) -> str:
 def _parse(html: str):
     if isinstance(html, bytes):
         html = html.decode("utf-8", errors="replace")
-    html = str(html or "")
+    html = str(html or "")[:MAX_HTML_CHARS]
     if not html.strip():
         return None
     try:
-        return lxml.html.document_fromstring(html)
+        parser = lxml.html.HTMLParser()
+        doc = lxml.html.document_fromstring(html, parser=parser)
+        last = parser.error_log.last_error
+        if last is not None and "depth" in (last.message or "").lower():
+            # libxml2 stops at 256 nested elements and drops everything after:
+            # the mail would look empty. Show its text instead.
+            return _text_only(html)
+        return doc
     except (etree.ParserError, ValueError):
         try:
             return lxml.html.fragment_fromstring(html, create_parent="div")
         except (etree.ParserError, ValueError):
             return None
+
+
+class _TextTarget:
+    """lxml parser target that keeps the text and builds no tree, so nesting
+    depth costs nothing."""
+
+    def __init__(self) -> None:
+        self.parts: list[str] = []
+        self.dropping: str | None = None
+
+    def start(self, tag: str, _attrs) -> None:
+        if self.dropping is None and tag in ("script", "style", "title"):
+            self.dropping = tag
+        elif tag in _BLOCK_TAGS or tag == "br":
+            self.parts.append("\n")
+
+    def end(self, tag: str) -> None:
+        if tag == self.dropping:
+            self.dropping = None
+
+    def data(self, text: str) -> None:
+        if self.dropping is None:
+            self.parts.append(text)
+
+    def close(self) -> str:
+        return "".join(self.parts)
+
+
+def _text_only(html: str):
+    """A flat ``<pre>`` document holding the text of too deeply nested HTML."""
+    text = etree.fromstring(html, etree.HTMLParser(target=_TextTarget(), huge_tree=True))
+    doc = lxml.html.Element("div")
+    etree.SubElement(doc, "pre").text = tidy_text(text)
+    return doc
 
 
 def _is_hidden(el) -> bool:
@@ -308,7 +359,7 @@ def tidy_text(text: str) -> str:
             if not (line.startswith("|") and "-" in line and prev.startswith("|")
                     and not _SCAFFOLD_LINE.match(prev)):
                 line = ""
-        elif _BOILERPLATE.match(_MD_LINK.sub(r"\1", line)):
+        elif _BOILERPLATE.match(_unlink(line)):
             line = ""
         if not line:
             blank += 1
@@ -347,7 +398,7 @@ def preview(text: str | None, n: int = 140) -> str:
     picked: list[str] = []
     table_lines: list[str] = []
     for raw in tidy_text(text or "").split("\n"):
-        line = _MD_LINK.sub(r"\1", raw)
+        line = _unlink(raw)
         line = _LINK_TOKEN.sub("", line)
         line = _BARE_URL.sub("", line)
         if line.count("|") >= 2:
@@ -402,15 +453,38 @@ _DISPLAY_CLEANER = Cleaner(
 )
 #: Anything in CSS that can fetch, run code or escape the frame.
 _CSS_DANGER = re.compile(
-    r"(?is)@import[^;]*;?|@font-face\s*\{[^}]*\}|url\s*\([^)]*\)|expression\s*\(|"
-    r"behavior\s*:|-moz-binding\s*:|javascript\s*:|vbscript\s*:|position\s*:\s*fixed|"
-    r"</?\s*style"
+    r"(?is)@import[^;]*;?|@font-face\s*\{[^}]*\}?|url\s*\([^)]*\)?|image-set\s*\(|"
+    r"expression\s*\(|behavior\s*:|-moz-binding\s*:|javascript\s*:|vbscript\s*:|"
+    r"position\s*:\s*fixed"
 )
+#: ``<`` that could open or close a tag. A ``<style>`` element's text is written
+#: out unescaped, so one left here would end it and start live markup.
+_CSS_TAG = re.compile(r"<(?![\s=])")
+_CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|(.))", re.S)
 _TRACKER_DIM = re.compile(r"(?i)(?:^|[;\s])(?:width|height)\s*:\s*[01](?:px)?\b")
 
 
+def _css_unescape(m: re.Match[str]) -> str:
+    code = int(m.group(1), 16) if m.group(1) else 0
+    return m.group(2) or (chr(code) if 0 < code < 0x110000 else "")
+
+
 def scrub_css(css: str) -> str:
-    return _CSS_DANGER.sub("", css or "")
+    css = css or ""
+    for _ in range(5):
+        # Removing one match can join the text around it into another.
+        out = _CSS_DANGER.sub("", css)
+        if out == css:
+            break
+        css = out
+    else:
+        return ""
+    plain = _CSS_ESCAPE.sub(_css_unescape, css) if "\\" in css else css
+    if "/*" in plain:
+        plain = re.sub(r"/\*.*?(?:\*/|$)", "", plain, flags=re.S)
+    if plain is not css and _CSS_DANGER.search(plain):
+        return ""  # hidden behind an escape or a comment: none of it is wanted
+    return _CSS_TAG.sub("", css)
 
 
 def _is_tracker(img) -> bool:
@@ -423,7 +497,8 @@ def _is_tracker(img) -> bool:
 
 def _host(url: str) -> str:
     try:
-        return (urlsplit(url).hostname or "").lower()
+        # A browser reads "\\" as "/", so "https://evil\\@good/" goes to evil.
+        return (urlsplit(url.replace("\\", "/")).hostname or "").lower()
     except ValueError:
         return ""
 
@@ -472,6 +547,12 @@ def sanitize_display_html(
             el.set("style", scrub_css(style))
         if el.get("background") is not None:
             del el.attrib["background"]
+        # <area>, <source> and friends: only a link and a picture, both checked
+        # below, may point anywhere.
+        if tag != "a":
+            el.attrib.pop("href", None)
+        if tag != "img":
+            el.attrib.pop("src", None)
         if tag == "img":
             src = (el.get("src") or "").strip()
             low = src.lower()
@@ -510,6 +591,8 @@ def sanitize_display_html(
                 if host:
                     label = etree.SubElement(el, "span")
                     label.set("class", "mf-dest")
+                    # Inline and important: the mail's own CSS cannot hide it.
+                    label.set("style", _DEST_STYLE)
                     label.text = f" ({host})"
             else:
                 el.set("class", ((el.get("class") or "") + " mf-inert").strip())
@@ -522,6 +605,13 @@ def sanitize_display_html(
         etree.tostring(child, method="html", encoding="unicode") for child in root
     )
     return inner, blocked
+
+
+_DEST_STYLE = (
+    "display:inline!important;visibility:visible!important;opacity:1!important;"
+    "position:static!important;font-size:11px!important;color:#6b6b70!important;"
+    "background:#fff!important;text-indent:0!important;letter-spacing:normal!important"
+)
 
 
 #: The frame's own policy: nothing may load or run except inline styles and,

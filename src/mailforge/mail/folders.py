@@ -23,10 +23,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from imap_tools import AND, MailBox
+from imap_tools import AND, Header, MailBox
 from imap_tools.utils import encode_folder
 
-from .imap_listener import _login, open_mailbox
+from .imap_listener import FETCH_BULK, _login, folder_uidvalidity, open_mailbox
+from .safe_parse import SafeMessage, clean_message_id
 from .server_delete import IMAP_ERRORS, _capabilities, _check, _norm_msgid, find_trash_folder
 
 log = logging.getLogger(__name__)
@@ -251,13 +252,37 @@ def parse_copyuid(data: Iterable[Any]) -> dict[int, int]:
     return mapping
 
 
-def verify_uid(mailbox: MailBox, uid: int, message_id_header: str | None) -> bool:
-    """True when ``uid`` in the selected folder still holds that message."""
+def verify_uid(mailbox: MailBox, uid: int, message_id_header: str | None,
+               *, confirmed: bool = False) -> bool:
+    """True when ``uid`` in the selected folder still holds that message. A
+    message without a Message-ID cannot be checked: that is a no, unless the
+    caller has ``confirmed`` that the folder's UIDs still mean the same."""
     want = _norm_msgid(message_id_header)
+    if not want and not confirmed:
+        return False
     for msg in mailbox.fetch(AND(uid=[str(uid)]), headers_only=True, mark_seen=False, bulk=True):
         vals = (msg.headers or {}).get("message-id") or ("",)
         return not want or _norm_msgid(vals[0]) == want
     return False
+
+
+def _uidvalidity_state(store: Any, mailbox: MailBox, account_id: int, folder: str) -> bool | None:
+    """Whether the selected folder still has the UIDVALIDITY recorded at ingest;
+    None when it was never recorded or the server does not say."""
+    known = store.mailbox_uidvalidity(account_id, folder)
+    current = folder_uidvalidity(mailbox, folder) if known is not None else None
+    return None if current is None else current == known
+
+
+def _landed(mailbox: MailBox, folder: str, message_id_header: str | None) -> int | None:
+    """The UID of the one message with that Message-ID in ``folder``, else None."""
+    want = clean_message_id(message_id_header)
+    if not want:
+        return None
+    mailbox.folder.set(folder)
+    uids = list(mailbox.uids(AND(header=Header("Message-ID", want))))[-50:]
+    found = [int(u) for u in uids if verify_uid(mailbox, int(u), want)]
+    return found[0] if len(found) == 1 else None
 
 
 def move_uid(mailbox: MailBox, uid: int, destination: str) -> int | None:
@@ -305,8 +330,21 @@ def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
                     try:
                         dest = role_folder(mailbox, str(mv["to_role"]), settings)
                         mailbox.folder.set(str(mv["from_folder"]))
-                        if not verify_uid(mailbox, int(mv["from_uid"]), mv["message_id_header"]):
-                            raise MoveRefused("message is no longer at that UID")
+                        same = _uidvalidity_state(store, mailbox, account_id, str(mv["from_folder"]))
+                        if same is False:
+                            raise MoveRefused("the mail server renumbered the folder")
+                        if not verify_uid(mailbox, int(mv["from_uid"]), mv["message_id_header"],
+                                          confirmed=bool(same)):
+                            # An earlier try may have moved it without us hearing the
+                            # answer (timeout, crash): then it is done, not failed.
+                            tried = int(mv["attempts"] or 0) > 0 or mv["claimed_at"] is not None
+                            uid = _landed(mailbox, dest, mv["message_id_header"]) if tried else None
+                            if uid is None:
+                                raise MoveRefused("message is no longer at that UID")
+                            store.record_server_move(int(mv["id"]), ok=True, to_folder=dest,
+                                                     new_uid=uid)
+                            stats["done"] += 1
+                            continue
                         if mv["message_id"] is not None:
                             store.conn.execute(
                                 "UPDATE messages SET move_target=? WHERE id=?",
@@ -449,18 +487,24 @@ def _tag_parsed(msg: Any) -> Any:
     from .normalize import normalize_email
     from .sanitize import prefer_plain
 
+    msg = msg if isinstance(msg, SafeMessage) else SafeMessage(msg)
     body = prefer_plain(msg.text, msg.html)
     text = normalize_email(body, is_html=False).text
     try:
         facts = extract_header_facts(msg.headers)
     except Exception:  # noqa: BLE001
         facts = {}
-    names = [str(getattr(a, "filename", "") or "") for a in (msg.attachments or [])]
+    names = []
+    for a in msg.attachments:
+        try:
+            names.append(str(getattr(a, "filename", "") or ""))
+        except Exception:  # noqa: BLE001 — undecodable name
+            continue
     return tag_message(
-        subject=" ".join((msg.subject or "").split()),
+        subject=msg.subject,
         text=text,
-        from_addr=msg.from_ or "",
-        from_name=(msg.from_values.name if msg.from_values else "") or "",
+        from_addr=msg.from_,
+        from_name=msg.from_name,
         attachments=names,
         header_meta=facts,
     )
@@ -499,11 +543,12 @@ def scan_trash(store: Any, account: Any, *, opener: Callable[[Any], Any] | None 
             dates: list[str] = []
             for i in range(0, len(uids), chunk):
                 part = [str(u) for u in uids[i : i + chunk]]
-                for msg in mailbox.fetch(AND(uid=part), mark_seen=False, bulk=True):
+                for raw_msg in mailbox.fetch(AND(uid=part), mark_seen=False, bulk=FETCH_BULK):
+                    msg = SafeMessage(raw_msg)
                     when = msg.date.isoformat() if isinstance(msg.date, _dt) and msg.date.year > 1971 else ""
                     if when:
                         dates.append(when)
-                    mid = (msg.headers.get("message-id") or ("",))[0]
+                    mid = msg.message_id
                     if mid:
                         report.message_ids.add(_norm_msgid(mid))
                     result = _tag_parsed(msg)
@@ -512,14 +557,14 @@ def scan_trash(store: Any, account: Any, *, opener: Callable[[Any], Any] | None 
                         continue
                     report.finds.append(TrashFind(
                         account=account.name, folder=trash, uid=int(msg.uid), date=when,
-                        from_domain=sender_domain(msg.from_ or ""),
-                        subject30=" ".join((msg.subject or "").split())[:30],
+                        from_domain=sender_domain(msg.from_),
+                        subject30=msg.subject[:30],
                         message_id=str(mid or ""),
                         tags={k: h.confidence for k, h in money.items()},
                         reasons={k: h.reason for k, h in money.items()},
                         in_store=_store_state(store, account_id, str(mid or "")),
-                        from_addr=str(msg.from_ or ""),
-                        subject=" ".join((msg.subject or "").split()),
+                        from_addr=msg.from_,
+                        subject=msg.subject,
                     ))
             if dates:
                 ordered = sorted(dates)
@@ -555,6 +600,17 @@ def _taught_spam(store: Any, account: Any) -> Callable[[TrashFind], bool]:
     return check
 
 
+def _same_find(mailbox: MailBox, f: TrashFind) -> bool:
+    """``f.uid`` in the selected Trash is still the scanned message (by sender and
+    subject when it has no Message-ID)."""
+    if f.message_id:
+        return verify_uid(mailbox, f.uid, f.message_id)
+    for raw in mailbox.fetch(AND(uid=[str(f.uid)]), headers_only=True, mark_seen=False, bulk=True):
+        msg = SafeMessage(raw)
+        return not msg.message_id and (msg.from_, msg.subject) == (f.from_addr, f.subject)
+    return False
+
+
 def restore_from_trash(
     store: Any,
     settings: Any,
@@ -588,7 +644,7 @@ def restore_from_trash(
             if tag and taught_spam(f):
                 tag = ""
             mailbox.folder.set(trash)
-            if not verify_uid(mailbox, f.uid, f.message_id):
+            if not _same_find(mailbox, f):
                 stats["skipped"] += 1
                 continue
             if not tag:

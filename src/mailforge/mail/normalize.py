@@ -24,6 +24,7 @@ import binascii
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from typing import Callable
 
 import ftfy
 
@@ -137,12 +138,48 @@ def decode_base64_blocks(text: str, _depth: int = 0) -> str:
 # --------------------------------------------------------------------------- #
 # §4.5  Link symbolisation.
 # --------------------------------------------------------------------------- #
-# Markdown links emitted by markdownify: [text](url)
-_MD_LINK = re.compile(r"\[(?P<text>[^\]]*)\]\((?P<url>[^)\s]+)(?:\s+\"[^\"]*\")?\)")
+# The end of the url in a Markdown link [text](url) or [text](url "title").
+_MD_URL_END = re.compile(r"[)\s]")
+_MD_TITLE = re.compile(r"\s+\"[^\"]*\"\)")
 # Bare URLs (http/https/mailto) not already inside a markdown link.
 _BARE_URL = re.compile(r"(?<![(\w])(?P<url>(?:https?://|mailto:)[^\s<>\]\)]+)")
 
 Link = tuple[str, str, str]  # (symbol, target, display_text)
+
+
+def replace_md_links(text: str, repl: Callable[[str, str], str]) -> str:
+    """``repl(display, url)`` for every ``[display](url)`` / ``[display](url "title")``.
+
+    A scanner, not a regex: a regex retries from every ``[``, so a mail of
+    nothing but ``[`` (or ``[](``) took time quadratic in its size.
+    """
+    out: list[str] = []
+    done = 0            # text[:done] is already in ``out``
+    floor = 0           # a link text cannot start before this
+    end = -1            # cached position of the first ")" or space after a "]("
+    pos = text.find("](")
+    while pos != -1:
+        url_at = pos + 2
+        start = text.find("[", max(floor, text.rfind("]", floor, pos) + 1), pos)
+        floor = pos + 1
+        if start != -1:
+            if end < url_at:
+                m = _MD_URL_END.search(text, url_at)
+                if m is None:
+                    break  # no link can be closed any more
+                end = m.start()
+            stop = -1
+            if end > url_at:
+                if text[end] == ")":
+                    stop = end + 1
+                elif (title := _MD_TITLE.match(text, end)) is not None:
+                    stop = title.end()
+            if stop != -1:
+                out += (text[done:start], repl(text[start + 1 : pos], text[url_at:end]))
+                done = floor = stop
+        pos = text.find("](", floor)
+    out.append(text[done:])
+    return "".join(out)
 
 
 def symbolize_links(text: str) -> tuple[str, list[Link]]:
@@ -161,14 +198,14 @@ def symbolize_links(text: str) -> tuple[str, list[Link]]:
         counter += 1
         return sym
 
-    def _md_repl(m: re.Match[str]) -> str:
+    def _md_repl(label: str, url: str) -> str:
         sym = _next_symbol()
-        display = (m.group("text") or "").strip()
-        links.append((sym, m.group("url"), display))
+        display = label.strip()
+        links.append((sym, url, display))
         # Keep the human-readable display text alongside the symbol.
         return f"{display} {sym}".strip() if display else sym
 
-    text = _MD_LINK.sub(_md_repl, text)
+    text = replace_md_links(text, _md_repl)
 
     def _bare_repl(m: re.Match[str]) -> str:
         sym = _next_symbol()
@@ -197,13 +234,26 @@ def datamark(text: str) -> str:
 #: bridge's ``<<<UNTRUSTED_EMAIL_CONTENT>>>`` / ``<<<END_UNTRUSTED_...>>>``,
 #: ``<UNTRUSTED_REFERENCE>``). Mail containing one could otherwise close the
 #: data block early and put its own text outside it.
-_DELIMITER_LIKE = re.compile(r"(?i)<+\s*/?\s*(?:END_)?UNTRUSTED_?[A-Z_]*\b[^>\n]{0,80}>*")
+#: ``(?<!<)`` and the single optional ``/`` group keep it linear on runs of
+#: ``<`` or spaces.
+_DELIMITER_LIKE = re.compile(r"(?i)(?<!<)<+\s*(?:/\s*)?(?:END_)?UNTRUSTED_?[A-Z_]*\b[^>\n]{0,80}>*")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]")
 
 
 def neutralize_delimiters(text: str) -> str:
     """Defang delimiter look-alikes inside untrusted text before framing it."""
     return _DELIMITER_LIKE.sub("[tag-removed]", str(text or ""))
+
+
+_LONG_SPACE = re.compile(r"\s{3,}")
+_LONG_ANGLE = re.compile(r"<{4,}")
+
+
+def squeeze(text: str) -> str:
+    """``text`` with long runs of whitespace and ``<`` shortened, for pattern
+    scoring only: patterns with ``\\s*`` or ``<+`` match the same things, but a
+    run of thousands no longer costs them quadratic time."""
+    return _LONG_ANGLE.sub("<<<", _LONG_SPACE.sub("  ", text))
 
 
 def untrusted_metadata(value: object, limit: int = 160) -> str:
@@ -239,6 +289,12 @@ def spotlight_wrap(text: str, msg_id: object) -> str:
 # --------------------------------------------------------------------------- #
 # Public dataclass + entry point.
 # --------------------------------------------------------------------------- #
+#: Longest body kept as text. Far beyond any mail a person wrote, and small
+#: enough that every later pass over it stays quick.
+MAX_TEXT_CHARS = 200_000
+CUT_NOTICE = "\n\n[Message cut here by MailForge: the rest is on the mail server.]"
+
+
 @dataclass(slots=True)
 class NormalizedEmail:
     """Result of the deterministic pre-LLM pipeline.
@@ -267,10 +323,13 @@ def normalize_email(raw_text_or_html: str, is_html: bool) -> NormalizedEmail:
     from .sanitize import sanitize_html
 
     text = sanitize_html(raw_text_or_html) if is_html else (raw_text_or_html or "")
-    text = unicode_normalize(text)        # §4.2
+    cut = len(text) > MAX_TEXT_CHARS
+    text = unicode_normalize(text[:MAX_TEXT_CHARS])  # §4.2
     text = strip_invisibles(text)         # §4.3
     text = decode_base64_blocks(text)     # §4.4
     text, links = symbolize_links(text)   # §4.5
+    if cut or len(text) > 2 * MAX_TEXT_CHARS:  # base64 reveals can grow it
+        text = text[: 2 * MAX_TEXT_CHARS].rstrip() + CUT_NOTICE
     return NormalizedEmail(text=text.strip(), links=links)
 
 

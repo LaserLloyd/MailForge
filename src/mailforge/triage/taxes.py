@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
+import unicodedata
 import zipfile
 from dataclasses import dataclass, field
 from email.message import EmailMessage
@@ -18,6 +20,8 @@ from email.utils import format_datetime, parsedate_to_datetime
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 TAX_VIEW_TAGS = ("receipt", "payment", "tax", "statement", "invoice")
 COUNTED_TAGS = ("receipt", "payment")
@@ -135,7 +139,8 @@ def tax_year(store: Any, year: int, *, tags: tuple[str, ...] = TAX_VIEW_TAGS,
 def _safe_cell(value: str) -> str:
     """Keep spreadsheet programs from running a cell as a formula."""
     v = str(value or "")
-    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+    first = unicodedata.normalize("NFKC", v[:1])  # full-width = + - @ count too
+    return "'" + v if first in ("=", "+", "-", "@", "\t", "\r", "\n") else v
 
 
 def to_csv(year: TaxYear) -> str:
@@ -144,7 +149,8 @@ def to_csv(year: TaxYear) -> str:
     w.writerow(CSV_HEADER)
     for r in year.rows:
         w.writerow([r.date, _safe_cell(r.vendor), r.amount, r.currency, r.tag,
-                    f"{r.confidence:.2f}", r.mailbox, _safe_cell(r.subject), r.message_id,
+                    f"{r.confidence:.2f}", _safe_cell(r.mailbox), _safe_cell(r.subject),
+                    _safe_cell(r.message_id),
                     row_status(r.tag)])
     w.writerow([])
     w.writerow(["# " + UNVERIFIED_NOTE])
@@ -153,21 +159,33 @@ def to_csv(year: TaxYear) -> str:
     return buf.getvalue()
 
 
+def _set_header(msg: EmailMessage, name: str, value: Any) -> None:
+    """Set one header from a stored (sender-written) value, or leave it out: a
+    value the email package refuses must not cost the whole export."""
+    text = " ".join(str(value or "").split())[:20_000]
+    if not text:
+        return
+    try:
+        msg[name] = text
+        msg.policy.fold(name, msg[name])
+    except Exception as e:  # noqa: BLE001 — ValueError, HeaderParseError, IndexError...
+        log.info("Tax export: header %s left out (%s)", name, type(e).__name__)
+        del msg[name]
+
+
 def _eml(store: Any, message_id: int) -> bytes:
     """The message rebuilt from MailForge's copy: headers, text, and the
     attachment files it saved. The original stays on the mail server."""
     m = store.get_message(int(message_id))
     msg = EmailMessage()
-    msg["From"] = str(m["from_addr"] or "")
-    if m["to_addrs"]:
-        msg["To"] = str(m["to_addrs"])
-    msg["Subject"] = " ".join(str(m["subject"] or "").split())
+    _set_header(msg, "From", m["from_addr"])
+    _set_header(msg, "To", m["to_addrs"])
+    _set_header(msg, "Subject", m["subject"])
     try:
         msg["Date"] = format_datetime(datetime.fromisoformat(str(m["received_at"])))
     except (TypeError, ValueError):
         pass
-    if m["message_id"]:
-        msg["Message-ID"] = str(m["message_id"])
+    _set_header(msg, "Message-ID", m["message_id"])
     msg["X-MailForge-Note"] = "Rebuilt from the MailForge copy for export"
     msg.set_content(str(m["sanitized_text"] or ""))
     for a in store.list_attachments(int(message_id)):
@@ -176,8 +194,10 @@ def _eml(store: Any, message_id: int) -> bytes:
             continue
         ctype = str(a["content_type"] or "application/octet-stream")
         main, _, sub = ctype.partition("/")
-        msg.add_attachment(Path(path).read_bytes(), maintype=main or "application",
-                           subtype=sub or "octet-stream", filename=str(a["filename"]))
+        if main in ("", "multipart", "message") or not sub:  # a saved file is just bytes
+            main, sub = "application", "octet-stream"
+        msg.add_attachment(Path(path).read_bytes(), maintype=main,
+                           subtype=sub, filename=str(a["filename"]))
     return bytes(msg)
 
 
@@ -194,12 +214,24 @@ def to_zip(store: Any, year: TaxYear, *, include_eml: bool = True) -> bytes:
         for r in year.rows:
             stem = f"{r.date}_{r.tag}_{r.id}"
             if include_eml:
-                z.writestr(f"messages/{stem}.eml", _eml(store, r.id))
+                try:
+                    z.writestr(f"messages/{stem}.eml", _eml(store, r.id))
+                except Exception as e:  # noqa: BLE001 — one odd mail must not cost the export
+                    log.warning("Tax export: message %d could not be rebuilt (%s)",
+                                r.id, type(e).__name__)
+                    z.writestr(f"messages/{stem}-NOT-REBUILT.txt", (
+                        "MailForge could not rebuild this message. "
+                        "The original is on the mail server.\n"))
+            used: set[str] = set()
             for a in store.list_attachments(r.id):
                 path = a["stored_path"]
                 name = str(a["filename"] or "")
                 if path and name.lower().endswith(".pdf") and Path(path).is_file():
-                    z.writestr(f"attachments/{stem}_{Path(name).name}", Path(path).read_bytes())
+                    base = Path(name).name
+                    if base.lower() in used:  # two "invoice.pdf" in one mail: keep both
+                        base = f"{Path(base).stem}-{a['id']}.pdf"
+                    used.add(base.lower())
+                    z.writestr(f"attachments/{stem}_{base}", Path(path).read_bytes())
     return buf.getvalue()
 
 

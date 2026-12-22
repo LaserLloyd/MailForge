@@ -20,11 +20,15 @@ is refused except to a loopback relay. Supports password and XOAUTH2 auth.
 from __future__ import annotations
 
 import base64
+import re
 import smtplib
 import ssl
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email import policy
+from email.headerregistry import HeaderRegistry, UnstructuredHeader
 from email.message import EmailMessage
-from email.utils import make_msgid
+from email.utils import format_datetime, make_msgid
 
 from pydantic import SecretStr
 
@@ -59,6 +63,47 @@ class SendResult:
 
     message_id: str
     raw: bytes
+    #: Recipients the server refused while accepting the others.
+    refused: tuple[str, ...] = ()
+
+
+def outcome_unknown(error: BaseException) -> bool:
+    """True when the connection failed after the message text was handed to the
+    server but before it answered: the mail may or may not have gone out. Any
+    answer, even a refusal, is a known outcome."""
+    if isinstance(error, smtplib.SMTPResponseException):
+        return False
+    tb = error.__traceback__
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        # smtplib.SMTP.data() sets ``q`` (the text) right before it sends it.
+        if code.co_name == "data" and code.co_filename.endswith("smtplib.py"):
+            return "q" in tb.tb_frame.f_locals
+        tb = tb.tb_next
+    return False
+
+
+class _MessageIdsHeader(UnstructuredHeader):
+    """In-Reply-To / References: folded between ids only. The default folding
+    rewrites an id longer than a line (Outlook's are) as an RFC 2047 encoded
+    word, which no mail program threads on."""
+
+    def fold(self, *, policy) -> str:  # noqa: A002 — the stdlib's name
+        sep = policy.linesep + " "
+        return f"{self.name}: {sep.join(str(self).split())}{policy.linesep}"
+
+
+_HEADERS = HeaderRegistry()
+_HEADERS.map_to_type("in-reply-to", _MessageIdsHeader)
+_HEADERS.map_to_type("references", _MessageIdsHeader)
+_POLICY = policy.default.clone(header_factory=_HEADERS)
+_MSGID = re.compile(r"<[!-;=?-~]{1,900}>")
+
+
+def _msgids(value: str | None) -> list[str]:
+    """The well-formed ids in a header value. It comes from the mail being
+    answered: folded, 8-bit or malformed ids must not stop the reply."""
+    return list(dict.fromkeys(_MSGID.findall(str(value or ""))))
 
 
 def _xoauth2_string(username: str, access_token: str) -> str:
@@ -76,19 +121,21 @@ def _build_message(
     references: str | None,
     html_body: str | None = None,
 ) -> EmailMessage:
-    msg = EmailMessage()
+    msg = EmailMessage(policy=_POLICY)
     msg["From"] = from_addr
     msg["To"] = to_addr
     msg["Subject"] = subject
-    msg["Message-ID"] = make_msgid()
-    if in_reply_to:
-        msg["In-Reply-To"] = in_reply_to
+    msg["Date"] = format_datetime(datetime.now(timezone.utc))
+    # The sender's domain, not make_msgid's default: this computer's name.
+    domain = from_addr.rsplit("@", 1)[-1].strip("<> ")
+    msg["Message-ID"] = make_msgid(domain=domain if domain.isascii() and domain else "localhost")
+    parent = _msgids(in_reply_to)[:1]
+    if parent:
+        msg["In-Reply-To"] = parent[0]
     # Per RFC 5322, References should chain prior message-ids; include the parent.
-    refs = references
-    if in_reply_to and (not refs or in_reply_to not in refs):
-        refs = f"{refs} {in_reply_to}".strip() if refs else in_reply_to
+    refs = [r for r in _msgids(references) if r not in parent] + parent
     if refs:
-        msg["References"] = refs
+        msg["References"] = " ".join(refs)
     msg.set_content(body)
     if html_body:
         msg.add_alternative(html_body, subtype="html")
@@ -116,6 +163,7 @@ def send_email(
 
     Raises on any transport/auth failure — the UI surfaces the error. There is
     NO retry and NO queue here; this is a single human-approved transmission.
+    :func:`outcome_unknown` tells a caller whether the mail may be out anyway.
 
     Returns a :class:`SendResult` with the generated ``Message-ID`` and the raw
     bytes, so the caller can log what went out and append the same bytes to the
@@ -131,6 +179,8 @@ def send_email(
         references,
         html_body,
     )
+    # Before the socket: nothing after the transmission may fail.
+    raw = msg.as_bytes()
 
     context = ssl.create_default_context()
     implicit_tls = int(smtp_cfg.port) == SMTPS_PORT
@@ -157,7 +207,7 @@ def send_email(
         except smtplib.SMTPAuthenticationError:
             # Fall back to XOAUTH2 (token is an OAuth2 access token).
             server.docmd("AUTH", "XOAUTH2 " + _xoauth2_string(smtp_cfg.username, token))
-        server.send_message(msg)
+        refused = server.send_message(msg)
     finally:
         # The mail is delivered once send_message returns; an odd reply to QUIT
         # must never turn it into "Not sent" (a retry would duplicate it).
@@ -168,4 +218,6 @@ def send_email(
                 server.close()
             except Exception:  # noqa: BLE001
                 pass
-    return SendResult(message_id=str(msg["Message-ID"] or ""), raw=msg.as_bytes())
+    return SendResult(
+        message_id=str(msg["Message-ID"] or ""), raw=raw, refused=tuple(refused or ())
+    )
