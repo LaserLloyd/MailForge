@@ -21,6 +21,8 @@ from urllib.parse import urlsplit
 KEYRING_KIND = "llm"
 KEYRING_ACCOUNT = "api"
 PLATFORM_KEYRING_ACCOUNT = "platform"
+#: Keyring entry of the local model server's key, for a server that asks for one.
+LOCAL_KEYRING_ACCOUNT = "local"
 
 
 @dataclass(frozen=True)
@@ -129,6 +131,23 @@ def resolve_platform_key(env_name: str = "") -> str:
         from ..secrets import get_secret
 
         secret = get_secret(KEYRING_KIND, PLATFORM_KEYRING_ACCOUNT)
+    except Exception:  # noqa: BLE001 - no keyring backend: no key
+        return ""
+    return secret.get_secret_value().strip() if secret is not None else ""
+
+
+def resolve_local_key(*env_names: str) -> str:
+    """The local model server's key: the first environment variable that is set, then the
+    keyring entry ``llm/local``. ``""`` when none is set, which most local servers are fine
+    with, so a password store that does not answer is not waited for. Never logged."""
+    for name in env_names:
+        value = (os.environ.get(name) or "").strip() if name else ""
+        if value:
+            return value
+    try:
+        from ..secrets import QUICK_WAIT_S, get_secret
+
+        secret = get_secret(KEYRING_KIND, LOCAL_KEYRING_ACCOUNT, wait=QUICK_WAIT_S)
     except Exception:  # noqa: BLE001 - no keyring backend: no key
         return ""
     return secret.get_secret_value().strip() if secret is not None else ""

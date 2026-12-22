@@ -228,6 +228,13 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
             await asyncio.sleep(DEFERRED_RETRY_INTERVAL_S)
             if stop_event.is_set():
                 return
+            try:  # a model key that could not be read (locked store) is read once it can be
+                from .secrets import store_locked
+
+                if bridge is not None and any(store_locked("llm", a) for a in ("api", "platform", "local")):
+                    await asyncio.to_thread(bridge.apply_settings, settings)
+            except Exception:  # noqa: BLE001
+                log.exception("Could not read the model key again")
             try:
                 interrupted = store.release_interrupted_sends()
                 if interrupted:

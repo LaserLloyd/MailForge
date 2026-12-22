@@ -66,18 +66,12 @@ SHARED_API_KEY_ENV = "STUDIOFORGE_API_KEY"
 def resolve_llm_api_key(llm: Any) -> str:
     """The bearer key for ``llm.lm_studio_host``, or ``""`` when none is set.
 
-    Read from the environment only (config.toml names the variable, it never
-    holds the key). The value is never logged or echoed anywhere.
+    The environment first (config.toml names the variable, it never holds the key), then the
+    system keyring (Settings > Keys). The value is never logged or echoed anywhere.
     """
-    import os
+    from .providers import resolve_local_key
 
-    names = [str(getattr(llm, "api_key_env", "") or ""), SHARED_API_KEY_ENV]
-    for name in names:
-        if name:
-            value = (os.environ.get(name) or "").strip()
-            if value:
-                return value
-    return ""
+    return resolve_local_key(str(getattr(llm, "api_key_env", "") or ""), SHARED_API_KEY_ENV)
 
 
 def _fit_dim(vectors: list[list[float]], model: str) -> list[list[float]]:
@@ -137,7 +131,7 @@ def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
     return resolve(schema, frozenset())
 
 
-LOCAL_KEY_HINT = "llm.api_key_env (default MAILFORGE_LLM_API_KEY) or STUDIOFORGE_API_KEY"
+LOCAL_KEY_HINT = "Settings > Keys, or llm.api_key_env (default MAILFORGE_LLM_API_KEY) or STUDIOFORGE_API_KEY"
 HEAVY_KEY_HINT = "agents.heavy_lift_key_env (default MAILFORGE_HEAVY_KEY)"
 
 
@@ -392,6 +386,7 @@ class LMStudioBridge:
     def apply_settings(self, settings: Any) -> None:
         """Follow ``[ai]`` live (the Settings page saved a new choice): the next call
         uses the new server, the new model and the new level without a restart."""
+        self._api_key = resolve_llm_api_key(settings.llm)
         ai = getattr(settings, "ai", None)
         if ai is None:
             return

@@ -139,10 +139,10 @@ def _run_bounded(op: str, service: str, account: str, fn, *, join: bool, wait: f
     return call.value
 
 
-def _get_password_bounded(service: str, account: str) -> str | None:
+def _get_password_bounded(service: str, account: str, wait: float | None = None) -> str | None:
     try:
         return _run_bounded(
-            "get", service, account, lambda: keyring.get_password(service, account), join=True
+            "get", service, account, lambda: keyring.get_password(service, account), join=True, wait=wait
         )  # type: ignore[return-value]
     except ValueError as e:
         if _is_mac_failure(e):
@@ -232,12 +232,14 @@ def set_secret(kind: str, account: str, secret: str | SecretStr) -> None:
         raise
 
 
-def get_secret(kind: str, account: str) -> SecretStr | None:
+def get_secret(kind: str, account: str, *, wait: float | None = None) -> SecretStr | None:
+    """The saved value, or None (missing, or the store did not answer: see :func:`store_locked`).
+    ``wait``: seconds to give the store, for an entry that is usually absent."""
     _ensure_backend()
     service = _service(kind, account)
     wkey = (service, account)
     try:
-        v = _get_password_bounded(service, account)
+        v = _get_password_bounded(service, account, wait)
     except KeyringTimeout as e:
         if wkey not in _warned:
             _warned.add(wkey)

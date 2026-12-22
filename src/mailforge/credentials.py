@@ -2,10 +2,10 @@
 
 One list for Settings > Keys and ``mailforge keys``. A credential lives in one of two places:
 
-* the system keyring (mailbox passwords, the hosted and the platform model key): set, replaced,
-  tested and removed here;
-* an environment variable of the service (a key another program manages, or the local model
-  server's key): shown, tested, but changed where that variable is set.
+* the system keyring (mailbox passwords and the model keys: hosted, platform, local server):
+  set, replaced, tested and removed here;
+* an environment variable of the service (a key another program manages; it wins over the
+  keyring): shown, tested, but changed where that variable is set.
 
 Agent keys are the other way round (MailForge issues them and stores only a hash), so they are
 listed with their state and managed under Agents and permissions.
@@ -138,13 +138,15 @@ def _model_rows(store: Any, settings: Any) -> list[KeyRow]:
 
     env = ai.local.key_env or "MAILFORGE_LLM_API_KEY"
     names = [n for n in (env, SHARED_API_KEY_ENV) if _env_set(n)]
-    if names or ai.backend == "local" or ai.fallback == "local":
+    status = "present" if names else _stored("llm", "local")
+    if status == "present" or ai.backend == "local" or ai.fallback == "local":
         out.append(_row(
-            store, "model:local", "present" if names else "off", name="Local model server",
+            store, "model:local", "off" if status == "missing" else status, name="Local model server",
             used_for="Your own server, if it asks for a key",
-            where=f"Environment variable {names[0] if names else env}", editable=False,
+            where=f"Environment variable {names[0]}" if names else "System keyring", editable=not names,
             note="Change it where the service's environment is set, then restart MailForge." if names
-            else "No key is set. That is fine for a server that does not ask for one."))
+            else "No key is set. That is fine for a server that does not ask for one." if status == "missing"
+            else ""))
     return out
 
 
@@ -231,41 +233,83 @@ def _smtp_of(settings: Any, target: Any) -> tuple[str, int, bool]:
 
 
 def _check_model(settings: Any, level: str, value: str | None) -> None:
-    """``GET /models`` with the key: accepted or not. No prompt, no mail text, no cost."""
-    import httpx
+    """Is the key accepted? Asks for the model list with it. Some services answer that list for
+    any key, so a list that also answers a made-up key proves nothing: a hosted service then gets
+    one made-up request of a single word (no mail text), and a local server is said to be
+    unconfirmed. Raises :class:`KeyProblem` unless the key was really accepted."""
+    import secrets as pysecrets
 
     from .ai.registry import default_key_for, effective_ai, hosted_preset
 
     ai = effective_ai(settings)
+    anthropic = level == "hosted" and ai.hosted.kind == "anthropic"
+    key = value if value is not None else default_key_for(level, ai)
     if level == "local":
-        url, key = ai.local.base_url, default_key_for("local", ai)
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        url, model = ai.local.base_url, ai.local.model
+    elif level == "hosted":
+        url, model = hosted_preset(ai)
     else:
-        url = hosted_preset(ai)[0] if level == "hosted" else ai.platform.base_url
-        key = value if value is not None else default_key_for(level, ai)
-        if not url:
-            raise KeyProblem("choose the service under Settings, AI first")
-        if not key:
-            raise KeyProblem("nothing is saved yet")
-        if not key.isascii() or not key.isprintable():
-            raise KeyProblem("that is not a key: it holds a character no key has (a pasted quote mark?)")
-        headers = {"Authorization": f"Bearer {key}"}
-        if level == "hosted" and ai.hosted.kind == "anthropic":
-            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        url, model = ai.platform.base_url, ai.platform.model
+    if not url and level != "local":
+        raise KeyProblem("choose the service under Settings, AI first")
+    if not key and level != "local":
+        raise KeyProblem("nothing is saved yet")
+    if not key.isascii() or not key.isprintable():
+        raise KeyProblem("that is not a key: it holds a character no key has (a pasted quote mark?)")
     url = url.rstrip("/")
-    if not url.endswith("/v1") and (level == "local" or ai.hosted.kind == "anthropic"):
+    if not url.endswith("/v1") and (level == "local" or anthropic):
         url += "/v1"
-    try:
-        r = httpx.get(f"{url}/models", headers=headers, timeout=15, follow_redirects=False)
-    except httpx.HTTPError as e:
-        raise KeyProblem(f"the server could not be reached ({type(e).__name__})") from None
+
+    def headers(k: str) -> dict[str, str]:
+        if anthropic:
+            return {"x-api-key": k, "anthropic-version": "2023-06-01"}
+        return {"Authorization": f"Bearer {k}"} if k else {}
+
+    r = _ask("GET", f"{url}/models", headers(key))
     if r.status_code in (401, 403):
         raise KeyProblem(f"the server refused the key (HTTP {r.status_code})", refused=True)
-    if r.status_code == 404:
+    if r.status_code == 404 and level == "local":
         raise KeyProblem("the server has no model list at that address, so the key could not be confirmed; check "
                          "the address under Settings, AI", untestable=True)
-    if r.status_code != 200:
+    if r.status_code not in (200, 404):
         raise KeyProblem(f"the server answered HTTP {r.status_code}; the key was neither accepted nor refused")
+    if not key:
+        return  # a local server that asks for none
+    if r.status_code == 200:
+        wrong = _ask("GET", f"{url}/models", headers("not-a-key-" + pysecrets.token_hex(12)))
+        if wrong.status_code in (401, 403):
+            return  # the list is only for real keys, and this one got it
+    if level == "local":
+        raise KeyProblem("the server answers without checking the key, so it could not be confirmed", untestable=True)
+    _made_up_request(url, headers(key), model, anthropic)
+
+
+def _ask(method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None = None) -> Any:
+    import httpx
+
+    try:
+        return httpx.request(method, url, headers=headers, json=body, timeout=20, follow_redirects=False)
+    except httpx.HTTPError as e:
+        raise KeyProblem(f"the server could not be reached ({type(e).__name__})") from None
+
+
+def _made_up_request(url: str, headers: dict[str, str], model: str, anthropic: bool) -> None:
+    """One word to the chosen model, one token back: the only proof some services give."""
+    if not model:
+        raise KeyProblem("choose the model under Settings, AI first: the key could not be confirmed", untestable=True)
+    r = _ask("POST", f"{url}/{'messages' if anthropic else 'chat/completions'}", headers,
+             {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "Hello"}]})
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    own = data.get("base_resp") if isinstance(data.get("base_resp"), dict) else {}  # "no" inside an HTTP 200
+    if r.status_code in (401, 403) or own.get("status_code") in (1004, 2049):
+        raise KeyProblem("the server refused the key", refused=True)
+    if r.status_code != 200 or not (data.get("choices") or data.get("content")):
+        raise KeyProblem(f"the server did not answer a test request (HTTP {r.status_code}), so the key could not "
+                         "be confirmed", untestable=True)
 
 
 def write_value(settings: Any, key_id: str, value: str | None) -> None:
@@ -276,7 +320,7 @@ def write_value(settings: Any, key_id: str, value: str | None) -> None:
     kind, target = _find(settings, key_id)
     skind, account = {"imap": ("imap", getattr(target, "name", "")),
                       "smtp": ("smtp", getattr(target, "username", "")),
-                      "model": ("llm", "api" if target == "hosted" else "platform")}[kind]
+                      "model": ("llm", "api" if target == "hosted" else str(target))}[kind]
     try:
         if value is None:
             S.delete_secret(skind, account)
@@ -291,7 +335,7 @@ def editable(store: Any, settings: Any, key_id: str) -> None:
     kind, target = _find(settings, key_id)
     if kind == "model":
         row = next((r for r in _model_rows(store, settings) if r.id == key_id), None)
-        if target == "local" or (row is not None and not row.editable):
+        if row is not None and not row.editable:
             raise KeyProblem("this key comes from the service's environment; change it there")
 
 

@@ -1270,7 +1270,7 @@ def llm_check_command(
     if resp.status_code in (401, 403):
         typer.secho(
             f"REFUSED (HTTP {resp.status_code}): the server requires an API key. "
-            f"Export it in ${env_name} (or STUDIOFORGE_API_KEY) and retry.",
+            f"Set it with 'mailforge keys set model:local' or in ${env_name}, and retry.",
             fg="red",
         )
         raise typer.Exit(code=1)

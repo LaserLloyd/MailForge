@@ -21,7 +21,7 @@ def ring(monkeypatch):
     monkeypatch.setattr(S, "set_secret", lambda k, a, v: held.__setitem__((k, a), v))
     monkeypatch.setattr(S, "delete_secret", lambda k, a: held.pop((k, a), None))
 
-    def get(k, a):
+    def get(k, a, **_kw):
         from pydantic import SecretStr
 
         return SecretStr(held[(k, a)]) if (k, a) in held else None

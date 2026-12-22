@@ -85,10 +85,16 @@ def render(ctx: Ctx) -> None:
             if r.testable and r.status not in {"missing", "off"}:
                 kit.button("Test", "secondary", on_click=lambda _e=None, x=r: _test(x))
             if r.editable:
-                kit.button("Set" if r.status == "missing" else "Replace", "secondary",
+                kit.button("Set" if r.status in {"missing", "off"} else "Replace", "secondary",
                            on_click=lambda _e=None, x=r: _replace(x))
-                if r.status not in {"missing"}:
+                if r.status not in {"missing", "off"}:
                     kit.button("Remove", "danger", on_click=lambda _e=None, x=r: _remove(x))
+
+    async def _follow(r: C.KeyRow) -> None:
+        """The running service uses a changed model key at once, without a restart."""
+        apply = getattr(ctx.bridge, "apply_settings", None)
+        if r.id.startswith("model:") and callable(apply):
+            await run.io_bound(apply, settings)
 
     async def _test(r: C.KeyRow) -> None:
         client = ui.context.client
@@ -98,7 +104,8 @@ def render(ctx: Ctx) -> None:
         except C.KeyProblem as e:
             if e.refused:
                 C.note(store, r.id, False)
-            presend.safe_notify(client, f"{r.name}: {e}", type="negative", timeout=9000)
+            presend.safe_notify(client, f"{r.name}: {e}", type="warning" if e.untestable else "negative",
+                                timeout=9000)
         else:
             C.note(store, r.id, True)
             presend.safe_notify(client, f"{r.name} works.", type="positive")
@@ -110,7 +117,7 @@ def render(ctx: Ctx) -> None:
             ui.label(f"New value for {r.name}").classes("text-subtitle1 text-weight-bold")
             ui.label("If your provider uses app passwords, enter one of those. It is tried first; a refused value "
                      "changes nothing.").style("font-size: 13px; color: var(--text-secondary)")
-            form.text("value", "Password or key", "", type_="password", stored_secret=r.status != "missing")
+            form.text("value", "Password or key", "", type_="password", stored_secret=r.status not in {"missing", "off"})
             res = kit.result(id="newkey-result")
 
             async def _save() -> None:
@@ -132,6 +139,7 @@ def render(ctx: Ctx) -> None:
                         worked = False
                     # the keyring may hang on an unlock prompt: never on the page's own loop
                     await run.io_bound(C.write_value, settings, r.id, value.strip())
+                    await _follow(r)
                 except C.KeyProblem as e:
                     kit.say(res, f"Not saved: {e}", False)
                     return
@@ -159,6 +167,7 @@ def render(ctx: Ctx) -> None:
                 try:
                     C.editable(store, settings, r.id)
                     await run.io_bound(C.write_value, settings, r.id, None)
+                    await _follow(r)
                 except C.KeyProblem as e:
                     presend.safe_notify(client, f"Not removed: {e}", type="negative", timeout=9000)
                     return
