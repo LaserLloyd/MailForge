@@ -690,10 +690,13 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
     def renumber_folder(self, account_id: int, folder: str, on_server: dict[int, str]) -> set[int]:
         """Point the stored rows of ``folder`` at the server's new UIDs, by Message-ID.
         ``on_server`` = {new uid: Message-ID}. All or nothing. Returns the matched new UIDs."""
+        def ident(value: Any) -> str:  # older rows hold a long id as it came: folded
+            return "".join(str(value or "").split())
+
         by_ident: dict[str, list[int]] = {}
         for uid in sorted(on_server):
-            if on_server[uid]:
-                by_ident.setdefault(on_server[uid], []).append(uid)
+            if ident(on_server[uid]):
+                by_ident.setdefault(ident(on_server[uid]), []).append(uid)
         # Of two copies with one Message-ID the live one gets the live number.
         rows = self.conn.execute(
             "SELECT id, message_id FROM messages WHERE account_id=? AND folder=? "
@@ -711,10 +714,12 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 "AND status='pending' AND message_id IS NOT NULL",
                 (self.GONE_UID_BASE, int(account_id), folder))
             for r in rows:
-                free = by_ident.get(str(r["message_id"] or "").strip())
+                free = by_ident.get(ident(r["message_id"]))
                 if not free:
                     continue
-                uid = free.pop(0)
+                # Rows come newest first, so the newest number: the order is what tells two
+                # mails with one Message-ID apart (a sender can reuse somebody's).
+                uid = free.pop()
                 self.conn.execute("UPDATE messages SET uid=? WHERE id=?", (uid, int(r["id"])))
                 self.conn.execute(
                     "UPDATE server_moves SET from_uid=? WHERE message_id=? AND from_folder=? "

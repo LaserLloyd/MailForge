@@ -545,7 +545,7 @@ class IMAPListener:
         for start in range(0, len(uids), FETCH_CHUNK):
             chunk = [str(u) for u in uids[start : start + FETCH_CHUNK]]
             for msg in mailbox.fetch(AND(uid=chunk), mark_seen=False, headers_only=True, bulk=True):
-                ident = (msg.headers.get("message-id") or ("",))[0].strip()
+                ident = SafeMessage(msg).message_id or ""
                 if msg.uid:
                     on_server[int(msg.uid)] = ident
         if len(on_server) < len(uids):

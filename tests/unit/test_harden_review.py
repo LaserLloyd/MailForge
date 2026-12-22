@@ -162,3 +162,23 @@ def test_a_taken_port_is_said_before_anything_starts(tmp_path, monkeypatch):
         taken.listen()
         with pytest.raises(SystemExit, match="already in use"):
             runtime.run_serve(start_ui=True, ui_port=taken.getsockname()[1])
+
+
+def test_a_renumbered_folder_keeps_two_mails_with_one_message_id_apart(store):
+    """A sender can reuse somebody's Message-ID; swapping the two would make a later
+    delete of one remove the other at the provider. Long ids are stored unfolded."""
+    row = store.get_message(store.test_ids[0])
+    account, folder = int(row["account_id"]), row["folder"]
+
+    def add(uid: int, ident: str) -> int:
+        return store.insert_message(
+            account_id=account, folder=folder, uid=uid, message_id=ident, thread_id=f"t{uid}",
+            from_addr="a@b.example", from_name=None, to_addrs="", cc_addrs="", subject=str(uid),
+            received_at="2026-12-01T00:00:00+00:00", raw_html=None, sanitized_text="x",
+            has_attachments=0, link_count=0)
+
+    real, reused = add(9001, "<one@x.example>"), add(9002, "<one@x.example>")
+    folded = add(9003, "<a-long-id @x.example>")
+    store.renumber_folder(account, folder, {
+        5: "<one@x.example>", 6: "<one@x.example>", 7: "<a-long-id\r\n @x.example>"})
+    assert [store.get_message(i)["uid"] for i in (real, reused, folded)] == [5, 6, 7]
