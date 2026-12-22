@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any
 
 from nicegui import run, ui
 
@@ -174,4 +173,3 @@ def render(ctx: Ctx) -> None:
         dlg.open()
 
     draw()
-    _ = Any

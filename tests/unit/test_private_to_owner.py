@@ -81,7 +81,7 @@ def test_the_detector_reads_every_spelling_and_leaves_other_text_alone(how):
         assert not privacy.holds(other, [VISITOR]), other  # another person's address
 
 
-REAL = "visitor.trap@gmail.com"
+REAL = "visitor.trap@example.com"
 
 
 @pytest.mark.parametrize("tail", [".It is urgent", ".My number is 5", ".so", "Phone: 1", "-Tokyo", "--Tel 5", ".", ",", "まで"])
