@@ -339,10 +339,14 @@ def _attachment(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         raise OpInputError(f"attachment is larger than the {cap}-byte limit")
     from ..mail.normalize import untrusted_metadata
 
+    data = path.read_bytes()
+    if privacy.file_holds(data, privacy.people(ctx.store)):
+        raise OpInputError("this file names a person who is private to the owner, or is too large to be checked for one")
     return {"message_id": mid, "attachment_id": att_id,
             "filename": untrusted_metadata(att["filename"], 200),
             "mime_type": untrusted_metadata(att["content_type"], 100), "size_bytes": size,
-            "content_base64": base64.b64encode(path.read_bytes()).decode("ascii"),
+            # just read in full, as bytes: the net need not decode it again
+            "content_base64": privacy.AsWritten(base64.b64encode(data).decode("ascii")),
             "content_policy": bc.CONTENT_POLICY}
 
 

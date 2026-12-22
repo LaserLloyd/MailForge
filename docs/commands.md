@@ -17,7 +17,7 @@
 | `mailforge references-refresh` | Rebuild the managed per-site knowledge handbooks |
 | `mailforge bridge <action> --site <id> [--key-file F] [--url U]` | JSON stdin/stdout client of the agent API, as the agent whose key it is given (`MAILFORGE_AGENT_KEY`); refuses without a key |
 | `mailforge keys` | Every password and key by name and status, never a value (exit 1 when one is missing or refused); `keys set <id>`, `keys test <id>`, `keys remove <id>` |
-| `mailforge private add\|list\|remove` | Mail private to you (a contact form, for example): agents and models never see who wrote it ([Safety](safety.md#mail-private-to-the-owner)) |
+| `mailforge private add\|list\|remove\|forget` | Mail private to you (a contact form, for example): agents and models never see who wrote it ([Safety](safety.md#mail-private-to-the-owner)) |
 | `mailforge backup [--list]` | Snapshot the mail database now (checked; safe while the service runs), or list the snapshots |
 | `mailforge restore <snapshot>` | Put a snapshot back; stop the service first. The present database is set aside, not deleted |
 | `mailforge purge-trash` | Report the deletion queue; `--yes` runs the sweep now (`--now` ignores the holding period) |

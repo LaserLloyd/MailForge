@@ -60,12 +60,14 @@ _DOT = re.compile(r" ?[\[({<\u3010\u300c] ?(?:dot|\.) ?[\])}>\u3011\u300d] ?| do
 _ESC = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
 #: Switches of character set in Japanese mail text (ISO-2022): invisible, right beside an address.
 _ISO2022 = re.compile(rb"\x1b(?:\$\(?|[(),\-.])[@-Z]")
+#: "x@gmail. com": a blank after the last dot, only right behind an "@".
+_LATE = re.compile(r"(@[a-z0-9\-]{1,63}(?:\.[a-z0-9\-]{1,63}){0,3})\. ([a-z]{2,10}\b)")
 _BREAK = re.compile(r"\\[nrt]")
 _QP = re.compile(r"=([0-9A-Fa-f]{2})")
 _TAG = re.compile(r"<[^<>@]{0,300}>")
 _FOLD = re.compile(r"\r?\n[ \t]?")
 _SPREAD = re.compile(r"(?:(?<=\s)|^)(?:\S ){6,}\S(?=\s|$)")
-_B64 = re.compile(r"[A-Za-z0-9+/_\-]{16,}(?:\r?\n[A-Za-z0-9+/_\-]{4,})*")
+_B64 = re.compile(r"[A-Za-z0-9+/_\-]{16,}(?:\r?\n[A-Za-z0-9+/_\-]+)*")
 _HEX = re.compile(r"[0-9a-fA-F]{16,}")
 _LOCAL = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.!#$%&'*+/=?^_`{|}~-")
 _GLUE = re.compile(r"[=/?&*{|`'#!]")
@@ -170,6 +172,20 @@ def _cuts(domain: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+#: What follows an address without a break, and the owner's own addresses (never withheld).
+_AFTER = re.compile(r"[a-z0-9.\-]*")
+_owner: set[str] = set()
+
+
+@lru_cache(maxsize=4096)
+def _ends_well(domain: str) -> bool:
+    try:
+        got = _extractor()(".".join(_ascii(x) for x in domain.split(".", _MAX_LABELS)[:_MAX_LABELS]))
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(got.domain and got.suffix)
+
+
 def _around(text: str, found: _Found) -> None:
     """Add every address in ``text``, read outward from each "@". Text glued to it ("email=",
     "*x@y*", "x@y.example.Thanks") yields the address with and without the glue."""
@@ -265,20 +281,24 @@ def addresses_in(*texts: Any, _depth: int = 0, _found: _Found | None = None) -> 
             joined = _DOT.sub(".", _AT.sub("@", flat))
             if "@" in joined:
                 _around(joined, found)
+                late = _LATE.sub(r"\1.\2", joined)
+                if late != joined:
+                    _around(late, found)
             for m in _SPREAD.finditer(flat):
                 _around(_DOT.sub(".", _AT.sub("@", m.group(0))).replace(" ", ""), found)
         if _depth >= 2:
             continue
         for m in _B64.finditer(raw):
             run = re.sub(r"\s", "", m.group(0)).replace("-", "+").replace("_", "/")
-            for shift in range(4):  # the encoded part may start inside a longer run
+            # The encoded part may start inside a longer run; a very long run is a file, read once.
+            for shift in range(4 if len(run) < _BIG // 4 else 1):
                 part = run[shift:]
                 part = part[: len(part) // 4 * 4] if len(part) % 4 == 1 else part + "=" * (-len(part) % 4)
                 try:
                     got = base64.b64decode(part)
                 except (binascii.Error, ValueError):
                     continue
-                if _mentions(got):
+                if len(got) <= _READ and _mentions(got):  # larger: as it stands only
                     addresses_in(got, _depth=_depth + 1, _found=found)
                 _in_binary(got, found)
         for m in _HEX.finditer(raw):
@@ -293,9 +313,14 @@ def addresses_in(*texts: Any, _depth: int = 0, _found: _Found | None = None) -> 
 def _mentions(data: bytes) -> bool:
     """Whether decoded bytes could name an address at all (most binary data does not). Text only:
     a block with many control bytes is not a message."""
-    low = data.lower()
-    if not any(x in low for x in (b"@", b"%40", b"=40", b"&#", b"\\u0040", b" at ", b"[at]", b"(at)")):
-        return b"\x00@" in low or b"@\x00" in low
+    try:
+        data[:_READ].decode("utf-8")
+        return True  # text: read it, whatever it says
+    except UnicodeDecodeError:
+        pass
+    low = data.replace(b"\x00", b"").lower()
+    if not any(x in low for x in (b"\xef\xbc\xa0", b"\x81\x97", "\u3010at".encode(), b"@", b"%40", b"=40", b"&#", b"\\u0040", b" at ", b"[at]", b"(at)")):
+        return False
     sample = data[:400].replace(b"\x00", b"")
     odd = sum(1 for b in sample if b < 9 or 13 < b < 32)
     return odd * 25 <= len(sample)
@@ -310,25 +335,49 @@ def holds(text: str, people: Iterable[str], *, wide: bool = False) -> bool:
     text = str(text or "")
     if not people or not text:
         return False
-    if len(text) > _BIG and not re.search(r"\s", text[:2000]):
-        try:
-            data = base64.b64decode(text, validate=True)
-        except (binascii.Error, ValueError):
-            data = b""
-        if len(data) > _FILE:
-            return True  # a file too large to be read in full is not vouched for
-        if data:
-            found = addresses_in(data)
-            _in_binary(data, found)
-            return bool(found & people) or _glued(found.texts, people, wide)
     found = addresses_in(text)
     return bool(found & people) or _glued(found.texts, people, wide)
 
 
+def file_holds(data: bytes, people: Iterable[str]) -> bool:
+    """Whether a file an agent asks for names one of ``people``, or cannot be vouched for (too
+    large to read in full). Text is read in every spelling :func:`holds` knows, as UTF-8 and as
+    Japanese; in a binary file only text standing in it as it is can be found."""
+    known = {canonical(*p.rsplit("@", 1)) for p in people if p and "@" in p}
+    if not known:
+        return False
+    if len(data) > _FILE:
+        return True
+    found = _Found()
+    _in_binary(data, found)
+    if found & known or _glued(found.texts, known, True):
+        return True
+    texts = []
+    if b"\x1b" in data or not data.isascii():
+        for name in ("iso2022_jp", "euc_jp", "cp932"):
+            try:
+                texts.append(data.decode(name))
+            except (UnicodeDecodeError, ValueError):
+                pass
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff") or data.count(b"\x00") * 10 > len(data):
+        for name in ("utf-16-le", "utf-16-be"):
+            wide = data.decode(name, "replace")
+            if wide.count("\ufffd") * 20 < len(wide):
+                texts.append(wide)
+    if any(holds(t, known, wide=True) for t in texts if len(t) <= _READ or "@" in t or "\uff20" in t):
+        return True
+    plain = _ISO2022.sub(b" ", data)
+    sample = (plain[:4096] + plain[-4096:]).replace(b"\x00", b"")
+    if sum(1 for b in sample if b < 9 or 13 < b < 32) * 50 > len(sample):
+        return False  # a picture, a PDF, an archive: nothing more to decode
+    return holds(plain.replace(b"\x00", b"").decode("utf-8", "replace"), known, wide=True)
+
+
 def _glued(texts: Iterable[str], people: Iterable[str], wide: bool = False) -> bool:
     """A known address with anything at all stuck to its end ("...@example.com" + "Phone: 1",
-    "x@example.com.It is urgent"). Only for people already on the list, so reading generously
-    can at worst withhold a longer address that starts the same way."""
+    "x@example.com.It is urgent"). Never the owner's own address, whose beginning a stranger may
+    have typed into a form. Without ``wide`` (marking mail) a longer reading that ends like a
+    domain is somebody else's: "info@shop.example.org" is not "info@shop.example"."""
     by_domain: dict[str, set[str]] = {}
     for p in people:
         name, _at, domain = p.partition("@")
@@ -349,6 +398,15 @@ def _glued(texts: Iterable[str], people: Iterable[str], wide: bool = False) -> b
                 while lo > 0 and end - lo < 64 and text[lo - 1] in _LOCAL:
                     lo -= 1
                 local = text[lo:end]
+                hi = at + 1 + len(domain)
+                rest = _AFTER.match(text, hi).group(0).rstrip(".-")  # type: ignore[union-attr]
+                full = domain + rest
+                mine = any(canonical(x, d) in _owner for x in (local, _GLUE.split(local)[-1]) if x
+                           for d in {full, domain})
+                if mine or rest:
+                    if mine or (not wide and _ends_well(full)):
+                        at = text.find("@" + domain, at + 1)
+                        continue
                 for x in (local, _GLUE.split(local)[-1]):
                     if x.strip("_*-.'~").split("+", 1)[0] in names or x.split("+", 1)[0] in names:
                         return True
@@ -421,30 +479,45 @@ def _own_addresses(settings: Any, rules: Iterable[Any]) -> tuple[set[str], set[s
     own |= {str(r.from_addr).lower() for r in rules if "@" in str(r.from_addr) and "*" not in str(r.from_addr)}
     own |= {str(x).lower() for r in rules for x in (r.own_addresses or ())}
     own = {canonical(*a.rsplit("@", 1)) for a in own if "@" in a}
+    _owner.update(own)
     return own, {sender_domain(a) for a in own} - _FREEMAIL - {""}
 
 
 #: One mail makes at most this many people private: a form filled with a thousand addresses
 #: must not keep the service busy, nor hide a thousand strangers.
 _LEARN = 20
-_LABEL = re.compile(r"(?im)^.{0,30}(?:e-?mail|reply|address|\u30e1\u30fc\u30eb).{0,300}$")
+_LABEL = re.compile(r"(?im)^\W{0,3}(?:e-?mail(?: address)?|mail|reply-?to|address|\u30e1\u30fc\u30eb\S{0,6})\W{0,4}[:=\uff1a].{0,300}$")
 
 
-def _strangers(found: _Found, own: set[str], domains: set[str], first: Iterable[str] = ()) -> list[str]:
-    """Who to keep, likeliest first: ``first`` (Reply-To, labelled lines), then as they stand
-    in the text. Never the owner. A shorter reading that also ends like a domain is kept
-    beside the full one, unless the full one is the owner's."""
+def _strangers(found: _Found, own: set[str], domains: set[str], field: Iterable[str] = ()) -> list[str]:
+    """Who to keep. ``field``: the addresses the form itself gives as the visitor's (Reply-To,
+    the "Email:" line); when there is one, others merely mentioned in the message are left
+    alone, or a visitor could hide anybody's mail by naming them. Never the owner. A shorter
+    reading that also ends like a domain is kept beside the full one."""
     def theirs(a: str) -> bool:
-        return a not in own and sender_domain(a) not in domains
+        # nor the beginning of an address of his (his own with the end missing, typed into a form), nor one of
+        # his with the next word read as its ending ("me@firm.example. Email ...")
+        host = sender_domain(a)
+        return host not in domains and not any(host.startswith(d + ".") for d in domains) and not any(
+            o.startswith(a) or a.startswith(o) for o in own)
 
-    ranked = [a for a in dict.fromkeys([*(a for a in first if a in found), *found.order]) if theirs(a)][:_LEARN]
+    given = [a for a in dict.fromkeys(field) if a in found and theirs(a)]
+    ranked = (given or [a for a in found.order if theirs(a)])[:_LEARN]
     chosen = set(ranked)
     return ranked + [short for short, full in found.shorter.items() if full in chosen and theirs(short)]
 
 
-def _labelled(*texts: str) -> list[str]:
-    """Addresses on lines that call themselves one ("Email: ...")."""
-    return addresses_in(*(m.group(0) for t in texts for m in list(_LABEL.finditer(t[:_BIG]))[:20])).order
+def _field(texts: Iterable[str], party: Iterable[str] = ()) -> list[str]:
+    """The visitor's address as the form gives it: Reply-To and the like, and the first line of
+    each text that calls itself an address and holds one."""
+    out = list(addresses_in(*party).order)
+    for text in texts:
+        for m in list(_LABEL.finditer(_TAG.sub("", text[:_BIG])))[:20]:
+            got = addresses_in(m.group(0)).order
+            if got:
+                out += got
+                break
+    return out
 
 
 def remember(store: Any, addresses: Iterable[str], why: str) -> None:
@@ -548,7 +621,7 @@ def decide(store: Any, settings: Any, *, mailbox: str, from_addr: str, to_addrs:
     if rule is not None:
         # Not the To line: that is the owner, often under an alias. A visitor never stands there.
         named = _strangers(addresses_in(*party, from_addr, subject, *texts), own, domains,
-                           [*addresses_in(*party).order, *_labelled(*texts)])
+                           _field(texts, party))
         if not named:
             log.warning("A mail matched the private rule %r but no address was found in it; it is kept private, "
                         "but later mail from the same person cannot be recognised", rule.name)
@@ -558,8 +631,10 @@ def decide(store: Any, settings: Any, *, mailbox: str, from_addr: str, to_addrs:
     # Read as text, not parsed: a malformed address list must not hide a person.
     if known and any(holds(t, known) for t in (from_addr, to_addrs, subject, *texts, *party)):
         return "conversation"
-    if thread_id and not str(thread_id).startswith("subj:") and store.conn.execute(
-            "SELECT 1 FROM messages WHERE thread_id=? AND owner_private=1 LIMIT 1", (thread_id,)).fetchone():
+    # A conversation that BEGAN with a private mail; one a private person joined later stays public.
+    first = None if not thread_id or str(thread_id).startswith("subj:") else store.conn.execute(
+        "SELECT owner_private FROM messages WHERE thread_id=? ORDER BY id LIMIT 1", (thread_id,)).fetchone()
+    if first is not None and is_private(first):
         # Only this mail: whoever else takes part (a partner the owner forwarded it to) is no
         # private person, and learning him here would hide all of his other mail.
         return "conversation"
@@ -616,7 +691,7 @@ def apply_rules(store: Any, settings: Any, *, added: Any = None) -> int:
             "SELECT filename FROM attachments WHERE message_id=?", (mid,))]
         found = addresses_in(r["from_addr"], r["from_name"], r["subject"], _text(body[0]), _text(body[1]), *names)
         mark(store, mid, rule.name)
-        remember(store, _strangers(found, own, domains, _labelled(_text(body[0]))), rule.name)
+        remember(store, _strangers(found, own, domains, _field([_text(body[0]), _text(body[1])])), rule.name)
     done = count() - before
     if done:
         log.info("%d stored message(s) are now private to the owner", done)
@@ -653,6 +728,31 @@ def scan_rest(store: Any, *, pause: float = 0.0, stop: Any = None) -> int:
     return marked
 
 
+def forget_person(store: Any, address: str) -> int:
+    """Take one person off the list (someone named by mistake or out of spite) and make public
+    again the mail that was private only because of them. Mail a rule matched stays private.
+    Returns how many mails became public; raises ValueError when the address is not listed."""
+    if "@" not in address:
+        raise ValueError("that is not an email address")
+    addr = canonical(*address.strip().rsplit("@", 1))
+    if store.conn.execute("DELETE FROM private_people WHERE addr=?", (addr,)).rowcount != 1:
+        store.conn.commit()
+        raise ValueError("that address is not on the list")
+    store.conn.commit()
+    known = people(store)
+    freed = 0
+    for r in store.conn.execute("SELECT id, thread_id, from_addr, from_name, to_addrs, cc_addrs, subject, "
+                                "sanitized_text, raw_html FROM messages WHERE private_rule='conversation'").fetchall():
+        first = store.conn.execute("SELECT id, owner_private FROM messages WHERE thread_id=? ORDER BY id LIMIT 1",
+                                   (r["thread_id"],)).fetchone()
+        if (first["id"] != r["id"] and is_private(first)) or any(holds(_text(v), known) for v in tuple(r)[2:]):
+            continue
+        store.conn.execute("UPDATE messages SET owner_private=0, private_rule=NULL WHERE id=?", (int(r["id"]),))
+        freed += 1
+    store.conn.commit()
+    return freed
+
+
 # --------------------------------------------------------------------------- questions callers ask
 def is_private(row: Any) -> bool:
     """For a message row. A row that lacks the column (a narrower SELECT) is a programming
@@ -685,7 +785,7 @@ def own_words(store: Any, draft: Any, actor: str) -> bool:
 def _own_guess(store: Any, text: str, written_at: Any) -> bool:
     """Whether an agent's text can only name a private person by its own guess: it was written
     after that person became private, when no answer named them any more."""
-    named = addresses_in(text) & people(store)
+    named = {p for p in people(store) if holds(text, [p], wide=True)}
     if not named:
         return True
     ph = ",".join("?" for _ in named)

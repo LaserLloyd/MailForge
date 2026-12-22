@@ -1129,6 +1129,21 @@ def private_remove(name: str = typer.Argument(...)) -> None:
     typer.secho(f"Removed {name}. Mail already marked stays private.", fg="green")
 
 
+@private_app.command("forget")
+def private_forget(address: str = typer.Argument(..., help="The person's address.")) -> None:
+    """Take one person off the private list, for example somebody a visitor named out of spite.
+    Mail that was private only because of them becomes visible to your agents again."""
+    from . import privacy
+
+    _settings, store = _keys_ctx()
+    try:
+        n = privacy.forget_person(store, address)
+    except ValueError as e:
+        typer.secho(f"Nothing changed: {e}.", fg="red", err=True)
+        raise typer.Exit(code=1) from None
+    typer.secho(f"Forgotten. {n} message(s) are visible to agents again.", fg="green")
+
+
 @app.command("backup")
 def backup_command(
     list_only: bool = typer.Option(False, "--list", help="Only list what is there."),

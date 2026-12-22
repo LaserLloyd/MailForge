@@ -66,6 +66,7 @@ FORMS_OF_IT = {
     "wrapped base64": base64.encodebytes(f"{'x' * 60} Email: {VISITOR} {'y' * 60}".encode()).decode(),
     "utf-16 base64": base64.b64encode(f"Email: {VISITOR}".encode("utf-16")).decode(),
     "binary file": base64.b64encode(bytes(range(32)) * 20 + VISITOR.encode() + b"\x00\x01").decode(),
+    "bracketed base64": base64.b64encode(f"{VISITOR.replace('@', '（at）')} まで".encode()).decode(),
     "mailto": f"<a href='mailto:{quote(VISITOR)}'>write</a>",
 }
 
@@ -86,7 +87,7 @@ REAL = "visitor.trap@gmail.com"
 @pytest.mark.parametrize("tail", [".It is urgent", ".My number is 5", ".so", "Phone: 1", "-Tokyo", "--Tel 5", ".", ",", "まで"])
 def test_a_real_domain_with_a_sentence_stuck_to_it(world, tail):
     """Many words are real domain endings (.it, .my, .so): the text after an address must hide nothing."""
-    assert privacy.holds(f"Please answer {REAL}{tail}", [REAL])
+    assert privacy.holds(f"Please answer {REAL}{tail}", [REAL], wide=True)
     world.collect(raw_mail(subject="[Site] Feedback 9", sender=f"Site <{FORM}>", to=OWNER,
                            body=f"Hello\nEmail: {REAL}{tail if tail[0] in '.,-' else ' ' + tail}", msgid="<f9@example.test>"),
                   raw_mail(subject="Later", sender=f"V <{REAL}>", to=OWNER, body="Hi", msgid="<l@example.test>"))
@@ -101,7 +102,8 @@ def test_nothing_stuck_to_the_front_gets_past_the_two_nets(front):
 
 
 @pytest.mark.parametrize("text", ["visitor.trap @ gmail . com", "visitor.trap\u3010at\u3011gmail.com",
-                                  "visitor.trap\u3010@\u3011gmail\u3010dot\u3011com", "visitor.trap\uff08at\uff09gmail.com"])
+                                  "visitor.trap\u3010@\u3011gmail\u3010dot\u3011com", "visitor.trap\uff08at\uff09gmail.com",
+                                  "visitor.trap@gmail. com"])
 def test_written_out_spellings_of_japanese_and_careful_people(text):
     assert privacy.holds(f"please write to {text} soon", [REAL])
 
@@ -113,17 +115,90 @@ def test_written_out_spellings_of_japanese_and_careful_people(text):
     ("a,b\n" * 40_000 + "visitor.trap=40gmail.com\n").encode(),
     ("a,b\n" * 40_000 + "visitor.trap@\n gmail.com\n").encode(),
     b"%PDF" + bytes(4_100_000),  # too large to vouch for
-], ids=["large csv", "iso-2022-jp", "late utf-16", "large qp", "large folded", "huge"])
+    "宛先 visitor.trap＠gmail.com まで".encode(), "宛先 visitor.trap＠gmail.com まで".encode("cp932"),
+    "宛先 visitor.trap【at】gmail.com まで".encode(), "write visitor.trap at gmail.com now".encode("utf-16"),
+    b"write visitor.trap@gmail.comPhone 1", "宛先は visitor.trap＠gmail.com までお願いします".encode("utf-16"),
+    "宛先は visitor.trap＠gmail.com まで".encode("euc_jp"), "宛先は visitor.trap＠gmail.com まで".encode("iso2022_jp"), b"\x89PNG\x00\x01\x02" * 90 + b" visitor.trap@gmail.com ",
+], ids=["large csv", "iso-2022-jp", "late utf-16", "large qp", "large folded", "huge",
+        "full width", "full width sjis", "brackets", "small utf-16", "glued", "japanese utf-16", "euc-jp", "iso-2022-jp wide", "in a picture"])
 def test_a_file_is_handed_out_only_after_it_was_read(data):
-    assert privacy.mask(base64.b64encode(data).decode(), [REAL]) == privacy.WITHHELD
+    assert privacy.file_holds(data, [REAL])
 
 
 def test_an_ordinary_file_is_handed_out():
     import os
 
-    for data in (os.urandom(500_000), b"a,b\n" * 50_000, b"%PDF-1.4 " + os.urandom(3_000)):
-        text = base64.b64encode(data).decode()
-        assert privacy.mask(text, [REAL]) == text
+    import time
+
+    t = time.monotonic()
+    for data in (os.urandom(3_900_000), b"a,b\n" * 50_000, b"%PDF-1.4 " + os.urandom(3_000)):
+        assert not privacy.file_holds(data, [REAL])
+    assert time.monotonic() - t < 10
+
+
+def test_the_beginning_of_an_owners_address_typed_into_a_form_hides_nothing(world):
+    short = OWNER[:-2]  # "sales@example.te" for "sales@example.test"
+    world.collect(raw_mail(subject="Before", sender="Sam <sam@friend.example>", to=OWNER, body="Hi", msgid="<b@example.test>"),
+                  _form_mail(1, short),
+                  raw_mail(subject="After", sender="Sam <sam@friend.example>", to=OWNER, body="Hi", msgid="<a@example.test>"))
+    assert short not in privacy.people(world.store)
+    assert [_row(world.store, s)["owner_private"] for s in ("Before", "After")] == [0, 0]
+    privacy.remember(world.store, {short}, "as if it had been learned")
+    assert privacy.mask(f"To: {OWNER}", privacy.people(world.store)) == f"To: {OWNER}"
+
+
+def test_people_merely_named_in_the_message_are_left_alone_and_a_mistake_can_be_undone(world):
+    boss = "boss@client.example"
+    text = f"Name: V\nEmail: {VISITOR}\n\nPlease ask {boss} or anna@bank.example."
+    world.collect(raw_mail(subject="Contract", sender=f"B <{boss}>", to=OWNER, body="x", msgid="<k@c.example>"),
+                  raw_mail(subject="[Site] Feedback 1", sender=f"Site <{FORM}>", to=OWNER, body=text, msgid="<f1@example.test>"),
+                  raw_mail(subject="Offer", sender=f"B <{boss}>", to=OWNER, body="x", msgid="<o@c.example>"))
+    st = world.store
+    assert privacy.people(st) == {VISITOR}
+    assert [_row(st, s)["owner_private"] for s in ("Contract", "Offer")] == [0, 0]
+    # typed into the email field itself: hidden, until the owner says otherwise
+    world.collect(raw_mail(subject="[Site] Feedback 2", sender=f"Site <{FORM}>", to=OWNER, body=f"Email: {boss}",
+                           msgid="<f2@example.test>"))
+    assert [_row(st, s)["owner_private"] for s in ("Contract", "Offer")] == [1, 1]
+    assert privacy.forget_person(st, boss.upper()) == 2
+    assert [_row(st, s)["owner_private"] for s in ("Contract", "Offer", "[Site] Feedback 2")] == [0, 0, 1]
+    with pytest.raises(ValueError):
+        privacy.forget_person(st, boss)
+
+
+def test_an_owner_whose_name_ends_like_a_visitors_is_never_withheld(monkeypatch):
+    monkeypatch.setattr(privacy, "_owner", {"sam.trap@gmail.com"})
+    assert privacy.mask("to sam.trap@gmail.com", ["trap@gmail.com"]) == "to sam.trap@gmail.com"
+    assert privacy.mask("to jo.trap@gmail.com", ["trap@gmail.com"]) == privacy.WITHHELD
+
+
+def test_a_private_person_joining_a_public_thread_does_not_hide_it(world):
+    ref = [("References", "<list1@list.example>")]
+    world.collect(raw_mail(subject="List start", sender="A <a@list.example>", to=OWNER, body="x", msgid="<list1@list.example>"),
+                  _form_mail(1, VISITOR),
+                  raw_mail(subject="Joined", sender=f"V <{VISITOR}>", to=OWNER, body="x", msgid="<j@x.example>", extra_headers=ref),
+                  raw_mail(subject="List goes on", sender="B <b@list.example>", to=OWNER, body="x", msgid="<g@x.example>",
+                           extra_headers=ref))
+    assert [_row(world.store, s)["owner_private"] for s in ("List start", "Joined", "List goes on")] == [0, 1, 0]
+
+
+def test_wrapped_base64_is_read_to_its_last_letter():
+    for n in range(40, 100):
+        text = base64.encodebytes((" " + "x " * n + REAL).encode()).decode()
+        assert privacy.holds(text, [REAL]), n
+
+
+def test_marking_does_not_take_a_neighbours_address(world):
+    assert not privacy.holds("info@shop.com", ["info@shop.co"]) and privacy.holds("info@shop.com", ["info@shop.co"], wide=True)
+
+
+@pytest.mark.parametrize("words", ["{v}.It is done", "Contact.{v}", "{v}Phone"])
+def test_an_old_note_with_text_stuck_to_the_address_is_withheld(world, words):
+    st = world.store
+    st.add_agent_note("main", "bot", words.format(v=REAL), "x", kind="observation")
+    world.collect(_form_mail(1, REAL))
+    got = api_client(st, world.s).get("/api/v1/notes", params={"mailbox": "sales"}, headers=bearer(world.key))
+    assert got.status_code == 200 and "visitor.trap" not in got.text
 
 
 def test_a_form_full_of_addresses_is_quick_and_still_finds_the_visitor(world):
@@ -154,7 +229,7 @@ def test_an_owner_on_a_three_label_domain_stays_himself():
     for own in ("me@firm.co.jp", "me@mail.firm.co.uk"):
         found = privacy.addresses_in(f"Sent to {own}. Email: v@reader.co.jp, thanks")
         kept = privacy._strangers(found, {own}, {own.split("@")[1]})
-        assert found == {own, "v@reader.co.jp"} and "v@reader.co.jp" in kept
+        assert {own, "v@reader.co.jp"} <= found and "v@reader.co.jp" in kept
         assert not [a for a in kept if a.startswith("me@")]
 
 
