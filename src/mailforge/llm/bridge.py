@@ -24,11 +24,12 @@ import json
 import re
 import logging
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
 import httpx
 
-from ..privacy import check_outgoing
+from ..privacy import OutgoingBlocked, check_outgoing
 from .frames import defang_messages
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -280,6 +281,11 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
     return out
 
 
+#: Whether this task's last chat request failed at the server (not: was answered with nothing
+#: usable, or was never made). Per task: other mail may be with the same bridge.
+_service_failed: ContextVar[bool] = ContextVar("mailforge_service_failed", default=False)
+
+
 class LMStudioBridge:
     """Thin async bridge to LM Studio (spec §6).
 
@@ -371,8 +377,6 @@ class LMStudioBridge:
     #: leave this machine, the address mail text would go to (for the header's reachability dot).
     ai_level: str = ""
     ai_url: str = ""
-    #: Whether the last chat request failed at the server (not: was answered with nothing usable).
-    _service_failed: bool = False
 
     def _remember_ai(self, ai: Any) -> None:
         from ..ai.registry import hosted_preset
@@ -649,6 +653,7 @@ class LMStudioBridge:
             return ""
         from ..ai import health
 
+        hosted_failed = True  # with a fallback it is an outage only when neither server answered
         if self.use_cloud and not local_only:
             out = await self._post_chat(
                 self.cloud_base_url,
@@ -664,8 +669,9 @@ class LMStudioBridge:
                 self.last_model = self.cloud_model
                 health.note_ok()
                 return out
+            hosted_failed = _service_failed.get()
             if not self.fallback_to_local:
-                health.note_failure("hosted", service=self._service_failed)
+                health.note_failure("hosted", service=_service_failed.get())
                 return ""
         out = await self._post_chat(
             self.base_url,
@@ -679,7 +685,7 @@ class LMStudioBridge:
             self.last_model = self.model_id
             health.note_ok()
         else:
-            health.note_failure("local", service=self._service_failed)
+            health.note_failure("local", service=_service_failed.get() and hosted_failed)
         return out
 
     async def _post_chat(
@@ -711,7 +717,7 @@ class LMStudioBridge:
         """
         if self.ai_disabled:  # [ai] backend = "none": no model call of any kind
             return ""
-        self._service_failed = False  # an empty answer is still an answer
+        _service_failed.set(False)  # an empty answer is still an answer
         payload: dict[str, Any] = {
             "model": model,
             "messages": defang_messages(messages),
@@ -747,8 +753,8 @@ class LMStudioBridge:
         except Exception as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
             # Another 4xx (too long, not accepted) is about this request, not about the server.
-            self._service_failed = isinstance(e, httpx.HTTPError) and (
-                status is None or status >= 500 or status in (401, 402, 403, 404, 408, 429))
+            _service_failed.set(isinstance(e, httpx.HTTPError) and not isinstance(e, OutgoingBlocked) and (
+                status is None or status >= 500 or status in (401, 402, 403, 404, 408, 429)))
             if not local and status in (401, 402, 403, 429):
                 if status not in self._cloud_warned:
                     self._cloud_warned.add(status)

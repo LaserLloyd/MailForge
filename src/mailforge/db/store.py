@@ -705,6 +705,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         # Of two copies with one Message-ID the live one gets the live number.
         rows = self.conn.execute(
             "SELECT id, message_id, from_addr, received_at FROM messages WHERE account_id=? AND folder=? "
+            "AND server_deleted_at IS NULL "  # gone from the server: it must not claim a number there
             "ORDER BY (purged_at IS NOT NULL), trashed, uid DESC",
             (int(account_id), folder)).fetchall()
         held = Counter(ident(r["message_id"]) for r in rows)

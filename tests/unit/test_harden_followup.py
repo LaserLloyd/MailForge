@@ -363,6 +363,23 @@ def test_only_the_servers_own_failure_is_an_outage(store, monkeypatch, reply, co
         health.reset()
 
 
+def test_a_request_kept_back_for_privacy_is_not_an_outage(monkeypatch):
+    from mailforge.ai import health
+    from mailforge.llm import bridge as B
+    from mailforge.privacy import OutgoingBlocked
+
+    def blocked(_payload):
+        raise OutgoingBlocked()
+
+    monkeypatch.setattr(B, "check_outgoing", blocked)
+    health.reset()
+    try:
+        asyncio.run(LMStudioBridge.from_settings(model_settings()).chat([{"role": "user", "content": "x"}]))
+        assert health.unavailable() and not health.service_failed()
+    finally:
+        health.reset()
+
+
 def test_an_agent_cannot_have_ordinary_mail_rewritten_by_a_hosted_model(store):
     from mailforge.agent.revisions import revise_draft
 
@@ -450,6 +467,11 @@ def test_a_reused_message_id_does_not_take_over_the_stored_mail(store):
     server = {5: ident, 51: ident, 90: ident}  # 5: an old copy that was never collected
     assert store.renumber_folder(acc, "INBOX", server, {5: theirs, 51: mine, 90: theirs}) == {51}
     assert store.get_message(first)["uid"] == 51
+    # one already deleted at the server claims no number there, so the later mail is collected
+    store.conn.execute("INSERT INTO messages(account_id,folder,uid,message_id,thread_id,from_addr,received_at,"
+                       "server_deleted_at,purged_at) VALUES(?,'INBOX',7,?,'t','x@example.test','2026-01-01',"
+                       "'2026-01-02','2026-01-02')", (acc, ident))
+    assert store.renumber_folder(acc, "INBOX", {51: ident, 90: ident}, {51: mine, 90: theirs}) == {51}
     # nothing tells them apart: not matched, so no delete or move can hit the wrong mail
     assert store.renumber_folder(acc, "INBOX", server) == set()
     assert store.get_message(first)["uid"] >= store.GONE_UID_BASE
