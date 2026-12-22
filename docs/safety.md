@@ -36,6 +36,15 @@ bypassed, the worst case stays bounded — the only thing the model can do is
   can restore it, and only then destroyed. Whether the provider's copy goes too
   is yours to set: `server_delete_mode` is `trash` (server-side move into the
   account's Trash folder, recoverable there), `expunge`, or `off`.
+- **You confirm what cannot be undone.** Sending, deleting for good, releasing mail
+  from quarantine, teaching the spam filter, discarding a reply draft and deleting a
+  saved draft or template ask first. The inbox's one-tap actions do not, because
+  each has an Undo. Spam and flagged mail you delete is erased after about 15
+  minutes, not after the holding period, and the notice says so.
+- **An interrupted send is never repeated by itself.** If the connection drops after
+  the text was handed over, or MailForge stops in the middle of a send, the result is
+  recorded as unknown, the draft waits for you again, and the next Send warns that the
+  mail may already be out.
 - **Recipients are bound, not invented.** A draft can only go to someone already
   in the thread, in your contacts, or on the auto-built allowlist.
 - **Secrets never hit disk in plaintext.** Credentials live in your OS keyring.

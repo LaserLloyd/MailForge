@@ -88,7 +88,8 @@ a time range, newest first, after one confirmation that lists the counts.
 
 Undo is refused ("changed since") when you or another change touched the mail afterwards: an
 agent's undo never rolls back your own work. A failed undo (the server refused the move back, or
-the mail was purged) is recorded as an error and never reported as done.
+the mail was purged) is recorded as an error and never reported as done. Revoking an agent's key
+does not cancel a folder move it queued in the last 20 seconds: undo that one.
 
 ## Limits
 

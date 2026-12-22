@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## Unreleased
+
+- **Security.** An agent with only the `tag` permission could run script in the owner's page through a tag's reason text. A recipient field could show one address in the Send confirm and send to another. Mail text could carry chat control tokens to a local model server, and a few kilobytes of crafted text could stall mail collection for minutes. All fixed; `docs/REVIEW-20261222.md` has the full list.
+- **Collecting mail.** A message that cannot be parsed no longer blocks the mailbox or vanishes: it is stored with what could be read, held for review. Attachments over a cap, odd charsets and broken headers cost only the part that is broken.
+- **Sending.** A send whose result is unknown is recorded as unknown and never repeated without a warning; a draft cut off by a crash waits for you again; nothing is sent when it cannot be recorded first.
+- **Deleting and moving on the server** is refused while a renumbered folder has not been matched again. A second delete starts a new holding period.
+- **Asking first.** Releasing quarantined mail, teaching the spam filter, discarding a draft and deleting a saved draft or template now ask. Undo refuses, with a reason, when the mail changed since.
+- **Tests.** An adversarial set of 52 attacks and 17 harmless look-alikes runs through the real ingest and drafting with a model that obeys the attacker (`tests/fixtures/adversarial/`).
+
 ## 0.11.0 — 2026-12-23
 
 - **Today is the first screen.** It lists what needs you now, with the reason on each row: bills by due date (overdue ones marked), people waiting for an answer and for how long, official mail nobody has dealt with, and mail you asked to have back. Then the mail you sent from MailForge that asks something and got no answer in 3 days, newsletters and ads folded into one line (Show, All done, Stop them), and the rest of New. It is worked out from stored mail by rule: no model, nothing moved, nothing sent. New, Later and Done are unchanged and one tab away.
