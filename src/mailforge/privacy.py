@@ -59,7 +59,7 @@ _AT = re.compile(r" ?[\[({<\u3010\u300c] ?(?:at|@) ?[\])}>\u3011\u300d] ?| (?:at
 _DOT = re.compile(r" ?[\[({<\u3010\u300c] ?(?:dot|\.) ?[\])}>\u3011\u300d] ?| dot |(?<=\w) \. ?(?=\w)")
 _ESC = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
 #: Switches of character set in Japanese mail text (ISO-2022): invisible, right beside an address.
-_ISO2022 = re.compile(rb"\x1b[$(),\-.][\x20-\x7e]{1,2}")
+_ISO2022 = re.compile(rb"\x1b(?:\$\(?|[(),\-.])[@-Z]")
 _BREAK = re.compile(r"\\[nrt]")
 _QP = re.compile(r"=([0-9A-Fa-f]{2})")
 _TAG = re.compile(r"<[^<>@]{0,300}>")
