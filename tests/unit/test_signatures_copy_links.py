@@ -200,7 +200,7 @@ def test_bridge_get_still_shows_tokens_only():
     row = {"id": 1, "site_id": "main", "account_name": "a", "from_addr": "x@y.test",
            "from_name": "X", "subject": "s", "to_addrs": "", "received_at": "",
            "has_attachments": 0, "seen": 0, "archived": 0, "trashed": 0, "quarantined": 0,
-           "screening_status": "CONTENT", "screening_reason": "", "purged_at": None,
+           "owner_private": 0, "screening_status": "CONTENT", "screening_reason": "", "purged_at": None,
            "sanitized_text": "Pay here [link_0]", "thread_id": "t", "link_count": 1}
     out = json.dumps(_message_json(row, full=True))
     assert "[link_0]" in out and "http" not in out

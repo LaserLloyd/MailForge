@@ -262,6 +262,8 @@ def bootstrap_allowlist(account: IMAPAccount, store: Store) -> int:
 class IMAPListener:
     """IDLE-driven ingest loop for one IMAP account (spec §5)."""
 
+    settings: object = None  # the service's live settings (private rules); see __init__
+
     def __init__(
         self,
         account: IMAPAccount,

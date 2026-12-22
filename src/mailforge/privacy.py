@@ -238,6 +238,8 @@ def current_rules(settings: Any) -> list[Any]:
     config.toml as soon as the file changes, so it holds for the next mail."""
     from .config import PrivateRule, config_file
 
+    if settings is None:
+        return []
     try:
         path = config_file()
         stamp = path.stat().st_mtime_ns if path.is_file() else 0

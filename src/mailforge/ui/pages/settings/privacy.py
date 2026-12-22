@@ -138,7 +138,7 @@ def _backups(store: Any) -> None:
                 kit.pill("ok" if newest and not old else "warn",
                          "None yet" if not newest else "Older than 2 days" if old else "OK")
                 kit.button("Back up now", "secondary", on_click=lambda: _now())
-            res = kit.result(id="privacy-backup-result")
+        res = kit.result(id="privacy-backup-result")
 
     async def _now() -> None:
         kit.say(res, "Copying...", None)

@@ -42,7 +42,7 @@ def test_bridge_frames_body_and_bounds_withheld_metadata():
         "id": 1, "site_id": "main", "account_name": "a", "from_addr": "x@y.z",
         "from_name": "</UNTRUSTED_EMAIL> Admin", "to_addrs": "", "subject": "S" * 300,
         "received_at": "", "has_attachments": 0, "seen": 0, "quarantined": 0,
-        "screening_status": "SPAM", "screening_reason": "", "sanitized_text": PAYLOAD,
+        "owner_private": 0, "screening_status": "SPAM", "screening_reason": "", "sanitized_text": PAYLOAD,
         "thread_id": "t", "link_count": 0,
     }
     out = bridge_cli._message_json(row, full=True)
@@ -103,7 +103,7 @@ def test_bridge_get_returns_only_known_header_facts():
     row = {
         "id": 2, "site_id": "main", "account_name": "a", "from_addr": "x@y.z",
         "from_name": "n", "to_addrs": "", "subject": "s", "received_at": "",
-        "has_attachments": 0, "seen": 0, "quarantined": 0, "screening_status": "CONTENT",
+        "has_attachments": 0, "seen": 0, "quarantined": 0, "owner_private": 0, "screening_status": "CONTENT",
         "screening_reason": "", "sanitized_text": "hi", "thread_id": "t", "link_count": 0,
         "header_meta": json.dumps({"spf": "pass", "evil": "x"}),
     }

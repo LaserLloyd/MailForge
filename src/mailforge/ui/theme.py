@@ -571,9 +571,20 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
     opacity: 1; pointer-events: auto; }
 }
 .mf-reader-actions .mf-act.q-btn { min-height: 34px; }
+/* outline buttons write in the text tones, readable on light and dark alike */
+.mf-act.q-btn--outline.text-primary { color: var(--text-link) !important; }
+.mf-act.q-btn--outline.text-negative { color: var(--danger-text) !important; }
+.mf-act.q-btn--outline.text-positive { color: var(--success-text) !important; }
+.mf-key { display: inline-block; min-width: 26px; padding: 2px 7px; text-align: center; font-family: var(--font-mono);
+  font-size: 12.5px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--radius-sm); }
 .q-btn:focus-visible, .bb-row:focus-visible, .mf-tab:focus-visible, a:focus-visible {
   outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
 
+@media (max-width: 1099px) {
+  .mf-tab.q-btn, .mf-act.q-btn, .mf-reader-actions .mf-act.q-btn { min-height: 40px; }
+  /* a tap on the sender opens the mail, like the rest of the row (the reader copies it) */
+  .bb-mail-list .bb-copy-addr { pointer-events: none; }
+}
 @media (max-width: 760px) {
   .mf-wide-only { display: none !important; }
   .mf-frame { height: 70vh; }
@@ -587,12 +598,10 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
   .bb-mail-filters > .mf-compose .q-icon { margin: 0; font-size: 22px; }
   .bb-mail-filters > .mf-search-go { display: none; }
   .mf-selectline { min-height: 40px; }
-  /* a tap on the sender opens the mail, like the rest of the row (the reader copies it) */
-  .bb-mail-list .bb-copy-addr { pointer-events: none; }
   .bb-mail-list { padding: 4px !important; }
   .bb-mail-list > .bb-row { padding: 9px 8px 2px; }
-  .bb-row .mf-act.q-btn { min-height: 44px; padding: 0 10px; font-size: 13px; }
-  .bb-row .mf-actions { margin-top: -6px; }
+  .bb-row .mf-act.q-btn { min-height: 40px; padding: 0 10px; font-size: 13px; }
+  .bb-row .mf-actions { margin-top: 0; }
   .mf-fold .mf-act.q-btn { min-height: 44px; padding: 0 8px; }
   .mf-undo { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }

@@ -38,6 +38,8 @@ PAGES = {
     "spam": "/spam",
     "compose": "/compose",
     "outbox": "/outbox",
+    "senders": "/senders",
+    "keys": "/settings/keys",
     "settings": "/settings",
     "settings-mailboxes": "/settings/mailboxes",
     "settings-ai": "/settings/ai",
@@ -63,9 +65,13 @@ JS = r"""
   const se = document.scrollingElement;
   if (se.scrollWidth > vw) out.push({k: 'hscroll', d: `scrollWidth ${se.scrollWidth} > innerWidth ${vw}`});
 
+  const faded = (el) => {   // e.g. row actions that appear under the pointer
+    for (let p = el; p && p !== document.body; p = p.parentElement) if (+getComputedStyle(p).opacity === 0) return true;
+    return false;
+  };
   const visible = (el) => {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false;
+    if (cs.display === 'none' || cs.visibility === 'hidden' || faded(el)) return false;
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
@@ -118,7 +124,8 @@ JS = r"""
 
   // 2. buttons
   const btns = [...document.querySelectorAll('.q-btn, button, [role=button]')]
-    .filter(b => visible(b) && !clipped(b) && !offscreenX(b));
+    .filter(b => visible(b) && !clipped(b) && !offscreenX(b)
+      && getComputedStyle(b).pointerEvents !== 'none');   // a tap goes to what is under it
   const inside = (a, b) => a === b || a.contains(b) || b.contains(a);
   const hit = (r1, r2) => {
     const w = Math.min(r1.right, r2.right) - Math.max(r1.left, r2.left);

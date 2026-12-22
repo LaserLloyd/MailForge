@@ -326,7 +326,7 @@ def cmd_run(args) -> int:
     def _watch_for_outage() -> None:
         while not (home / "stop-imap").exists():
             time.sleep(0.5)
-        imap.stop()
+        imap.cut()
 
     threading.Thread(target=_watch_for_outage, daemon=True).start()
     info = {

@@ -1911,7 +1911,7 @@ def render(
         ui.label("Keyboard").style("font-size: 17px; font-weight: 800")
         for key, what in TV.KEYS:
             with ui.row().classes("w-full items-center no-wrap").style("gap: 12px"):
-                ui.html(f'<kbd class="ui-kbd">{TV.escape(key)}</kbd>').style("min-width: 64px")
+                ui.html(f'<kbd class="mf-key">{TV.escape(key)}</kbd>').style("min-width: 64px")
                 ui.label(what).style("font-size: 13.5px")
         with ui.row().classes("w-full justify-end"):
             ui.button("Close", on_click=keys_dialog.close).props("flat no-caps")

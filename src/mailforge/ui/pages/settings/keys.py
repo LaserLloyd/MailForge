@@ -44,7 +44,7 @@ def describe(r: C.KeyRow) -> str:
 
 def render(ctx: Ctx) -> None:
     store, settings = ctx.store, ctx.settings
-    box = ui.element("div").classes("w-full")
+    box = ui.element("div").style("display: contents")
 
     def draw() -> None:
         box.clear()
@@ -142,9 +142,9 @@ def render(ctx: Ctx) -> None:
                     "It works." if worked else "It could not be tried from here."), type="positive")
                 presend.safe_ui(client, draw)
 
-            with kit.actions():
-                kit.button("Cancel", "secondary", on_click=dlg.close)
-                kit.button("Try and save", "primary", on_click=_save)
+            with ui.row().classes("justify-end w-full").style("gap: 8px"):
+                ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+                ui.button("Try and save", on_click=_save).props("unelevated no-caps color=primary")
         dlg.on("hide", dlg.delete)
         dlg.open()
 
@@ -167,9 +167,9 @@ def render(ctx: Ctx) -> None:
                 presend.safe_notify(client, f"Removed {r.name}.", type="positive")
                 presend.safe_ui(client, draw)
 
-            with kit.actions():
-                kit.button("Cancel", "secondary", on_click=dlg.close)
-                kit.button("Remove", "danger", on_click=_go)
+            with ui.row().classes("justify-end w-full").style("gap: 8px"):
+                ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+                ui.button("Remove", on_click=_go).props("unelevated no-caps color=negative")
         dlg.on("hide", dlg.delete)
         dlg.open()
 

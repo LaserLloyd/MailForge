@@ -498,7 +498,7 @@ def test_a_rule_added_from_a_terminal_holds_for_the_next_mail_and_survives_a_sav
     import mailforge.config as cfg
 
     path = tmp_path / "config.toml"
-    path.write_text("")
+    path.write_text("", encoding="utf-8")
     monkeypatch.setattr(cfg, "config_file", lambda: path)
     running = settings(private_rules=[])
     assert privacy.current_rules(running) == []
@@ -507,7 +507,7 @@ def test_a_rule_added_from_a_terminal_holds_for_the_next_mail_and_survives_a_sav
     os.utime(path, ns=(1, path.stat().st_mtime_ns + 10**9))
     assert [r.name for r in privacy.current_rules(running)] == ["Contact form"]
     running.save()
-    assert "Contact form" in path.read_text()
+    assert "Contact form" in path.read_text(encoding="utf-8")
 
 
 def test_a_new_rule_marks_stored_mail_and_the_people_in_it(world):

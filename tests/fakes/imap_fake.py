@@ -125,6 +125,7 @@ class _Handler(socketserver.StreamRequestHandler):
 
     def handle(self):
         srv = self.server.owner
+        srv.connections.append(self.connection)
         self.user = None
         self.folder = None
         self.readonly = False
@@ -461,6 +462,7 @@ class FakeImap:
         self.folders: dict[str, list[_Msg]] = {f: [] for f in folders}
         self.next_uid: dict[str, int] = {f: 1 for f in folders}
         self._log = None
+        self.connections: list = []
         ctx = None
         if certfile:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -471,6 +473,17 @@ class FakeImap:
         self.port = self._srv.server_address[1]
         self._thread = threading.Thread(target=self._srv.serve_forever,
                                         kwargs={"poll_interval": 0.05}, daemon=True)
+
+    def cut(self):
+        """Go away as a crashed server does: open connections end, new ones are refused."""
+        import socket
+
+        self.stop()
+        for c in self.connections:
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def _record(self, line: str):
         self.commands.append(line)

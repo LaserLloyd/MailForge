@@ -43,10 +43,10 @@ def test_a_snapshot_of_a_database_in_use_is_complete_single_file_and_private(sto
 def test_old_daily_snapshots_rotate_and_other_files_are_left_alone(store, tmp_path):
     d = B.folder(_db(tmp_path))
     mine = d / "my-own-copy.db"
-    mine.write_text("x")
+    mine.write_text("x", encoding="utf-8")
     for i in range(12):
         at = datetime.now(timezone.utc) - timedelta(days=20 - i)
-        (d / f"mailforge-daily-{at:%Y%m%dT%H%M%S}Z.db").write_text("old")
+        (d / f"mailforge-daily-{at:%Y%m%dT%H%M%S}Z.db").write_text("old", encoding="utf-8")
     B.create(_db(tmp_path), "daily")
     daily = [s for s in B.list_snapshots(_db(tmp_path)) if s.kind == "daily"]
     assert len(daily) == B.KEEP["daily"] and mine.exists()
