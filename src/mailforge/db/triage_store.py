@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS server_moves (
   due_at TEXT NOT NULL, new_uid INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, done_at TEXT);
 CREATE INDEX IF NOT EXISTS server_moves_due ON server_moves(status, due_at);
-CREATE TABLE IF NOT EXISTS private_people (addr TEXT PRIMARY KEY, why TEXT);
+CREATE TABLE IF NOT EXISTS private_people (addr TEXT PRIMARY KEY, why TEXT, added_at TEXT);
 CREATE TABLE IF NOT EXISTS image_allow (sender TEXT PRIMARY KEY, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS triage_meta (key TEXT PRIMARY KEY, value TEXT);
 """

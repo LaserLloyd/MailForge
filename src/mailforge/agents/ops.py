@@ -266,7 +266,7 @@ def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         if privacy.draft_private(ctx.store, r, actor=ctx.actor):
             continue
         row = bc._draft_row(r, ctx.store, full=False)
-        if privacy.own_words(r, ctx.actor):
+        if privacy.own_words(ctx.store, r, ctx.actor):
             row = privacy.as_written(row)
         row["author"] = r["author"] or ""
         out.append(row)
@@ -276,15 +276,7 @@ def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
 def _draft_get(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     out = _bridge(bc._draft_get)(ctx, p)
     draft = ctx.store.get_draft(bc._required_int(p, "draft_id"))
-    return privacy.as_written(out) if privacy.own_words(draft, ctx.actor) else out
-
-
-def _notes(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
-    out = _bridge(bc._op_notes)(ctx, p)
-    for note in out.get("notes") or []:
-        if str(note.get("author") or "") == ctx.agent_id:  # its own words, whoever they name
-            note.update(privacy.as_written(note))
-    return out
+    return privacy.as_written(out) if privacy.own_words(ctx.store, draft, ctx.actor) else out
 
 
 def _trash_queue(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
@@ -633,7 +625,7 @@ def _reply(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     ctx.draft_id = did
     ctx.after = _draft_snapshot(ctx.store, did)
     ctx.undo_ref = f"draft_create:{did}"
-    return out
+    return privacy.as_written(out)
 
 
 def _compose(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
@@ -690,7 +682,7 @@ def _edit_draft(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     ctx.draft_id = did
     ctx.before, ctx.after = before, _draft_snapshot(ctx.store, did)
     ctx.undo_ref = f"draft_edit:{did}"
-    return privacy.as_written(out) if privacy.own_words(ctx.store.get_draft(did), ctx.actor) else out
+    return privacy.as_written(out) if privacy.own_words(ctx.store, ctx.store.get_draft(did), ctx.actor) else out
 
 
 def _withdraw(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
@@ -763,7 +755,7 @@ OPS: dict[str, Op] = {o.name: o for o in (
     Op("weekly-summary", C.READ_LIST, "site_wide", False, _bridge(bc._op_weekly)),
     Op("daily-brief", C.READ_LIST, "site_wide", False,
        lambda ctx, p: bc._daily_brief(ctx.store, ctx.site)),
-    Op("notes", C.READ_LIST, "site_wide", False, _notes),
+    Op("notes", C.READ_LIST, "site_wide", False, _bridge(bc._op_notes)),
     Op("drafts", C.READ_LIST, "mailbox", False, _drafts),
     Op("draft", C.READ_BODY, "message", False, _draft_get, draft_id=True),
     Op("attachments", C.READ_BODY, "message", False, _bridge(_T["attachments"]), ("message_id",)),

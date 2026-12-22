@@ -27,17 +27,21 @@ from __future__ import annotations
 
 import base64
 import binascii
+from datetime import datetime, timezone
+import hashlib
 import html
+import json
 import logging
 import re
 import threading
 import unicodedata
+from functools import lru_cache
 from typing import Any, Iterable
 from urllib.parse import unquote
 
 import httpx
 
-from .triage.tags import _FREEMAIL, sender_domain
+from .triage.tags import _FREEMAIL, _extractor, sender_domain
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +67,8 @@ _B64 = re.compile(r"[A-Za-z0-9+/_\-]{16,}(?:\r?\n[A-Za-z0-9+/_\-]{4,})*")
 _HEX = re.compile(r"[0-9a-fA-F]{16,}")
 _LOCAL = frozenset("abcdefghijklmnopqrstuvwxyz0123456789.!#$%&'*+/=?^_`{|}~-")
 _GLUE = re.compile(r"[=/?&*{|`'#!]")
+#: Without an "@", only text with one of these could still hide one.
+_HINT = re.compile(r"[%&=\\\uff20\ufe6b]|\bat\b|[\[({<] ?at|[A-Za-z0-9+/_\-]{16}", re.I)
 #: A string longer than this that is one encoded block (an attachment) is searched as bytes.
 _BIG = 200_000
 
@@ -76,17 +82,39 @@ class OutgoingBlocked(httpx.HTTPError):
 
 
 # --------------------------------------------------------------------------- reading an address
+#: A real domain has far fewer labels; the rest of a longer run is not read.
+_MAX_LABELS = 10
+
+
+@lru_cache(maxsize=4096)
+def _ascii(label: str) -> str:
+    if label.isascii():
+        return label
+    try:
+        return label.encode("idna").decode("ascii")
+    except UnicodeError:
+        return label
+
+
 def canonical(local: str, domain: str) -> str:
     """One spelling per mailbox: lower case, no "+tag", the domain in its ASCII (IDNA) form."""
-    labels = []
-    for label in domain.lower().strip(".").split("."):
-        if not label.isascii():
-            try:
-                label = label.encode("idna").decode("ascii")
-            except UnicodeError:
-                pass
-        labels.append(label)
-    return f"{local.lower().split('+', 1)[0]}@{'.'.join(labels)}"
+    labels = domain.lower().strip(".").split(".", _MAX_LABELS)[:_MAX_LABELS]
+    return f"{local.lower().split('+', 1)[0]}@{'.'.join(_ascii(x) for x in labels)}"
+
+
+@lru_cache(maxsize=4096)
+def _readings(domain: str) -> tuple[str, ...]:
+    """The domain, and its shorter readings when it does not end like a domain: the sentence
+    glued to "x.example.Thanks". "firm.co.jp" ends properly and is never cut to "firm.co"."""
+    parts = [p.strip("-") for p in domain.split(".", _MAX_LABELS)[:_MAX_LABELS] if p.strip("-")]
+    if len(parts) < 2:
+        return ()
+    full = ".".join(parts)
+    try:
+        ends_well = bool(_extractor()(".".join(_ascii(x) for x in parts)).suffix)
+    except Exception:  # noqa: BLE001 - an odd string: read it both ways
+        ends_well = False
+    return (full,) if ends_well else tuple(".".join(parts[:n]) for n in range(len(parts), 1, -1))
 
 
 def _decode(text: str) -> str:
@@ -112,25 +140,49 @@ def _around(text: str, found: set[str]) -> None:
     "*x@y*", "x@y.example.Thanks") yields the address with and without the glue."""
     at = text.find("@")
     while at >= 0:
-        lo = at
-        if lo and text[lo - 1] == '"':  # "name"@host
+        end = at - 1 if at and text[at - 1] == '"' else at  # "name"@host
+        # Each side is read twice: as far as an address may reach, and only over ASCII. Japanese
+        # text, a curly quote or an arrow right beside an address is not part of it.
+        starts, ends = set(), set()
+        lo = end
+        while lo > 0 and end - lo < 64:
+            ch = text[lo - 1]
+            if ch > "\x7f":
+                starts.add(lo)
+                if not ch.isalnum():
+                    break
+            elif ch not in _LOCAL:
+                break
             lo -= 1
-        end = lo
-        while lo > 0 and end - lo < 64 and (text[lo - 1] in _LOCAL or text[lo - 1] > "\x7f"):
-            lo -= 1
+        starts.add(lo)
         hi = at + 1
-        while hi < len(text) and hi - at < 254 and (text[hi].isalnum() or text[hi] in ".-"):
+        while hi < len(text) and hi - at < 254:
+            ch = text[hi]
+            if ch > "\x7f":
+                ends.add(hi)
+                if not ch.isalnum():
+                    break
+            elif not (ch.isalnum() or ch in ".-"):
+                break
             hi += 1
-        local, domain = text[lo:end], text[at + 1:hi].strip(".-")
-        if local and "." in domain:
-            locals_ = {local, _GLUE.split(local)[-1]}
-            locals_ |= {x.strip("_*-.'~") for x in tuple(locals_)}
-            parts = [p.strip("-") for p in domain.split(".") if p.strip("-")]
-            for name in locals_:
-                if name:
-                    for n in range(2, len(parts) + 1):
-                        found.add(canonical(name, ".".join(parts[:n])))
+        ends.add(hi)
+        # the first and the last reading of each side are enough: all ASCII, or everything
+        for a in {max(starts), min(starts)}:
+            local = text[a:end]
+            names = {local, _GLUE.split(local)[-1]}
+            names |= {x.strip("_*-.'~") for x in tuple(names)}
+            for b in {min(ends), max(ends)}:
+                for domain in _readings(text[at + 1:b].strip(".-")):
+                    found.update(canonical(n, domain) for n in names if n)
         at = text.find("@", at + 1)
+
+
+def _in_binary(data: bytes, found: set[str]) -> None:
+    """Addresses standing as plain text in any bytes (a file with a binary head)."""
+    at = data.find(b"@")
+    while at >= 0:
+        _around(data[max(0, at - 64): at + 200].decode("ascii", "replace").lower(), found)
+        at = data.find(b"@", at + 1)
 
 
 def addresses_in(*texts: Any, _depth: int = 0) -> set[str]:
@@ -146,6 +198,8 @@ def addresses_in(*texts: Any, _depth: int = 0) -> set[str]:
         raw = str(text or "")
         if not raw:
             continue
+        if "@" not in raw and not _HINT.search(raw):
+            continue  # nothing in it could be an address in any spelling
         forms = [raw]
         if "\n" in raw:
             forms.append(_FOLD.sub("", raw))
@@ -175,6 +229,7 @@ def addresses_in(*texts: Any, _depth: int = 0) -> set[str]:
                     continue
                 if _mentions(got):
                     found |= addresses_in(got, _depth=_depth + 1)
+                _in_binary(got, found)
         for m in _HEX.finditer(raw):
             run = m.group(0)
             for shift in (0, 1):
@@ -195,8 +250,12 @@ def _mentions(data: bytes) -> bool:
     return odd * 10 <= len(sample)
 
 
-def _in_bytes(data: bytes, people: Iterable[str]) -> bool:
+def _in_bytes(data: bytes, people: set[str]) -> bool:
     """A whole file (an attachment): the plain, UTF-16 and URL spellings, fast at any size."""
+    found: set[str] = set()
+    _in_binary(data, found)
+    if found & people:
+        return True
     low = data.lower()
     for p in people:
         for form in (p, p.replace("@", "%40"), p.replace("@", "&#64;")):
@@ -288,32 +347,40 @@ def remember(store: Any, addresses: Iterable[str], why: str) -> None:
     fresh = {canonical(*a.rsplit("@", 1)) for a in addresses if "@" in a} - known
     if not fresh:
         return
-    for addr in fresh:
-        store.conn.execute("INSERT OR IGNORE INTO private_people(addr,why) VALUES(?,?)", (addr, str(why)[:80]))
-    store.conn.commit()
+    # One transaction: a busy database undoes both, and the mail that brought them is read again.
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        for addr in fresh:
+            store.conn.execute("INSERT OR IGNORE INTO private_people(addr,why,added_at) VALUES(?,?,?)",
+                               (addr, str(why)[:80], now))
+        _sweep(store, fresh)
+        store.conn.commit()
+    except BaseException:
+        store.conn.rollback()
+        raise
     people(store)
-    _sweep(store, fresh)
 
 
 def _sweep(store: Any, fresh: set[str]) -> None:
-    """Mark stored mail from, to or naming ``fresh``. SQL narrows it to mail that holds a word of
-    the name or the domain; :func:`holds` decides."""
+    """Mark stored mail from, to or naming ``fresh`` (no commit). SQL narrows it to mail that
+    holds a word of the name AND one of the domain; :func:`holds` decides."""
     cols = ("from_addr", "from_name", "to_addrs", "cc_addrs", "subject", "sanitized_text", "raw_html")
     ids: set[int] = set()
     for addr in fresh:
         local, _at, domain = addr.partition("@")
+        where, args = [], []
         for part in (local, domain.rpartition(".")[0]):
             word = max(re.split(r"[^a-z0-9]+", part), key=len)
-            if len(word) < 3:
-                word = part  # nothing long enough to be selective: the whole part
-            like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            for r in store.conn.execute(
-                f"SELECT id, {', '.join(cols)} FROM messages WHERE owner_private=0 AND purged_at IS NULL AND ("
-                + " OR ".join(f"CAST({c} AS TEXT) LIKE ? ESCAPE '\\'" for c in cols) + ")", [like] * len(cols)):
-                if int(r["id"]) not in ids and any(holds(_text(r[c]), fresh) for c in cols):
-                    ids.add(int(r["id"]))
+            if len(word) >= 3 and not word.startswith("xn"):  # too short, or stored in another script
+                where.append("(" + " OR ".join(f"CAST({c} AS TEXT) LIKE ?" for c in cols) + ")")
+                args += [f"%{word}%"] * len(cols)
+        for r in store.conn.execute(
+            f"SELECT id, {', '.join(cols)} FROM messages WHERE owner_private=0 AND purged_at IS NULL"
+            + "".join(f" AND {w}" for w in where), args):
+            if int(r["id"]) not in ids and any(holds(_text(r[c]), fresh) for c in cols):
+                ids.add(int(r["id"]))
     for mid in ids:
-        mark(store, mid, "conversation")
+        mark(store, mid, "conversation", commit=False)
 
 
 def _text(value: Any) -> str:
@@ -380,12 +447,24 @@ def decide(store: Any, settings: Any, *, mailbox: str, from_addr: str, to_addrs:
         return "conversation"
     if thread_id and not str(thread_id).startswith("subj:") and store.conn.execute(
             "SELECT 1 FROM messages WHERE thread_id=? AND owner_private=1 LIMIT 1", (thread_id,)).fetchone():
-        remember(store, others(addresses_in(from_addr, *party)), "conversation")  # a second address of theirs
+        # Only this mail: whoever else takes part (a partner the owner forwarded it to) is no
+        # private person, and learning him here would hide all of his other mail.
         return "conversation"
     return ""
 
 
-def mark(store: Any, message_id: int, why: str) -> None:
+def settle(store: Any, message_id: int, before: frozenset[str]) -> None:
+    """After storing a mail as public: judge it once more when another mailbox's listener
+    added a person between the decision and the INSERT."""
+    now = people(store)
+    if now - before:
+        r = store.conn.execute("SELECT from_addr, from_name, to_addrs, cc_addrs, subject, sanitized_text, raw_html "
+                               "FROM messages WHERE id=?", (int(message_id),)).fetchone()
+        if r is not None and any(holds(_text(v), now) for v in tuple(r)):
+            mark(store, message_id, "conversation")
+
+
+def mark(store: Any, message_id: int, why: str, *, commit: bool = True) -> None:
     """Make a stored mail private and drop what models made of it."""
     mid = int(message_id)
     c = store.conn
@@ -394,7 +473,8 @@ def mark(store: Any, message_id: int, why: str) -> None:
     c.execute("DELETE FROM tag_queue WHERE message_id=?", (mid,))
     c.execute("UPDATE classifications SET rationale='' WHERE message_id=?", (mid,))
     c.execute("DELETE FROM chunks WHERE source_kind='thread_history' AND source_id=?", (str(mid),))
-    c.commit()
+    if commit:
+        c.commit()
 
 
 def apply_rules(store: Any, settings: Any, *, added: Any = None) -> int:
@@ -408,28 +488,37 @@ def apply_rules(store: Any, settings: Any, *, added: Any = None) -> int:
 
     before = count()
     rules = [r for r in current_rules(settings) if r.enabled and (r is added or not r.header)]
+    own, domains = _own_addresses(settings, rules)
     for r in store.conn.execute(
-        "SELECT m.id, m.from_addr, m.from_name, m.to_addrs, m.cc_addrs, m.subject, m.sanitized_text, m.raw_html, "
-        "m.private_rule, a.name AS mailbox FROM messages m JOIN accounts a ON a.id=m.account_id "
+        "SELECT m.id, m.from_addr, m.from_name, m.subject, a.name AS mailbox FROM messages m "
+        "JOIN accounts a ON a.id=m.account_id "
         "WHERE (m.owner_private=0 OR m.private_rule='check failed') AND m.purged_at IS NULL").fetchall():
         rule = next((x for x in rules if rule_matches(x, mailbox=r["mailbox"], from_addr=r["from_addr"] or "",
                                                       subject=r["subject"] or "", headers=None)), None)
-        if rule is not None:
-            own, domains = _own_addresses(settings, rules)
-            names = [str(a["filename"] or "") for a in store.conn.execute(
-                "SELECT filename FROM attachments WHERE message_id=?", (int(r["id"]),))]
-            found = addresses_in(r["from_addr"], r["from_name"], r["subject"], _text(r["sanitized_text"]),
-                                 _text(r["raw_html"]), *names)
-            mark(store, int(r["id"]), rule.name)
-            remember(store, {a for a in found if a not in own and sender_domain(a) not in domains}, rule.name)
-        # "check failed" without a matching rule stays private: only the owner can judge it.
+        if rule is None:
+            continue  # "check failed" without a matching rule stays private: only the owner can judge it
+        mid = int(r["id"])
+        body = store.conn.execute("SELECT sanitized_text, raw_html FROM messages WHERE id=?", (mid,)).fetchone()
+        names = [str(a["filename"] or "") for a in store.conn.execute(
+            "SELECT filename FROM attachments WHERE message_id=?", (mid,))]
+        found = addresses_in(r["from_addr"], r["from_name"], r["subject"], _text(body[0]), _text(body[1]), *names)
+        mark(store, mid, rule.name)
+        remember(store, {a for a in found if a not in own and sender_domain(a) not in domains}, rule.name)
+    # What names one of them in a spelling SQL cannot search for: all mail once for every change
+    # of the list, later only mail that is new since (each was judged when it arrived).
     known = people(store)
-    if known:  # and whatever names one of them in a spelling SQL cannot search for
+    if known:
+        digest = hashlib.sha256("\n".join(sorted(known)).encode()).hexdigest()[:16]
+        done_for, _sep, upto = str(store.triage_meta("private_scan") or "").partition("|")
+        floor = int(upto or 0) if done_for == digest else 0
+        top = floor
         for r in store.conn.execute(
             "SELECT id, from_addr, from_name, to_addrs, cc_addrs, subject, sanitized_text, raw_html FROM messages "
-            "WHERE owner_private=0 AND purged_at IS NULL").fetchall():
+            "WHERE owner_private=0 AND purged_at IS NULL AND id>? ORDER BY id", (floor,)).fetchall():
+            top = int(r["id"])
             if any(holds(_text(v), known) for v in tuple(r)[1:]):
-                mark(store, int(r["id"]), "conversation")
+                mark(store, top, "conversation")
+        store.set_triage_meta("private_scan", f"{digest}|{top}")
     done = count() - before
     if done:
         log.info("%d stored message(s) are now private to the owner", done)
@@ -444,22 +533,61 @@ def is_private(row: Any) -> bool:
 
 
 def draft_private(store: Any, draft: Any, *, actor: str = "") -> bool:
-    """A draft on a private mail, or to a private person. A new mail the asking agent
+    """A draft on a private mail, or to a private person. A draft the asking agent
     (``actor``) wrote itself and nobody touched since is its own text, whoever it is to: a
     refusal for some recipients only would confirm a guess."""
     if draft["message_id"] is not None:
         row = store.conn.execute("SELECT owner_private FROM messages WHERE id=?", (draft["message_id"],)).fetchone()
         if row is not None and is_private(row):
             return True
-    elif own_words(draft, actor):
+    if own_words(store, draft, actor):
         return False
     known = people(store)
     return bool(known) and any(holds(str(draft[k] or ""), known) for k in ("recipient", "subject", "body"))
 
 
-def own_words(draft: Any, actor: str) -> bool:
-    return bool(actor) and draft["message_id"] is None and str(draft["author"] or "") == actor \
-        and not draft["human_opened_at"] and not int(draft["human_edited"] or 0)
+def own_words(store: Any, draft: Any, actor: str) -> bool:
+    """A draft the agent wrote and nobody touched, and none of it from a time when it could
+    still read who the person was."""
+    return bool(actor) and str(draft["author"] or "") == actor and not draft["human_opened_at"] \
+        and not int(draft["human_edited"] or 0) \
+        and _own_guess(store, f"{draft['recipient']} {draft['subject']} {draft['body']}", draft["created_at"])
+
+
+def _own_guess(store: Any, text: str, written_at: Any) -> bool:
+    """Whether an agent's text can only name a private person by its own guess: it was written
+    after that person became private, when no answer named them any more."""
+    named = addresses_in(text) & people(store)
+    if not named:
+        return True
+    ph = ",".join("?" for _ in named)
+    since = store.conn.execute(f"SELECT MAX(COALESCE(added_at,'9999')) FROM private_people WHERE addr IN ({ph})",
+                               tuple(named)).fetchone()[0]
+    return str(written_at or "") > str(since)
+
+
+def free_own_notes(store: Any, data: Any, agent_id: str) -> Any:
+    """Notes in an answer that the asking agent wrote itself go back as written, wherever they
+    are listed; notes from before a person became private do not."""
+    if isinstance(data, dict):
+        if data.get("author") == agent_id and "title" in data and "created_at" in data:
+            row = store.conn.execute("SELECT title, body, created_at FROM agent_notes WHERE id=?",
+                                     (data.get("id"),)).fetchone()
+            if row is not None and _own_guess(store, f"{row['title']} {row['body']}", row["created_at"]):
+                return as_written(data)
+        return {k: free_own_notes(store, v, agent_id) for k, v in data.items()}
+    if isinstance(data, list):
+        return [free_own_notes(store, v, agent_id) for v in data]
+    return data
+
+
+def mask_refusal(store: Any, message: str, payload: Any) -> str:
+    """An error text, masked, except for what the request itself said: withholding an echo would
+    confirm a guess."""
+    known = people(store)
+    if not known:
+        return message
+    return str(mask(message, known - addresses_in(json.dumps(payload, ensure_ascii=False, default=str))))
 
 
 def as_written(value: Any) -> Any:

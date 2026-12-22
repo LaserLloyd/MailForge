@@ -69,8 +69,8 @@ subject = "[Contact] *"
 
 The mark is decided before the message is stored; if the check fails, the message is private. Addresses at your own
 mailbox domains are never treated as a visitor's. A visitor's mail that is already
-stored becomes private the moment the visitor is known, and a reply in the same conversation from a second address does
-too. A rule added from a terminal holds for the running service's next mail; a rule with a `header` is applied to stored
+stored becomes private the moment the visitor is known, and so is every
+later mail in the same conversation. A rule added from a terminal holds for the running service's next mail; a rule with a `header` is applied to stored
 mail once, when it is added. What the owner writes to a visitor, and what the visitor answers, is
 private too. See `mailforge/privacy.py` for the two nets behind the rules. Limits: a name without the address, an
 address inside an image or a compressed file, and anything an agent or model saw before the rule existed are not

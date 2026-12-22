@@ -54,6 +54,18 @@ FORMS_OF_IT = {
     "base64": base64.b64encode(f"Email: {VISITOR}\n".encode()).decode(),
     "base64url inside": "x" + base64.urlsafe_b64encode(f">>{VISITOR}<<".encode()).decode(),
     "hex": VISITOR.encode().hex(),
+    "japanese": f"返信は{VISITOR}までお願いします",
+    "japanese after": f"宛先：{VISITOR}です",
+    "curly quotes": f"\u201c{VISITOR}\u201d",
+    "guillemets": f"\u00ab{VISITOR}\u00bb",
+    "dashes": f"\u2014{VISITOR}\u2014",
+    "arrow": f"\u2192{VISITOR}",
+    "emoji": f"\U0001f4e7{VISITOR}",
+    "glued sentence": f"{VISITOR}.Thanks",
+    "plus tag": VISITOR.replace("@", "+form@"),
+    "wrapped base64": base64.encodebytes(f"{'x' * 60} Email: {VISITOR} {'y' * 60}".encode()).decode(),
+    "utf-16 base64": base64.b64encode(f"Email: {VISITOR}".encode("utf-16")).decode(),
+    "binary file": base64.b64encode(bytes(range(32)) * 20 + VISITOR.encode() + b"\x00\x01").decode(),
     "mailto": f"<a href='mailto:{quote(VISITOR)}'>write</a>",
 }
 
@@ -64,6 +76,14 @@ def test_the_detector_reads_every_spelling_and_leaves_other_text_alone(how):
     assert privacy.holds(text, [VISITOR]), how
     assert privacy.mask({"a": [text]}, [VISITOR]) == {"a": [privacy.WITHHELD]}
     assert not privacy.holds("meet me at the dot at noon, someone@else.example", [VISITOR])
+    for other in (f"my{VISITOR}", VISITOR.replace("reader", "x-reader"), "trap@reader-mail.example"):
+        assert not privacy.holds(other, [VISITOR]), other  # another person's address
+
+
+def test_an_owner_on_a_three_label_domain_stays_himself():
+    for own in ("me@firm.co.jp", "me@mail.firm.co.uk"):
+        found = privacy.addresses_in(f"Sent to {own}. Email: v@reader.co.jp, thanks")
+        assert found == {own, "v@reader.co.jp"}
 
 
 def _form_mail(n: int, who: str, *, html_part: str | None = None) -> bytes:
@@ -273,6 +293,7 @@ def test_a_guess_is_neither_confirmed_nor_denied(world):
     """The same questions about a right and a wrong address must read alike."""
     _plant(world)
     client, h = api_client(world.store, world.s), bearer(world.key)
+    lunch = int(_row(world.store, "Lunch")["id"])
 
     def ask(addr: str) -> list:
         LIMITER.reset()
@@ -283,23 +304,69 @@ def test_a_guess_is_neither_confirmed_nor_denied(world):
                client.post("/api/v1/drafts", params={"mailbox": "sales"}, headers=h,
                            json={"to": addr, "subject": "Hello", "body": "Dear you, hello."}),
                client.post("/api/v1/notes", params={"mailbox": "sales"}, headers=h,
-                           json={"title": addr, "body": "x", "kind": "observation"})]
+                           json={"title": addr, "body": "x", "kind": "request"}),
+               client.post(f"/api/v1/messages/{lunch}/tags", headers=h, json={"add": [addr]})]
         assert out[4].status_code == 200, out[4].text
         did = out[4].json()["data"]["draft_id"]
         out += [client.get(f"/api/v1/drafts/{did}", headers=h),
                 client.patch(f"/api/v1/drafts/{did}", headers=h, json={"body": "Dear you, again."}),
                 client.get("/api/v1/drafts", params={"mailbox": "sales"}, headers=h),
                 client.get("/api/v1/notes", params={"mailbox": "sales"}, headers=h),
+                client.get("/api/v1/status", params={"mailbox": "sales"}, headers=h),
+                client.get("/api/v1/brief/daily", params={"mailbox": "sales"}, headers=h),
                 client.delete(f"/api/v1/drafts/{did}", headers=h)]
         return [(r.status_code, re.sub(r'"[a-z_]*(?:id|at|sha256|path)": ?(?:"[^"]*"|\d+)|\d+', "", r.text.replace(addr, "X")))
                 for r in out]
 
-    right, wrong = ask(VISITOR), ask("nobody.known@reader-mail-two.example")
+    guess = "nobody.known@reader-mail-two.example"
+    right, wrong = ask(VISITOR), ask(guess)
+    assert len(right) == len(wrong) == 14
     for n, (a, b) in enumerate(zip(right, wrong)):
-        if n in (8, 9):  # lists: the second round also shows the first round's entry
-            assert a[0] == b[0] == 200
+        if n in (9, 10, 11, 12):  # lists: the second round shows what the first one wrote as well
+            assert a[0] == b[0] == 200 and "X" in a[1] and "X" in b[1], n
             continue
         assert a == b, n
+
+
+def test_what_an_agent_wrote_before_the_person_was_private_is_withheld(world):
+    st = world.store
+    st.add_agent_note("main", "bot", f"Wrote {VISITOR}", "x", kind="observation")
+    _plant(world, note=False)
+    got = api_client(st, world.s).get("/api/v1/notes", params={"mailbox": "sales"}, headers=bearer(world.key))
+    assert got.status_code == 200 and not _leaks(got.text) and privacy.WITHHELD in got.text
+
+
+def test_a_busy_database_loses_neither_the_person_nor_the_sweep(world, monkeypatch):
+    import sqlite3
+
+    world.collect(raw_mail(subject="Earlier", sender=f"V <{VISITOR}>", to=OWNER, body="Hi", msgid="<e@example.test>"))
+    real, calls = privacy._sweep, []
+
+    def busy(store, fresh):
+        calls.append(1)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        real(store, fresh)
+
+    monkeypatch.setattr(privacy, "_sweep", busy)
+    with pytest.raises(sqlite3.OperationalError):
+        privacy.remember(world.store, {VISITOR}, "t")
+    assert not privacy.people(world.store)
+    privacy.remember(world.store, {VISITOR}, "t")
+    assert _row(world.store, "Earlier")["owner_private"] == 1
+
+
+def test_a_person_added_by_another_listener_meanwhile_is_noticed(world, monkeypatch):
+    real = privacy.decide
+
+    def slow(*a, **k):
+        out = real(*a, **k)
+        privacy.remember(world.store, {VISITOR}, "the other mailbox")
+        return out
+
+    monkeypatch.setattr(privacy, "decide", slow)
+    world.collect(raw_mail(subject="Race", sender=f"V <{VISITOR}>", to=OWNER, body="Hi", msgid="<e@example.test>"))
+    assert _row(world.store, "Race")["owner_private"] == 1
 
 
 def test_a_search_cannot_even_tell_that_the_visitor_wrote(world):
@@ -440,6 +507,16 @@ def test_mail_the_visitor_wrote_before_the_form_becomes_private_at_once(world):
     assert _row(world.store, "Earlier")["owner_private"] == 1
 
 
+def test_a_partner_who_answers_in_the_thread_keeps_his_other_mail_public(world):
+    world.collect(raw_mail(subject="Old invoice", sender="P <pat@partner.example>", to=OWNER, body="x", msgid="<o@p.example>"),
+                  _form_mail(1, VISITOR),
+                  raw_mail(subject="Re: forwarded", sender="P <pat@partner.example>", to=OWNER, body="Looks fine.",
+                           msgid="<a@p.example>", extra_headers=[("References", "<form1@example.test>")]),
+                  raw_mail(subject="Next", sender="P <pat@partner.example>", to=OWNER, body="x", msgid="<n@p.example>"))
+    got = {k: _row(world.store, k)["owner_private"] for k in ("Old invoice", "Re: forwarded", "Next")}
+    assert got == {"Old invoice": 0, "Re: forwarded": 1, "Next": 0}
+
+
 def test_a_hostile_form_entry_cannot_hide_the_owners_mail(world):
     world.collect(_form_mail(1, "s@example.te"), _form_mail(2, OWNER), _form_mail(3, "alias@example.test"),
                   raw_mail(subject="Lunch", sender="Sam <sam@friend.example>", to=OWNER, body="Hi", msgid="<l@example.test>"))
@@ -459,14 +536,15 @@ def test_a_visitor_in_the_display_name_reply_to_thread_or_attachment_name_is_not
                                                                     ("References", "<form1@example.test>")]))
     for subject in ("Relay", "Reply-To", "File", "Second address"):
         assert _row(world.store, subject)["owner_private"] == 1, subject
-    assert "other.box@elsewhere.example" in privacy.people(world.store)
+    # the answer in the thread is private; the person who gave it is not hidden for ever
+    assert "other.box@elsewhere.example" not in privacy.people(world.store)
 
 
 def test_the_detector_is_fast_on_text_made_to_be_slow():
     import time
 
     t = time.monotonic()
-    for text in (" " * 60_000, "a" * 60_000, "@" * 30_000, " at " * 15_000, "<" * 60_000, "a@" + "a." * 30_000,
+    for text in ("a@" + "\u00e9." * 10_000, "a@\u00e9.\u00e9 " * 5_000, "\u3042@" * 20_000, " " * 60_000, "a" * 60_000, "@" * 30_000, " at " * 15_000, "<" * 60_000, "a@" + "a." * 30_000,
                  "[ at " * 15_000, "A" * 100_000, base64.b64encode(b"q" * 5_000_000).decode()):
         privacy.holds(text, [VISITOR])
     assert time.monotonic() - t < 5

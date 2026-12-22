@@ -125,7 +125,7 @@ def call(
                            "mailbox": str(mailbox or "")[:120], "request_id": rid}
 
     def refuse(err: GateError, *, ids: list[int] | None = None, cap: str | None = None) -> None:
-        err.message = str(privacy.mask(err.message, privacy.people(store)))
+        err.message = privacy.mask_refusal(store, err.message, payload)
         astore.record_action(store, **row, capability=cap, message_ids=ids, outcome="refused",
                              reason=f"{err.status} {err.message}")
         if spec is not None and spec.write:
@@ -243,7 +243,7 @@ def call(
             from None
 
     # The last net: whatever an op returned, a private address in it is withheld.
-    data = privacy.mask(data, privacy.people(store))
+    data = privacy.mask(privacy.free_own_notes(store, data, agent_id), privacy.people(store))
     touched = ctx.message_ids or ids
     action_id = astore.record_action(
         store, **row, capability=cap, message_ids=touched or None, draft_id=ctx.draft_id,

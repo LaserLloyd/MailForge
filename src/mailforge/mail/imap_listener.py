@@ -750,6 +750,7 @@ class IMAPListener:
         from .. import privacy
 
         try:
+            known_before = privacy.people(self.store)
             private_why = privacy.decide(
                 self.store, self.settings, mailbox=self.account.name, from_addr=msg.from_ or "",
                 to_addrs=",".join((*msg.to, *msg.cc)), subject=subject,
@@ -760,7 +761,7 @@ class IMAPListener:
             raise  # the store is busy: the mail is fetched again, never stored unmarked
         except Exception:  # noqa: BLE001 - fail closed: unsure means private
             log.exception("Private-rule check failed for UID %s; kept private", msg.uid)
-            private_why = "check failed"
+            private_why, known_before = "check failed", frozenset()
         if private_why:
             facts = {k: v for k, v in facts.items() if k not in ("reply_to_domain", "return_path_domain")}
 
@@ -789,6 +790,8 @@ class IMAPListener:
             owner_private=1 if private_why else 0,
             private_rule=private_why or None,
         )
+        if message_pk is not None and not private_why:
+            privacy.settle(self.store, message_pk, known_before)
         if message_pk is not None and "\\Seen" in (getattr(msg, "flags", None) or ()):
             # Already read on the server (another client): show it read here.
             try:
