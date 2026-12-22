@@ -20,7 +20,7 @@ from urllib.parse import quote
 from nicegui import ui
 
 from ... import settings_kit as kit
-from . import about, agents, ai, appearance, drafting, filing, mailboxes, privacy, triage
+from . import about, agents, ai, appearance, drafting, filing, keys, mailboxes, privacy, triage
 from ._ctx import Ctx
 
 log = logging.getLogger(__name__)
@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 #: key -> module. Order = the order of the section list.
 SECTIONS: dict[str, ModuleType] = {
     "mailboxes": mailboxes,
+    "keys": keys,
     "ai": ai,
     "drafting": drafting,
     "agents": agents,
@@ -92,6 +93,7 @@ INDEX: list[tuple[str, str, str, str]] = [
     ("mailboxes", "smtp-user", "Outgoing username", "smtp"),
     ("mailboxes", "smtp-starttls", "Use STARTTLS", "tls encryption smtp"),
     ("mailboxes", "mailboxes-sites", "Sites", "brand site list"),
+    ("keys", "keys-list", "Keys and passwords", "credential password secret token api key replace test reset missing refused"),
     ("ai", "ai-backend", "Where the AI runs", "level none local hosted platform provider server api key model openai anthropic"),
     ("ai", "ai-status", "Where your mail text goes", "privacy disclosure status band"),
     ("ai", "ai-features", "What the AI may do", "features switches"),
@@ -133,6 +135,8 @@ INDEX: list[tuple[str, str, str, str]] = [
     ("privacy", "privacy-delete-mode", "On the mail server", "delete trash expunge"),
     ("privacy", "privacy-trash-days", "Keep deleted mail for (days)", "retention trash delete"),
     ("privacy", "privacy-pin", "PIN or password", "sign in login lock"),
+    ("privacy", "privacy-backups", "Backups", "snapshot copy restore database"),
+    ("triage", "triage-after-action", "After you deal with a mail", "next auto advance list"),
     ("privacy", "privacy-activity", "Activity log", "audit history record"),
     ("about", "about-version", "Version", "release"),
     ("about", "about-health", "Health", "status healthz monitor"),

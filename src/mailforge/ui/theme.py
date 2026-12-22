@@ -546,6 +546,10 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
 .mf-fold { gap: 2px; padding: 6px 6px 6px 14px; border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md); font-size: 13px; color: var(--text-secondary); flex-wrap: nowrap !important; }
 .mf-waiting { border-style: dashed; }
+.mf-trouble { padding: 10px 14px; border: 1px solid var(--warning-border); background: var(--warning-subtle);
+  color: var(--warning-text); border-radius: var(--radius-md); }
+.mf-sender { display: flex; align-items: center; gap: 12px; padding: 12px 14px; flex-wrap: wrap; }
+.mf-sender > .col { flex: 1 1 260px; }
 
 /* rows: the mail speaks, the actions stay quiet. One line of plain words; with a mouse
    they appear on the row under the pointer (or holding the focus). */
@@ -879,6 +883,7 @@ def _sync_widget(store: object | None = None) -> None:
     """
     import asyncio
 
+    from ..mail.problems import explain
     from ..mail.sync_state import human_age, registry
 
     def _describe() -> tuple[str, str, str]:
@@ -890,7 +895,8 @@ def _sync_widget(store: object | None = None) -> None:
         lines = []
         for a in accounts:
             if a.last_error:
-                lines.append(f"{a.account}: PROBLEM — {a.last_error}")
+                p = explain(a.last_error)
+                lines.append(f"{a.account}: {p.what}. {p.next} ({a.last_error})")
             elif a.state in {"starting", "connecting"}:
                 lines.append(f"{a.account}: connecting…")
             else:
@@ -911,7 +917,7 @@ def _sync_widget(store: object | None = None) -> None:
             return "bb-dot--busy", "Checking mail…", tip
         if s["state"] == "error":
             first = s["errors"][0]
-            return "bb-dot--down", f"Mail sync down: {first.last_error}", tip
+            return "bb-dot--down", f"No mail: {explain(first.last_error).what}", tip
         if s["state"] == "degraded":
             names = ", ".join(e.account for e in s["errors"])
             return "bb-dot--warn", f"Sync problem: {names}", tip
@@ -999,7 +1005,7 @@ def _sync_widget(store: object | None = None) -> None:
                 type="warning", timeout=6000,
             )
         elif s["errors"]:
-            names = ", ".join(f"{e.account} ({e.last_error})" for e in s["errors"])
+            names = ", ".join(f"{e.account} ({explain(e.last_error).what})" for e in s["errors"])
             ui.notify(f"Checked, but a mailbox has a problem: {names}", type="negative", timeout=9000)
         if gained:
             ui.notify(f"{gained} new message{'s' if gained != 1 else ''}.", type="positive")

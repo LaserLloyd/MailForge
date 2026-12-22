@@ -1287,6 +1287,8 @@ def render(
     except Exception:  # noqa: BLE001 - a quiet note must never block the inbox
         cap_notes = []
 
+    TV.sync_banner()
+
     @ui.refreshable
     def _tabs_bar() -> None:
         c = _counts()
@@ -2522,26 +2524,13 @@ def _reader_triage(
                                  else (lambda: record_screening("SPAM", True)))
             TV.action_button("delete", trash)
             TV.action_button("new", mark_unread)
-        kind, target = unsubscribe_action(str(_value(msg, "unsubscribe", "") or ""))
+        kind, _target = unsubscribe_action(str(_value(msg, "unsubscribe", "") or ""))
         if kind:
             def _unsub() -> None:
-                if kind == "compose":
-                    ui.navigate.to(target)
-                    return
-                with ui.dialog() as dlg, ui.card().classes("bb-card").style(
-                        "width: min(520px, 94vw); padding: 18px; gap: 8px"):
-                    ui.label("Open the sender's unsubscribe page?").style(
-                        "font-size: 16px; font-weight: 800")
-                    ui.label(f"It opens in a new tab: {target}").style(
-                        "font-size: 12.5px; color: var(--text-secondary); overflow-wrap: anywhere")
-                    ui.label("Only use it for senders you recognise; for spam, Spam is safer.").style(
-                        "font-size: 12px; color: var(--text-tertiary)")
-                    with ui.row().classes("w-full justify-end"):
-                        ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
-                        ui.button("Open", icon="open_in_new", on_click=lambda: (
-                            dlg.close(), ui.navigate.to(target, new_tab=True))).props(
-                            "unelevated no-caps color=primary")
-                dlg.open()
+                from .senders import unsubscribe_dialog
+
+                unsubscribe_dialog(store, str(_value(msg, "unsubscribe", "") or ""),
+                                   str(_value(msg, "from_addr", "") or ""))
 
             ui.button("Unsubscribe", icon="unsubscribe", on_click=_unsub).props(
                 "flat no-caps dense").classes("mf-act").tooltip(

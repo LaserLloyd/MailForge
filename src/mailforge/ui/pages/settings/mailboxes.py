@@ -23,9 +23,11 @@ INTRO = "The inboxes MailForge collects mail from, and the server it would send 
 def _has_credential(account: Any) -> bool:
     """Whether both keyring entries this mailbox needs exist (never the value)."""
     try:
-        from ....secrets import get_imap_secret, get_smtp_secret
+        from ....secrets import credential_state
 
-        return get_imap_secret(account.name) is not None and get_smtp_secret(account.username) is not None
+        # "locked" is not "missing": the Keys page says which it is.
+        return "missing" not in (credential_state("imap", account.name),
+                                 credential_state("smtp", account.username))
     except Exception as e:  # noqa: BLE001 - keyring backend may be unavailable
         log.warning("could not check credential presence for %s: %s", account.name, e)
         return True  # unknown: do not cry wolf
@@ -74,6 +76,7 @@ def _mailbox_card(ctx: Ctx, acct: Any, sites: dict[str, str], default_site: str)
     with kit.card():
         with kit.row(acct.username or acct.name, f"Label: {acct.name}", id=key,
                      badges=(() if _has_credential(acct) else (("bad", "No password saved"),))):
+            ui.link("Password", "/settings/keys").classes("btn-secondary")
             kit.button("Remove", "danger", on_click=lambda _e=None, a=acct: _confirm_remove(ctx, a))
 
         def set_sig(v: str, a: Any = acct) -> None:

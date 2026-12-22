@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 from typing import Any, Callable
+from urllib.parse import urlencode
 
 from nicegui import ui
 
@@ -308,6 +309,48 @@ def view_tabs(
         ui.label(note).classes("mf-capnote")
     if current in {"new", "later", "done"}:
         ui.label(LEGEND).classes("mf-legend mf-wide-only")
+
+
+def sync_banner() -> None:
+    """Above the list, only while a mailbox is in trouble: which one, since when, why, and
+    what happens next. "Nothing new" must never mean "nothing was fetched"."""
+    from ..mail import problems
+    from ..mail.sync_state import human_age, registry
+
+    shown: dict[str, Any] = {"key": None}
+
+    @ui.refreshable
+    def _band() -> None:
+        import time
+
+        failing = [a for a in registry.snapshot() if a.last_error]
+        shown["key"] = _key()
+        if not failing:
+            return
+        by: dict[str, list[Any]] = {}
+        for a in failing:
+            by.setdefault(problems.explain(a.last_error).kind, []).append(a)
+        with ui.column().classes("w-full mf-trouble").props('role="status" data-trouble="1"').style("gap: 4px"):
+            for accts in by.values():
+                p = problems.explain(accts[0].last_error)
+                ages = [a.age(time.time()) for a in accts]
+                last = "not checked since MailForge started" if any(x is None for x in ages) \
+                    else f"last checked {human_age(max(ages))}"
+                with ui.row().classes("w-full items-center").style("gap: 10px"):
+                    ui.icon("cloud_off" if not p.credential else "key_off", size="20px")
+                    ui.label(f"{', '.join(a.account for a in accts)}: {p.what}, {last}. {p.next}").classes(
+                        "col").style("min-width: 200px; font-size: 13px")
+                    if p.credential:
+                        ui.button("Open Keys", on_click=lambda: ui.navigate.to("/settings/keys")).props(
+                            "outline no-caps dense").classes("mf-act")
+                    ui.button("Try now", on_click=lambda xs=accts: [registry.request_refresh(a.account) for a in xs]
+                              ).props("outline no-caps dense").classes("mf-act")
+
+    def _key() -> tuple[Any, ...]:
+        return tuple((a.account, problems.explain(a.last_error).kind) for a in registry.snapshot() if a.last_error)
+
+    _band()
+    ui.timer(3.0, lambda: _band.refresh() if _key() != shown["key"] else None)
 
 
 def _more_filters(tag_totals: dict[str, int], legacy_tags: dict[str, str] | None,

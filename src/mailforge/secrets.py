@@ -92,13 +92,13 @@ def _stale_after(key: tuple[str, str, str]) -> float:
     return min(KEYRING_STALE_MIN_S * (2 ** min(n, 20)), KEYRING_STALE_MAX_S)
 
 
-def _run_bounded(op: str, service: str, account: str, fn, *, join: bool):
+def _run_bounded(op: str, service: str, account: str, fn, *, join: bool, wait: float | None = None):
     """Run ``fn`` on a daemon thread, wait up to the timeout.
 
     If a call for the same key is already in flight: ``join`` waits on it
     (reads); otherwise (writes, whose value may differ) raise KeyringTimeout.
     """
-    timeout = _timeout_s()
+    timeout = _timeout_s() if wait is None else wait
     key = (op, service, account)
     with _inflight_lock:
         call = _inflight.get(key)
@@ -184,6 +184,38 @@ def _ensure_backend() -> None:
 
 def _service(kind: str, account: str) -> str:
     return f"{_SERVICE_ROOT}.{kind}.{account}"
+
+
+def store_locked(kind: str, account: str) -> bool:
+    """True when the last read of this entry got no answer from the credential store (as
+    opposed to "there is no such entry")."""
+    return (_service(kind, account), account) in _warned
+
+
+#: A page that lists credentials must open even when the store hangs on an unlock prompt:
+#: one short wait, then every entry reads "locked" for a few seconds without asking again.
+QUICK_WAIT_S = 1.5
+_QUICK_MEMORY_S = 5.0
+_quick_locked_at = float("-inf")
+
+
+def credential_state(kind: str, account: str) -> str:
+    """``present``, ``missing`` or ``locked``, answered quickly and without the value."""
+    global _quick_locked_at
+    if time.monotonic() - _quick_locked_at < _QUICK_MEMORY_S:
+        return "locked"
+    _ensure_backend()
+    service = _service(kind, account)
+    try:
+        got = _run_bounded("get", service, account, lambda: keyring.get_password(service, account),
+                           join=True, wait=QUICK_WAIT_S)
+    except KeyringTimeout:
+        _quick_locked_at = time.monotonic()
+        return "locked"
+    except Exception as e:  # noqa: BLE001 - a wrong store password or an unusable backend
+        log.debug("credential state unknown for %s/%s: %s", kind, account, type(e).__name__)
+        return "locked"
+    return "missing" if got is None else "present"
 
 
 def set_secret(kind: str, account: str, secret: str | SecretStr) -> None:

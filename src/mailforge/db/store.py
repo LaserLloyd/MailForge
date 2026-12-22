@@ -626,6 +626,52 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         self.conn.commit()
 
     # ----- translations (translate.py; display-only, never fed to any AI) -----
+    #: Rows whose mail is gone from a renumbered folder get a UID above this: valid in the
+    #: 32-bit range, far beyond what a server has issued, unique per row.
+    GONE_UID_BASE = 4_000_000_000
+
+    def reset_mailbox_cursor(self, account_id: int, folder: str, last_uid: int, uidvalidity: int) -> None:
+        """Start the cursor over under a new UIDVALIDITY (it may go DOWN, which
+        :meth:`set_mailbox_cursor` never allows). One statement: both or neither."""
+        self.conn.execute(
+            "INSERT INTO mailbox_cursors(account_id,folder,last_uid,updated_at,uidvalidity) "
+            "VALUES(?,?,?,?,?) ON CONFLICT(account_id,folder) DO UPDATE SET last_uid=excluded.last_uid, "
+            "updated_at=excluded.updated_at, uidvalidity=excluded.uidvalidity",
+            (int(account_id), folder, max(0, int(last_uid)), _now(), int(uidvalidity)))
+        self.conn.commit()
+
+    def renumber_folder(self, account_id: int, folder: str, on_server: dict[int, str]) -> set[int]:
+        """Point the stored rows of ``folder`` at the server's new UIDs, by Message-ID.
+        ``on_server`` = {new uid: Message-ID}. All or nothing. Returns the matched new UIDs."""
+        by_ident: dict[str, list[int]] = {}
+        for uid in sorted(on_server):
+            if on_server[uid]:
+                by_ident.setdefault(on_server[uid], []).append(uid)
+        rows = self.conn.execute(
+            "SELECT id, message_id FROM messages WHERE account_id=? AND folder=? ORDER BY uid",
+            (int(account_id), folder)).fetchall()
+        matched: set[int] = set()
+        try:
+            # Two steps: a new UID may still be another row's old one (UNIQUE).
+            self.conn.execute(
+                "UPDATE messages SET uid=?+id WHERE account_id=? AND folder=?",
+                (self.GONE_UID_BASE, int(account_id), folder))
+            for r in rows:
+                free = by_ident.get(str(r["message_id"] or "").strip())
+                if not free:
+                    continue
+                uid = free.pop(0)
+                self.conn.execute("UPDATE messages SET uid=? WHERE id=?", (uid, int(r["id"])))
+                self.conn.execute(
+                    "UPDATE server_moves SET from_uid=? WHERE message_id=? AND from_folder=? "
+                    "AND status='pending'", (uid, int(r["id"]), folder))
+                matched.add(uid)
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
+        return matched
+
     def get_translation(self, message_id: int) -> sqlite3.Row | None:
         return self.conn.execute(
             "SELECT * FROM message_translations WHERE message_id=?", (int(message_id),)

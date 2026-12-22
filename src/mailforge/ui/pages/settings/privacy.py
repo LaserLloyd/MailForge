@@ -79,6 +79,8 @@ def render(ctx: Ctx) -> None:
 
     _signin()
 
+    _backups(store)
+
     with kit.section("Records", "", id="privacy-records"):
         with kit.card():
             with kit.row("Activity log", "Everything MailForge did, in a tamper-evident list.",
@@ -113,6 +115,35 @@ def _screening(store: Any, sec: Any) -> None:
             with kit.row("Held right now", "Messages waiting for you in quarantine.",
                          id="privacy-quarantined-now"):
                 ui.label(str(count) if count is not None else "unavailable")
+
+
+def _backups(store: Any) -> None:
+    from nicegui import run
+
+    from .... import backup
+
+    db = getattr(store, "db_path", None)
+    with kit.section("Backups", "A checked copy of the mail database, made once a day and before every new "
+                     "version, kept beside the database. Attachments and passwords are not in it. Mail you erased "
+                     "for good stays in older copies until they rotate out (about a week).", id="privacy-backups-s"):
+        with kit.card():
+            snaps = backup.list_snapshots(db) if db else []
+            newest = snaps[0] if snaps else None
+            when = newest.made.astimezone().strftime("%d %b %Y, %H:%M") if newest else "none yet"
+            with kit.row("Snapshots", f"{len(snaps)} kept, newest: {when}. To put one back, stop the service and "
+                         "run mailforge restore.", id="privacy-backups"):
+                kit.pill("ok" if newest else "warn", "OK" if newest else "None yet")
+                kit.button("Back up now", "secondary", on_click=lambda: _now())
+            res = kit.result(id="privacy-backup-result")
+
+    async def _now() -> None:
+        kit.say(res, "Copying...", None)
+        try:
+            snap = await run.io_bound(backup.create, db, "manual")
+        except backup.BackupError as e:
+            kit.say(res, f"No backup was made: {e}", False)
+            return
+        kit.say(res, f"Saved {snap.path.name} ({snap.size / 1048576:.1f} MB), checked.", True)
 
 
 def _signin() -> None:

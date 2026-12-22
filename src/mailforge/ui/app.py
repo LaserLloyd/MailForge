@@ -502,6 +502,16 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
             return
         setup_page.render(store, settings, bridge)
 
+    @ui.page("/senders")
+    def _senders(account: str = "", token: str | None = None) -> None:
+        if not _gate(token):
+            _denied()
+            return
+        from .pages import senders as senders_page
+
+        with theme.shell("inbox", "Newsletters", bridge, store, max_width=900):
+            senders_page.render(store, account=account)
+
     @ui.page("/taxes")
     def _taxes(year: str = "", group: str = "month", token: str | None = None) -> None:
         if not _gate(token):

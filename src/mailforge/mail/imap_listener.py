@@ -39,8 +39,9 @@ from imap_tools.errors import ImapToolsError
 from ..config import IMAPAccount, SecuritySettings
 from ..db.store import Store
 from ..paths import data_dir
-from ..secrets import get_imap_secret
+from ..secrets import get_imap_secret, store_locked
 from . import header_facts, normalize, sanitize, seen_sync
+from .problems import LOCKED, MISSING, explain
 from .sync_state import SyncRegistry
 from .sync_state import registry as default_registry
 
@@ -53,6 +54,9 @@ IDLE_POLL_SLICE_S = 1.0      # IDLE is polled in short slices so a manual
 FORCE_RECONNECT_S = 15 * 60  # spec §3 Phase 2: forced 15-min reconnect
 BACKOFF_BASE_S = 2.0
 BACKOFF_MAX_S = 300.0
+CREDENTIAL_RETRY_S = 30.0    # a locked or late keyring costs no server anything:
+#                              look again soon instead of backing off for minutes
+#                              after the desktop login has long unlocked it.
 SOCKET_TIMEOUT_S = 30        # every blocking IMAP op (login/select/fetch/NOOP/
 #                              DONE) gives up after this instead of hanging the
 #                              listener forever on a half-open NAT/VPN socket.
@@ -209,10 +213,14 @@ def folder_uidvalidity(mailbox: MailBox, folder: str) -> int | None:
         return None
 
 
+class CredentialUnavailable(RuntimeError):
+    """No password for this mailbox right now: none saved, or the store is locked."""
+
+
 def _login(mailbox: MailBox, account: IMAPAccount) -> None:
     secret = get_imap_secret(account.name)
     if secret is None:
-        raise RuntimeError(f"No keyring secret for IMAP account '{account.name}'")
+        raise CredentialUnavailable(LOCKED if store_locked("imap", account.name) else MISSING)
     token = secret.get_secret_value()
     if account.auth_method == "xoauth2":
         mailbox.xoauth2(account.username, token)
@@ -351,6 +359,10 @@ class IMAPListener:
                 self._connected_loop()
                 backoff = BACKOFF_BASE_S  # clean exit (e.g. forced reconnect)
             except Exception as e:  # noqa: BLE001 — any failure → backoff + retry
+                if isinstance(e, CredentialUnavailable):
+                    backoff = min(backoff, CREDENTIAL_RETRY_S)
+                elif explain(str(e)).kind == "refused":
+                    self._note_key(False)
                 log.warning(
                     "IMAP '%s' connection error: %s; reconnecting in %.0fs",
                     self.account.name, e, backoff,
@@ -367,12 +379,19 @@ class IMAPListener:
                 backoff = min(backoff * 2, BACKOFF_MAX_S)
         self.sync.update(self.account.name, state="stopped")
 
+    def _note_key(self, ok: bool) -> None:
+        """Settings > Keys shows when each password last worked or was refused."""
+        from ..credentials import note
+
+        note(self.store, f"imap:{self.account.name}", ok)
+
     def _connected_loop(self) -> None:
         """One connection session; returns on forced reconnect or stop."""
         folder = self.account.folders[0] if self.account.folders else "INBOX"
         self.sync.update(self.account.name, state="connecting")
         with open_mailbox(self.account.host, self.account.port) as mailbox:
             _login(mailbox, self.account)
+            self._note_key(True)
             mailbox.folder.set(folder)
             log.info("IMAP '%s' connected, IDLE on %s", self.account.name, folder)
             self.sync.update(
@@ -382,6 +401,7 @@ class IMAPListener:
             # Reconcile server UIDs against durable DB state. Unlike an in-memory
             # high-water mark, this catches mail delivered while the service was
             # stopped or reconnecting and retries individual failed UIDs.
+            self._check_uidvalidity(mailbox, folder)
             if not self._backfilled:
                 try:
                     self._checked_ingest(mailbox, folder, initial=True)
@@ -392,7 +412,8 @@ class IMAPListener:
                 # Reconnected because the user asked for a refresh while we were
                 # in backoff: reconcile right away.
                 self._checked_ingest(mailbox, folder)
-            self._check_uidvalidity(mailbox, folder)
+            if not self._uidvalidity_alert:
+                self._check_uidvalidity(mailbox, folder)  # a first connect has a cursor row only now
             self._sync_seen(mailbox, folder, force_adopt=True)
 
             session_start = time.monotonic()
@@ -440,14 +461,13 @@ class IMAPListener:
             self.sync.update(self.account.name, seen_sync_error=f"{type(e).__name__}: {e}"[:200])
 
     def _check_uidvalidity(self, mailbox: MailBox, folder: str) -> None:
-        """Record the folder's UIDVALIDITY; shout if the server reset it.
+        """Record the folder's UIDVALIDITY; renumber our copy when the server reset it.
 
         A changed UIDVALIDITY means every stored UID for the folder now names a
-        different message (or none). The provider-delete path refuses such UIDs
-        on its own (Message-ID check); here the change is made loud — logged
-        and shown on the sync chip — because the UID cursor can no longer be
-        trusted to find new mail and the folder needs a human-driven re-sync.
-        The stored value is deliberately left unchanged so the alert persists.
+        different message (or none), so it is checked before any stored UID or the
+        cursor is used. The repair (:meth:`_renumber`) matches mail by Message-ID.
+        If it fails, the stored value stays as it was: the alert is logged and shown,
+        flags are not synced, and the next connection tries again.
         """
         try:
             current = folder_uidvalidity(mailbox, folder)
@@ -462,11 +482,47 @@ class IMAPListener:
                     "UIDs no longer match the server — new mail may be missed until "
                     "the folder is re-synced"
                 )
-                log.error("IMAP '%s': %s", self.account.name, msg)
+                log.warning("IMAP '%s': %s", self.account.name, msg)
                 self._uidvalidity_alert = msg
-                self.sync.note_check(self.account.name, error=msg)
+                try:
+                    matched, fresh = self._renumber(mailbox, folder, current)
+                except Exception:  # noqa: BLE001 - keep the alert; the next connection retries
+                    log.exception("Renumbering %s for '%s' failed", folder, self.account.name)
+                    self.sync.note_check(self.account.name, error=msg)
+                    return
+                self._uidvalidity_alert = None
+                log.warning("IMAP '%s': %s renumbered by Message-ID (%d matched, %d new)",
+                            self.account.name, folder, matched, fresh)
         except Exception:  # noqa: BLE001 — diagnostics must never break ingest
             log.debug("UIDVALIDITY check failed for '%s'", self.account.name, exc_info=True)
+
+    def _renumber(self, mailbox: MailBox, folder: str, uidvalidity: int) -> tuple[int, int]:
+        """The server gave the folder new UIDs: find every stored mail again by its
+        Message-ID, then collect what arrived meanwhile. Read-only on the server.
+
+        Returns ``(matched, new)``. Mail of ours that is no longer in the folder keeps its
+        row under a UID the server cannot have issued, so nothing can act on another mail
+        by mistake."""
+        on_server: dict[int, str] = {}
+        uids = sorted(int(u) for u in mailbox.uids())
+        for start in range(0, len(uids), FETCH_CHUNK):
+            chunk = [str(u) for u in uids[start : start + FETCH_CHUNK]]
+            for msg in mailbox.fetch(AND(uid=chunk), mark_seen=False, headers_only=True, bulk=True):
+                ident = (msg.headers.get("message-id") or ("",))[0].strip()
+                if msg.uid:
+                    on_server[int(msg.uid)] = ident
+        if len(on_server) < len(uids):
+            raise RuntimeError(f"the server listed {len(uids)} messages and returned {len(on_server)}")
+        known = self.store.renumber_folder(self._account_id, folder, on_server)
+        unknown = [u for u in sorted(on_server) if u not in known]
+        # Mail older than what we ever collected stays uncollected, as on a first connect.
+        floor = min(known) if known else (unknown[-BACKFILL_COUNT:] or [0])[0]
+        fresh = [u for u in unknown if u >= floor]
+        # Collect from the first new mail on; what lies between new mails is already ours and
+        # the insert skips it by UID.
+        cursor = fresh[0] - 1 if fresh else max(on_server, default=0)
+        self.store.reset_mailbox_cursor(self._account_id, folder, cursor, uidvalidity)
+        return len(known), len(fresh)
 
     def _idle_wait(self, mailbox: MailBox) -> list[bytes]:
         """One IDLE session of up to ``IDLE_TIMEOUT_S``, polled in short slices.

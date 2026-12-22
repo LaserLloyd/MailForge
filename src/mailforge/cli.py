@@ -971,6 +971,143 @@ def service_stop() -> None:
     typer.secho("Service stopped.", fg="green")
 
 
+keys_app = typer.Typer(no_args_is_help=False, invoke_without_command=True,
+                       help="Passwords and keys: list by name and status, set, test, remove. Never shows a value.")
+app.add_typer(keys_app, name="keys")
+
+
+def _keys_ctx():
+    from .config import load_settings
+    from .db.store import open_store
+
+    settings = load_settings()
+    return settings, open_store(settings.resolved_db_path())
+
+
+@keys_app.callback()
+def keys_list(ctx: typer.Context) -> None:
+    """List every key MailForge needs: id, status, when it last worked. Exit 1 when one is
+    missing or refused."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from . import credentials as C
+
+    _announce()
+    settings, store = _keys_ctx()
+    rows = C.inventory(store, settings)
+    for r in rows:
+        seen = f"last worked {r.last_ok[:16].replace('T', ' ')} UTC" if r.last_ok else "never seen working"
+        typer.secho(f"{C.STATUS_WORDS[r.status]:<13} {r.id:<40} {seen if r.status != 'off' else ''}",
+                    fg={"present": "green", "off": None}.get(r.status, "red"))
+        typer.secho(f"{'':<13} {r.name}. {r.where}. {r.note}".rstrip(), fg="bright_black")
+    typer.echo("Set one: mailforge keys set <id>   Test: mailforge keys test <id>   Or Settings > Keys.")
+    if any(r.status in {"missing", "refused", "locked"} for r in rows if not r.id.startswith("agent:")):
+        raise typer.Exit(code=1)
+
+
+@keys_app.command("set")
+def keys_set(
+    key_id: str = typer.Argument(..., help="As shown by 'mailforge keys', e.g. imap:work"),
+    stdin: bool = typer.Option(False, "--stdin", help="Read the value from standard input."),
+    no_test: bool = typer.Option(False, "--no-test", help="Save without trying it first."),
+) -> None:
+    """Set or replace one key. It is tried first and saved only if it works."""
+    from . import credentials as C
+
+    _announce()
+    value = _read_password(stdin, None, "New value (hidden): ")
+    settings, store = _keys_ctx()
+    try:
+        typer.secho(C.replace(store, settings, key_id, value, test=not no_test), fg="green")
+    except C.KeyProblem as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo("A running service picks a new mailbox password up at its next try (within 5 minutes).")
+
+
+@keys_app.command("test")
+def keys_test(key_id: str = typer.Argument(...)) -> None:
+    """Try the saved value against its server. No mail is sent and none is read."""
+    from . import credentials as C
+
+    settings, store = _keys_ctx()
+    try:
+        C.test_saved(store, settings, key_id)
+    except C.KeyProblem as e:
+        typer.secho(f"{key_id}: {e}", fg="red", err=True)
+        raise typer.Exit(code=1) from None
+    typer.secho(f"{key_id}: works", fg="green")
+
+
+@keys_app.command("remove")
+def keys_remove(key_id: str = typer.Argument(...),
+                yes: bool = typer.Option(False, "--yes", "-y")) -> None:
+    """Forget a saved key. The mailbox or service stays set up."""
+    from . import credentials as C
+
+    if not yes and not typer.confirm(f"Forget {key_id}?", default=False):
+        raise typer.Exit(code=1)
+    settings, store = _keys_ctx()
+    try:
+        C.remove(store, settings, key_id)
+    except C.KeyProblem as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(code=1) from None
+    typer.secho(f"{key_id} removed", fg="green")
+
+
+@app.command("backup")
+def backup_command(
+    list_only: bool = typer.Option(False, "--list", help="Only list what is there."),
+) -> None:
+    """Snapshot the mail database now (safe while the service runs), or list the snapshots."""
+    from . import backup as B
+    from .config import load_settings
+
+    _announce()
+    db = load_settings().resolved_db_path()
+    if not list_only:
+        try:
+            snap = B.create(db, "manual")
+        except B.BackupError as e:
+            typer.secho(f"No backup: {e}", fg="red", err=True)
+            raise typer.Exit(code=1) from None
+        typer.secho(f"Saved and checked: {snap.path}", fg="green")
+    for s in B.list_snapshots(db):
+        typer.echo(f"{s.made:%Y-%m-%d %H:%M} UTC  {s.kind:<8} {s.size / 1048576:7.1f} MB  {s.path}")
+
+
+@app.command("restore")
+def restore_command(
+    source: str = typer.Argument(..., help="A snapshot from 'mailforge backup --list', or its path."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt."),
+) -> None:
+    """Put a snapshot back. Stop the service first. The present database is set aside, not deleted;
+    mail that arrived since the snapshot is collected again from the server."""
+    from pathlib import Path
+
+    from . import backup as B
+    from .config import load_settings
+
+    _announce()
+    db = load_settings().resolved_db_path()
+    path = Path(source).expanduser()
+    if not path.is_file() and (db.parent / "backups" / source).is_file():
+        path = db.parent / "backups" / source
+    if not yes and not typer.confirm(
+        f"Replace the mail database with {path.name}? Tags, states and drafts made since then are lost "
+        "from view (they stay in the copy that is set aside).", default=False):
+        typer.secho("Nothing changed.", fg="yellow")
+        raise typer.Exit(code=1)
+    try:
+        aside = B.restore(db, path)
+    except (B.BackupError, OSError) as e:
+        typer.secho(f"Not restored: {e}", fg="red", err=True)
+        raise typer.Exit(code=1) from None
+    typer.secho(f"Restored {path.name}." + (f" The old database is {aside}" if aside else ""), fg="green")
+    typer.echo("Start the service again. If something is wrong, restore that old file the same way.")
+
+
 @app.command("health")
 def health_command(
     timeout: float = typer.Option(5.0, "--timeout", help="Seconds to wait for the service."),

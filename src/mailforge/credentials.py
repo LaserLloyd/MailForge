@@ -1,0 +1,330 @@
+"""Every credential MailForge needs, by name and status; never a value.
+
+One list for Settings > Keys and ``mailforge keys``. A credential lives in one of two places:
+
+* the system keyring (mailbox passwords, the hosted and the platform model key): set, replaced,
+  tested and removed here;
+* an environment variable of the service (a key another program manages, or the local model
+  server's key): shown, tested, but changed where that variable is set.
+
+Agent keys are the other way round (MailForge issues them and stores only a hash), so they are
+listed with their state and managed under Agents and permissions.
+
+Statuses: ``present``, ``missing``, ``refused`` (the server said no, and nothing newer worked),
+``locked`` (the password store does not answer), ``off`` (not needed as things are set up).
+Nothing in this module returns, logs or formats a secret.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+STATUS_WORDS = {"present": "Saved", "missing": "Missing", "refused": "Refused",
+                "locked": "Store locked", "off": "Not needed"}
+
+
+class KeyProblem(ValueError):
+    """A key could not be set, tested or removed. The message is safe to show."""
+
+
+@dataclass(frozen=True)
+class KeyRow:
+    id: str  # imap:<account> | smtp:<username> | model:hosted | model:platform | model:local | agent:<id>
+    name: str
+    used_for: str
+    status: str
+    where: str
+    last_ok: str = ""
+    last_refused: str = ""
+    editable: bool = True
+    testable: bool = True
+    note: str = ""
+
+
+# --------------------------------------------------------------------------- outcomes
+def note(store: Any, key_id: str, ok: bool) -> None:
+    """Remember when a key last worked or was refused (a date, nothing else)."""
+    try:
+        store.set_triage_meta(f"key:{key_id}:{'ok' if ok else 'refused'}",
+                              datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    except Exception:  # noqa: BLE001 - a status note must never break mail
+        log.debug("could not record the key outcome", exc_info=True)
+
+
+def _outcome(store: Any, key_id: str) -> tuple[str, str]:
+    try:
+        return (store.triage_meta(f"key:{key_id}:ok") or "", store.triage_meta(f"key:{key_id}:refused") or "")
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
+def forget(store: Any, key_id: str) -> None:
+    for what in ("ok", "refused"):
+        store.conn.execute("DELETE FROM triage_meta WHERE key=?", (f"key:{key_id}:{what}",))
+    store.conn.commit()
+
+
+def _stored(kind: str, account: str) -> str:
+    """``present``, ``missing`` or ``locked`` for a keyring entry (never waits long)."""
+    from .secrets import credential_state
+
+    return credential_state(kind, account)
+
+
+# --------------------------------------------------------------------------- the list
+def _row(store: Any, key_id: str, status: str, **kw: Any) -> KeyRow:
+    ok, refused = _outcome(store, key_id)
+    if status == "present" and refused and refused > ok:
+        status = "refused"
+    return KeyRow(id=key_id, status=status, last_ok=ok, last_refused=refused, **kw)
+
+
+def inventory(store: Any, settings: Any) -> list[KeyRow]:
+    """Every key, in the order a person would look for it. Keyring reads are bounded."""
+    rows: list[KeyRow] = []
+    seen: set[str] = set()
+    for a in getattr(settings, "imap_accounts", None) or []:
+        rows.append(_row(store, f"imap:{a.name}", _stored("imap", a.name), name=f"{a.username}: incoming mail",
+                         used_for=f"Collecting mail from {a.host}", where="System keyring"))
+        if a.username not in seen:
+            seen.add(a.username)
+            rows.append(_row(store, f"smtp:{a.username}", _stored("smtp", a.username),
+                             name=f"{a.username}: outgoing mail",
+                             used_for="Sending what you approved", where="System keyring"))
+    smtp = getattr(settings, "smtp", None)
+    if smtp is not None and smtp.username and smtp.username not in seen:
+        rows.append(_row(store, f"smtp:{smtp.username}", _stored("smtp", smtp.username),
+                         name=f"{smtp.username}: outgoing mail", used_for=f"Sending through {smtp.host}",
+                         where="System keyring"))
+    rows += _model_rows(store, settings)
+    rows += _agent_rows(store)
+    return rows
+
+
+def _env_set(name: str) -> bool:
+    return bool(name and (os.environ.get(name) or "").strip())
+
+
+def _model_rows(store: Any, settings: Any) -> list[KeyRow]:
+    from .ai.registry import effective_ai
+
+    ai = effective_ai(settings)
+    out: list[KeyRow] = []
+    for level, env, label in (("hosted", ai.hosted.key_env, "Hosted model service"),
+                              ("platform", ai.platform.key_env, "Agent platform")):
+        chosen = ai.backend == level
+        by_env = _env_set(env)
+        status = "present" if by_env else _stored("llm", "api" if level == "hosted" else "platform")
+        if status == "missing" and not chosen:
+            continue  # neither used nor saved: not worth a line
+        out.append(_row(
+            store, f"model:{level}", status, name=label,
+            used_for="The AI level in use" if chosen else "Not in use: the AI level is " + ai.backend,
+            where=f"Environment variable {env}" if by_env else "System keyring", editable=not by_env,
+            note="Change it where the service's environment is set." if by_env else ""))
+    from .llm.bridge import SHARED_API_KEY_ENV
+
+    env = ai.local.key_env or "MAILFORGE_LLM_API_KEY"
+    names = [n for n in (env, SHARED_API_KEY_ENV) if _env_set(n)]
+    if names or ai.backend == "local" or ai.fallback == "local":
+        out.append(_row(
+            store, "model:local", "present" if names else "off", name="Local model server",
+            used_for="Your own server, if it asks for a key",
+            where=f"Environment variable {names[0] if names else env}", editable=False,
+            note="Change it where the service's environment is set, then restart MailForge." if names
+            else "No key is set. That is fine for a server that does not ask for one."))
+    return out
+
+
+def _agent_rows(store: Any) -> list[KeyRow]:
+    try:
+        from .agents import store as astore
+        from .agents.keys import key_state, key_working, list_keys
+
+        agents = astore.list_agents(store)
+    except Exception:  # noqa: BLE001 - agents are optional
+        log.debug("agent keys not listed", exc_info=True)
+        return []
+    out = []
+    for a in agents:
+        keys = list_keys(store, a["id"])
+        live = [k for k in keys if key_working(k)]
+        last = max((str(k.get("last_used_at") or "") for k in keys), default="")
+        state = "present" if live else "missing"
+        why = "" if live or not keys else f"The last key is {key_state(keys[-1]).replace('_', ' ')}."
+        out.append(KeyRow(id=f"agent:{a['id']}", name=f"Agent {a['display_name'] or a['id']}",
+                          used_for="Reading mail through the agent API", status=state,
+                          where="Issued here, stored as a hash", last_ok=last, editable=False,
+                          testable=False, note=why))
+    return out
+
+
+# --------------------------------------------------------------------------- change and test
+def _find(settings: Any, key_id: str) -> tuple[str, Any]:
+    kind, _sep, name = str(key_id).partition(":")
+    accounts = getattr(settings, "imap_accounts", None) or []
+    if kind == "imap":
+        acct = next((a for a in accounts if a.name == name), None)
+        if acct is not None:
+            return kind, acct
+    elif kind == "smtp":
+        acct = next((a for a in accounts if a.username == name), None)
+        smtp = getattr(settings, "smtp", None)
+        if acct is not None or (smtp is not None and smtp.username == name):
+            return kind, acct if acct is not None else smtp
+    elif kind == "model" and name in {"hosted", "platform", "local"}:
+        return kind, name
+    raise KeyProblem(f"there is no key called {key_id}")
+
+
+def check(settings: Any, key_id: str, value: str | None = None) -> None:
+    """Try the key against its own server; raises :class:`KeyProblem` with the reason. ``value``
+    None = the saved one. No mail is sent and no mail text leaves. Blocking."""
+    from . import secrets as S
+    from .accounts import AccountError, test_imap_login, test_smtp_login
+
+    kind, target = _find(settings, key_id)
+    if kind == "model":
+        _check_model(settings, target, value)
+        return
+    account = target.name if kind == "imap" else target.username
+    if value is None:
+        got = S.get_secret(kind, account)
+        if got is None:
+            raise KeyProblem("the password store is locked" if S.store_locked(kind, account)
+                            else "nothing is saved yet")
+        value = got.get_secret_value()
+    try:
+        if kind == "imap":
+            test_imap_login(target.host, target.port, target.username, value, target.auth_method)
+        else:
+            host, port, tls = _smtp_of(settings, target)
+            if getattr(target, "auth_method", "password") == "xoauth2":
+                raise KeyProblem("an OAuth2 token for outgoing mail is only tried when you send")
+            test_smtp_login(host, port, target.username, value, tls)
+    except AccountError as e:
+        raise KeyProblem(str(e)) from None
+
+
+def _smtp_of(settings: Any, target: Any) -> tuple[str, int, bool]:
+    if hasattr(target, "smtp_host"):  # a mailbox: its own server, else the shared one
+        eff = settings.smtp_for_account(target)
+    else:
+        eff = target
+    if eff is None:
+        raise KeyProblem("no outgoing server is set up")
+    return eff.host, int(eff.port), bool(eff.starttls)
+
+
+def _check_model(settings: Any, level: str, value: str | None) -> None:
+    """``GET /models`` with the key: accepted or not. No prompt, no mail text, no cost."""
+    import httpx
+
+    from .ai.registry import default_key_for, effective_ai, hosted_preset
+
+    ai = effective_ai(settings)
+    if level == "local":
+        url, key = ai.local.base_url, default_key_for("local", ai)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+    else:
+        url = hosted_preset(ai)[0] if level == "hosted" else ai.platform.base_url
+        key = value if value is not None else default_key_for(level, ai)
+        if not url:
+            raise KeyProblem("choose the service under Settings, AI first")
+        if not key:
+            raise KeyProblem("nothing is saved yet")
+        headers = {"Authorization": f"Bearer {key}"}
+        if level == "hosted" and ai.hosted.kind == "anthropic":
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    url = url.rstrip("/")
+    if not url.endswith("/v1") and (level == "local" or ai.hosted.kind == "anthropic"):
+        url += "/v1"
+    try:
+        r = httpx.get(f"{url}/models", headers=headers, timeout=15, follow_redirects=False)
+    except httpx.HTTPError as e:
+        raise KeyProblem(f"the server could not be reached ({type(e).__name__})") from None
+    if r.status_code in (401, 403):
+        raise KeyProblem(f"the server refused the key (HTTP {r.status_code})")
+    if r.status_code not in (200, 404):  # 404: no model list, but the key was not refused
+        raise KeyProblem(f"the server answered HTTP {r.status_code}; the key was neither accepted nor refused")
+
+
+def replace(store: Any, settings: Any, key_id: str, value: str, *, test: bool = True) -> str:
+    """Save a new value (into the system keyring only), after it worked. Returns what happened.
+    With ``test`` a value the server refuses, or that could not be tried, is not saved."""
+    from . import secrets as S
+
+    kind, target = _find(settings, key_id)
+    value = str(value or "").strip()
+    if not value:
+        raise KeyProblem("enter the new value")
+    if kind == "model":
+        row = next((r for r in _model_rows(store, settings) if r.id == key_id), None)
+        if target == "local" or (row is not None and not row.editable):
+            raise KeyProblem("this key comes from the service's environment; change it there")
+    if test:
+        try:
+            check(settings, key_id, value)
+        except KeyProblem as e:
+            raise KeyProblem(f"Not saved: {e}") from None
+    skind, account = {"imap": ("imap", getattr(target, "name", "")),
+                      "smtp": ("smtp", getattr(target, "username", "")),
+                      "model": ("llm", "api" if target == "hosted" else "platform")}[kind]
+    try:
+        S.set_secret(skind, account, value)
+    except Exception as e:  # noqa: BLE001 - keyring backends raise many types
+        raise KeyProblem(f"Not saved: the system keyring did not accept it ({type(e).__name__})") from None
+    forget(store, key_id)
+    if test:
+        note(store, key_id, True)
+    _audit(store, "key_replaced", key_id)
+    if kind == "imap":
+        from .mail.sync_state import registry
+
+        registry.request_refresh(target.name)  # a listener waiting out a failure tries again now
+    return "Saved. It works." if test else "Saved, not tested."
+
+
+def remove(store: Any, settings: Any, key_id: str) -> None:
+    """Forget the saved value. The mailbox or service stays set up and says the key is missing."""
+    from . import secrets as S
+
+    kind, target = _find(settings, key_id)
+    if kind == "model" and target == "local":
+        raise KeyProblem("this key comes from the service's environment; remove it there")
+    skind, account = {"imap": ("imap", getattr(target, "name", "")),
+                      "smtp": ("smtp", getattr(target, "username", "")),
+                      "model": ("llm", "api" if target == "hosted" else "platform")}[kind]
+    try:
+        S.delete_secret(skind, account)
+    except Exception as e:  # noqa: BLE001
+        raise KeyProblem(f"Not removed: {type(e).__name__}") from None
+    forget(store, key_id)
+    _audit(store, "key_removed", key_id)
+
+
+def test_saved(store: Any, settings: Any, key_id: str) -> None:
+    """:func:`check` on the saved value, with the outcome remembered."""
+    try:
+        check(settings, key_id)
+    except KeyProblem as e:
+        if "refused" in str(e).lower():
+            note(store, key_id, False)
+        raise
+    note(store, key_id, True)
+
+
+def _audit(store: Any, action: str, key_id: str) -> None:
+    try:
+        from .audit.log import AuditLog
+
+        AuditLog(store).record(actor="user", event="approval", subject_table="keys", subject_id=None,
+                               detail={"action": action, "key": key_id})
+    except Exception:  # noqa: BLE001
+        log.exception("audit append failed for a key change")

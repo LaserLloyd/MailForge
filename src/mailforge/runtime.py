@@ -134,7 +134,11 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         log.exception("RESET_LOGIN handling failed; continuing to start")
 
     db_path = settings.resolved_db_path()
+    from . import __version__, backup
+
+    backup.before_upgrade(db_path, __version__)  # before this version changes the schema
     store = open_store(db_path)  # graph/UI connection
+    store.set_triage_meta("app_version", __version__)
     bridge = _make_bridge(settings)
     graph = AgentGraph(store, settings, bridge)
 
@@ -276,6 +280,19 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     return
                 await asyncio.sleep(1)
 
+    async def _daily_snapshot() -> None:
+        """One checked copy of the database a day, kept for a week (see backup.py)."""
+        while not stop_event.is_set():
+            for _ in range(60 if not backup.list_snapshots(db_path) else 600):
+                if stop_event.is_set():
+                    return
+                await asyncio.sleep(1)
+            try:
+                if backup.daily_due(db_path):
+                    await asyncio.to_thread(backup.create, db_path, "daily")
+            except Exception as e:  # noqa: BLE001 - tried again at the next round, shown in Settings
+                log.error("Daily database snapshot failed: %s", e)
+
     async def _refresh_bot_knowledge() -> None:
         """Refresh canonical handbooks after core mail processing is online."""
         await asyncio.sleep(8)
@@ -341,6 +358,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         nicegui_app.on_startup(lambda: asyncio.create_task(_deferred_resumer()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_refresh_bot_knowledge()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_retention_sweep()))
+        nicegui_app.on_startup(lambda: asyncio.create_task(_daily_snapshot()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_translator()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_mover()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_tagger()))
@@ -366,6 +384,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     _deferred_resumer(),
                     _refresh_bot_knowledge(),
                     _retention_sweep(),
+                    _daily_snapshot(),
                     _translator(),
                     _mover(),
                     _tagger(),

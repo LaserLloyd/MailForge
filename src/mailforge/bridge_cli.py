@@ -274,13 +274,29 @@ def _daily_brief(store: Any, site: str) -> dict[str, Any]:
             "draft_state": row["draft_state"] or "",
         }
 
+    # The labels the inbox shows (rules first, so this works with no model at all), for mail an
+    # agent may read; withheld and held mail stays out. Same fields as every other row here.
+    def _labelled(label: str) -> list[Any]:
+        rows = [r for state in ("new", "later")
+                for r in store.list_received(limit=50, site_id=site, triage_state=state, needs=label)]
+        today = datetime.now().astimezone().date().isoformat()
+        return [r for r in rows if not _row_quarantined(r) and ai_may_read(_row_screening_status(r))
+                and str(r["draft_state"] or "") not in {"SENT", "APPROVED", "REJECTED"}
+                and str(r["remind_on"] or "") <= today]
+
+    asked = list(store.list_received(limit=50, site_id=site, needs_reply_only=True))
+    known = {int(r["id"]) for r in asked}
+    asked += [r for r in _labelled("reply") if int(r["id"]) not in known]
+    asked = [r for r in asked if str(r["triage_state"] or "") != "done"]
+    bills = _labelled("pay")
+    triage["needs_reply"] = len(asked)
+    triage["to_pay"] = len(bills)
+
     return {
         "site_id": site,
         "triage": triage,
-        "needs_reply": [
-            _brief_row(r)
-            for r in store.list_received(limit=10, site_id=site, needs_reply_only=True)
-        ],
+        "needs_reply": [_brief_row(r) for r in asked[:10]],
+        "to_pay": [_brief_row(r) for r in bills[:10]],
         "needs_action": [
             _brief_row(r)
             for r in store.list_received(limit=10, site_id=site, needs_action_only=True)
