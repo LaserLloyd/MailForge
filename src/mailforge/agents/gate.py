@@ -203,7 +203,7 @@ def call(
                 refuse(GateError(403, "private_to_owner", privacy.REFUSAL), ids=ids, cap=cap)
     if spec.draft_id and "draft_id" in payload:
         drafted = store.get_draft(int(payload["draft_id"]))
-        if drafted is not None and privacy.draft_private(store, drafted):
+        if drafted is not None and privacy.draft_private(store, drafted, actor=f"agent:{agent_id}"):
             refuse(GateError(403, "private_to_owner", "this draft is private to the owner"), cap=cap)
 
     bucket = bucket_for(spec.name)

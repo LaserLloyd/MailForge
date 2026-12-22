@@ -1067,9 +1067,11 @@ def private_add(
     subject: str = typer.Option("", "--subject", help='Subject, * allowed: "[Contact] *".'),
     header: str = typer.Option("", "--header", help='A header of new mail: "X-Form-Id: contact*".'),
     mailbox: str = typer.Option("", "--mailbox", help="Only in this mailbox (its label)."),
+    own: list[str] = typer.Option([], "--own", help="An address of YOURS such mail may name, at a domain none "
+                                                    "of your mailboxes uses. Repeat for more."),
 ) -> None:
     """Add a rule (all conditions given must hold) and mark the stored mail it matches.
-    Restart a running service afterwards."""
+    A running service follows it from the next mail on."""
     from pydantic import ValidationError
 
     from . import privacy
@@ -1079,7 +1081,8 @@ def private_add(
     settings, store = _keys_ctx()
     try:
         rule = PrivateRule(name=name.strip(), from_addr=from_addr.strip(), subject=subject.strip(),
-                           header=header.strip(), mailbox=mailbox.strip())
+                           header=header.strip(), mailbox=mailbox.strip(),
+                           own_addresses=[o.strip().lower() for o in own if o.strip()])
     except ValidationError as e:
         typer.secho("Not added: " + "; ".join(str(x["msg"]) for x in e.errors()), fg="red", err=True)
         raise typer.Exit(code=2) from None
@@ -1087,13 +1090,13 @@ def private_add(
         typer.secho(f"A rule called {rule.name} exists already.", fg="red", err=True)
         raise typer.Exit(code=1)
     settings.private_rules.append(rule)
-    settings.save()
-    n = privacy.apply_rules(store, settings)
+    settings.save_private_rules()
+    n = privacy.apply_rules(store, settings, added=rule)
     typer.secho(f"Added {rule.name}. {n} stored message(s) are now private.", fg="green")
     if not n:
         typer.secho("No stored message matched: check the pattern against a real one if there should be some.",
                     fg="yellow")
-    typer.secho(_restart_hint("so new mail follows the rule"), fg="yellow")
+    typer.echo("A running service follows the rule from its next mail on.")
 
 
 @private_app.command("list")
@@ -1121,7 +1124,7 @@ def private_remove(name: str = typer.Argument(...)) -> None:
         typer.secho(f"No rule called {name}.", fg="red", err=True)
         raise typer.Exit(code=1)
     settings.private_rules[:] = left
-    settings.save()
+    settings.save_private_rules()
     typer.secho(f"Removed {name}. Mail already marked stays private.", fg="green")
 
 

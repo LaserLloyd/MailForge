@@ -263,12 +263,28 @@ def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     rows = ctx.store.conn.execute(sql, params).fetchall()
     out = []
     for r in rows:
-        if privacy.draft_private(ctx.store, r):
+        if privacy.draft_private(ctx.store, r, actor=ctx.actor):
             continue
         row = bc._draft_row(r, ctx.store, full=False)
+        if privacy.own_words(r, ctx.actor):
+            row = privacy.as_written(row)
         row["author"] = r["author"] or ""
         out.append(row)
     return {"drafts": out}
+
+
+def _draft_get(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
+    out = _bridge(bc._draft_get)(ctx, p)
+    draft = ctx.store.get_draft(bc._required_int(p, "draft_id"))
+    return privacy.as_written(out) if privacy.own_words(draft, ctx.actor) else out
+
+
+def _notes(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
+    out = _bridge(bc._op_notes)(ctx, p)
+    for note in out.get("notes") or []:
+        if str(note.get("author") or "") == ctx.agent_id:  # its own words, whoever they name
+            note.update(privacy.as_written(note))
+    return out
 
 
 def _trash_queue(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
@@ -307,7 +323,7 @@ def _search(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         out.append(bc._message_json(row))
         if len(out) >= limit:
             break
-    return {"q": text, "mailbox": ctx.mailbox, "messages": out}
+    return {"q": privacy.AsWritten(text), "mailbox": ctx.mailbox, "messages": out}
 
 
 def _attachment(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
@@ -631,7 +647,7 @@ def _compose(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     ctx.draft_id = did
     ctx.after = _draft_snapshot(ctx.store, did)
     ctx.undo_ref = f"draft_create:{did}"
-    return out
+    return privacy.as_written(out)
 
 
 def _propose(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
@@ -674,7 +690,7 @@ def _edit_draft(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     ctx.draft_id = did
     ctx.before, ctx.after = before, _draft_snapshot(ctx.store, did)
     ctx.undo_ref = f"draft_edit:{did}"
-    return out
+    return privacy.as_written(out) if privacy.own_words(ctx.store.get_draft(did), ctx.actor) else out
 
 
 def _withdraw(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
@@ -717,9 +733,10 @@ def _style(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     if len(recipient) > 254 or (recipient and ("@" not in recipient or " " in recipient)):
         raise OpInputError("recipient must be one email address")
     if not dnotes.learning_enabled(ctx.settings):
-        return {"recipient": recipient, "learning": False, "notes": []}
-    rows = dnotes.usable_notes(ctx.store, recipient)
-    return {"recipient": recipient, "learning": True,
+        return {"recipient": privacy.AsWritten(recipient), "learning": False, "notes": []}
+    # For a private person: the general notes only, as for any stranger.
+    rows = dnotes.usable_notes(ctx.store, "" if privacy.holds(recipient, privacy.people(ctx.store)) else recipient)
+    return {"recipient": privacy.AsWritten(recipient), "learning": True,
             "notes": [{"id": int(r["id"]), "scope": r["scope"], "text": text, "source": r["source"],
                        "pinned": bool(int(r["pinned"]))} for r, text in rows]}
 
@@ -746,9 +763,9 @@ OPS: dict[str, Op] = {o.name: o for o in (
     Op("weekly-summary", C.READ_LIST, "site_wide", False, _bridge(bc._op_weekly)),
     Op("daily-brief", C.READ_LIST, "site_wide", False,
        lambda ctx, p: bc._daily_brief(ctx.store, ctx.site)),
-    Op("notes", C.READ_LIST, "site_wide", False, _bridge(bc._op_notes)),
+    Op("notes", C.READ_LIST, "site_wide", False, _notes),
     Op("drafts", C.READ_LIST, "mailbox", False, _drafts),
-    Op("draft", C.READ_BODY, "message", False, _bridge(bc._draft_get), draft_id=True),
+    Op("draft", C.READ_BODY, "message", False, _draft_get, draft_id=True),
     Op("attachments", C.READ_BODY, "message", False, _bridge(_T["attachments"]), ("message_id",)),
     Op("outbox", C.READ_BODY, "site_wide", False, _bridge(_T["outbox"])),
     Op("sent", C.READ_BODY, "site_wide", False, _bridge(_T["sent"])),

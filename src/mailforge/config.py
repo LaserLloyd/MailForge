@@ -814,7 +814,23 @@ class Settings(BaseSettings):
                 data.pop("imap_accounts", None)
         return self._write_text(target, tomli_w.dumps(data))
 
+    def save_private_rules(self, path: Path | None = None) -> Path:
+        """Write only the private rules; every other key stays as the file has it (:meth:`save`
+        would freeze env-derived settings into it)."""
+        import tomllib
+
+        target = path or config_file()
+        try:
+            data = tomllib.loads(target.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            data = {}
+        data["private_rules"] = [r.model_dump(mode="json", exclude_none=True) for r in self.private_rules]
+        return self._write_text(target, tomli_w.dumps(data))
+
     def save(self, path: Path | None = None) -> Path:
+        from .privacy import current_rules
+
+        current_rules(self)  # a rule added from a terminal meanwhile must survive this write
         return self._write_text(path or config_file(), self.to_toml())
 
     @staticmethod

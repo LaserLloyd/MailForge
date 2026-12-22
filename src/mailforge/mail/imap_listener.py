@@ -483,7 +483,9 @@ class IMAPListener:
             stored = self.store.mailbox_uidvalidity(self._account_id, folder)
             if stored is None:
                 self.store.set_mailbox_uidvalidity(self._account_id, folder, current)
-            elif stored != current:
+            elif stored == current:
+                self._uidvalidity_alert = None  # also when a server took its change back
+            else:
                 msg = (
                     f"UIDVALIDITY of {folder} changed ({stored} -> {current}); stored "
                     "UIDs no longer match the server — new mail may be missed until "
@@ -749,7 +751,9 @@ class IMAPListener:
             private_why = privacy.decide(
                 self.store, self.settings, mailbox=self.account.name, from_addr=msg.from_ or "",
                 to_addrs=",".join((*msg.to, *msg.cc)), subject=subject,
-                texts=(norm.text, msg.html, msg.text), headers=hdr)
+                texts=(norm.text, msg.html, msg.text, msg.from_values.name if msg.from_values else "",
+                       *(str(getattr(a, "filename", "") or "") for a in msg.attachments or ())),
+                headers=hdr, thread_id=thread_id)
         except sqlite3.OperationalError:
             raise  # the store is busy: the mail is fetched again, never stored unmarked
         except Exception:  # noqa: BLE001 - fail closed: unsure means private

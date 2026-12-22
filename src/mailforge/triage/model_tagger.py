@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from ..mail.normalize import neutralize_delimiters, untrusted_metadata
+from ..privacy import check_outgoing
 from ..security.inbound_screening import ai_may_read
 from .tags import TAGS
 
@@ -196,6 +197,7 @@ def default_poster(settings: Any, bridge: Any) -> Poster:
         key = getattr(bridge, "_api_key", "")
         if key:
             headers["Authorization"] = f"Bearer {key}"
+        check_outgoing(payload)  # a private person's address never goes to a model
         async with httpx.AsyncClient(timeout=120) as c:
             r = await c.post(f"{bridge.base_url}/chat/completions", json=payload, headers=headers)
         if r.status_code == 503:

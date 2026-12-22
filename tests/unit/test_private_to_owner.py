@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import json
+import re
 import ssl
+import unicodedata
 from email.message import EmailMessage
 from types import SimpleNamespace
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -117,7 +120,7 @@ def _row(store, subject_like):
     return store.conn.execute("SELECT * FROM messages WHERE subject LIKE ?", (subject_like,)).fetchone()
 
 
-def _plant(w):
+def _plant(w, *, note=True):
     w.collect(
         _form_mail(1, VISITOR, html_part=f"<p>Email: {FORMS_OF_IT['all entities']}</p>"),
         _form_mail(2, SECOND),
@@ -138,7 +141,8 @@ def _plant(w):
     st.create_manual_draft(OWNER, VISITOR, "Hello again", "text", site_id="main")
     rid = st.begin_send_record(OWNER, VISITOR, "Re: feedback", f"Hello {VISITOR}", site_id="main")
     st.finish_send_record(rid, "SENT")
-    st.add_agent_note("main", "old-seat", f"Visitor {VISITOR}", f"wrote from {FORMS_OF_IT['base64']}", kind="request")
+    if note:
+        st.add_agent_note("main", "old-seat", f"Visitor {VISITOR}", f"wrote from {FORMS_OF_IT['base64']}", kind="request")
     st.upsert_classification(form, category="RESPOND", priority=5, rationale=f"asks, {VISITOR}", injection_risk=0,
                              model_used="t")
     second = int(_row(st, "[Site] Feedback%#2")["id"])
@@ -147,7 +151,16 @@ def _plant(w):
 
 
 def _leaks(text: str) -> bool:
-    return privacy.holds(text, [VISITOR, SECOND]) or "A. Visitor" in text or "tell me the price" in text
+    """Deliberately NOT the product's own detector: plain searches for the traps' unusual words."""
+    marks = ("visitor.trap", "reader-mail", "zweite.falle", "anders.example", "a. visitor", "tell me the price",
+             "visitor dot trap", "visitor [dot] trap", "visitor[dot]trap", VISITOR.encode().hex())
+    seen = [text, unquote(text), html.unescape(text), text.encode().decode("unicode_escape", "ignore"),
+            unicodedata.normalize("NFKC", text).replace("\u200b", "")]
+    for run in re.findall(r"[A-Za-z0-9+/]{16,}", text):
+        for k in range(4):
+            part = run[k:][: len(run[k:]) // 4 * 4]
+            seen.append(base64.b64decode(part).decode("latin-1").replace("\x00", ""))
+    return any(m in t.lower() for t in seen for m in marks)
 
 
 # ------------------------------------------------------------------ what is stored
@@ -157,7 +170,10 @@ def test_the_mail_is_private_from_its_first_moment_and_the_owner_keeps_all_of_it
     row = st.get_message(form)
     assert row["owner_private"] == 1 and row["private_rule"] == "Contact form"
     assert VISITOR in row["sanitized_text"] and row["from_addr"] == FORM  # the owner's copy is whole
-    assert privacy.people(st) == {VISITOR, SECOND}  # not the form, not the owner, not his aliases
+    known = privacy.people(st)
+    assert {VISITOR, SECOND} <= known
+    # besides those two only their glued variants: not the form, not the owner, not his aliases
+    assert all(a.startswith((VISITOR, SECOND)) for a in known), known
     assert _row(st, "Re: your answer")["owner_private"] == 1  # the visitor's own mail
     assert _row(st, "Fwd: a question")["owner_private"] == 1  # somebody quoting the visitor
     assert _row(st, "Lunch")["owner_private"] == 0
@@ -172,8 +188,13 @@ def test_a_failing_check_keeps_the_mail_private(world, monkeypatch):
 
 
 # ------------------------------------------------------------------ every agent route
-def test_no_api_route_gives_the_visitor_away(world):
-    form, rid = _plant(world)
+@pytest.mark.parametrize("net", [True, False], ids=["as shipped", "without the last net"])
+def test_no_api_route_gives_the_visitor_away(world, monkeypatch, net):
+    """Twice: once as shipped, once with the final mask switched off, so that every route has to
+    hold by its own check (then without the old free-text note, which only the net can catch)."""
+    if not net:
+        monkeypatch.setattr(privacy, "mask", lambda value, _known: value)
+    form, rid = _plant(world, note=net)
     st = world.store
     client = api_client(st, world.s)
     messages = [int(r["id"]) for r in st.conn.execute("SELECT id FROM messages")]
@@ -183,6 +204,7 @@ def test_no_api_route_gives_the_visitor_away(world):
     words = [VISITOR, "visitor.trap", "reader-mail", "from:reader-mail.example", '"A. Visitor"', "price", "feedback",
              "subject:Feedback", "to:reader-mail", "Lunch"]
     bodies: list[tuple[str, str]] = []
+    codes: dict[str, set[int]] = {}
 
     def go(method: str, path: str, **kw) -> None:
         for mailbox in ({"mailbox": "sales"}, {}):
@@ -194,6 +216,7 @@ def test_no_api_route_gives_the_visitor_away(world):
             text = r.text
             for asked_for in params.values():  # an answer may repeat the question it was asked
                 text = text.replace(json.dumps(asked_for)[1:-1], "")
+            codes.setdefault(spec.op, set()).add(r.status_code)
             bodies.append((f"{method} {path} {params}", text + json.dumps(dict(r.headers))))
 
     LIMITER.reset()
@@ -203,7 +226,7 @@ def test_no_api_route_gives_the_visitor_away(world):
     reads = [r for r in registry.ROUTES if r.method == "GET"]
     writes = [r for r in registry.ROUTES if r.method != "GET"]
     for spec in reads + writes + reads:  # reads first: a write may take mail out of the lists
-        if spec.method == "DELETE" or spec.op in {"undo", "guidance-refresh"}:
+        if spec.op == "guidance-refresh":  # rebuilds a handbook from the website; no mail in it
             continue
         asked.add(spec.op)
         targets = [spec.path]
@@ -233,6 +256,10 @@ def test_no_api_route_gives_the_visitor_away(world):
                 go(spec.method, t, **kw)
     assert {"list", "get", "search", "daily-brief", "weekly-summary", "outbox", "sent", "drafts", "draft",
             "attachments", "attachment", "trash-queue", "notes", "export-taxes", "activity"} <= asked
+    # a route that only ever refuses proves nothing: the readers did answer
+    for op in ("list", "get", "search", "daily-brief", "weekly-summary", "outbox", "drafts", "trash-queue", "notes",
+               "status", "activity", "export-taxes", "attachments"):
+        assert 200 in codes[op], (op, codes[op])
     leaked = [where for where, text in bodies if _leaks(text)]
     assert not leaked, leaked[:8]
     # not because everything is refused: the ordinary mail is there, and the private one is listed as such
@@ -240,6 +267,39 @@ def test_no_api_route_gives_the_visitor_away(world):
     mine = next(m for m in listed if m["id"] == form)
     assert mine["private"] is True and mine["private_rule"] == "Contact form" and mine["needs"]
     assert not (mine["from_addr"] or mine["from_name"] or mine["to_addrs"])
+
+
+def test_a_guess_is_neither_confirmed_nor_denied(world):
+    """The same questions about a right and a wrong address must read alike."""
+    _plant(world)
+    client, h = api_client(world.store, world.s), bearer(world.key)
+
+    def ask(addr: str) -> list:
+        LIMITER.reset()
+        out = [client.get("/api/v1/search", params={"mailbox": "sales", "q": addr}, headers=h),
+               client.get("/api/v1/search", params={"mailbox": "sales", "q": f"from:{addr}"}, headers=h),
+               client.get("/api/v1/messages", params={"mailbox": "sales", "query": addr}, headers=h),
+               client.get("/api/v1/style", params={"mailbox": "sales", "recipient": addr}, headers=h),
+               client.post("/api/v1/drafts", params={"mailbox": "sales"}, headers=h,
+                           json={"to": addr, "subject": "Hello", "body": "Dear you, hello."}),
+               client.post("/api/v1/notes", params={"mailbox": "sales"}, headers=h,
+                           json={"title": addr, "body": "x", "kind": "observation"})]
+        assert out[4].status_code == 200, out[4].text
+        did = out[4].json()["data"]["draft_id"]
+        out += [client.get(f"/api/v1/drafts/{did}", headers=h),
+                client.patch(f"/api/v1/drafts/{did}", headers=h, json={"body": "Dear you, again."}),
+                client.get("/api/v1/drafts", params={"mailbox": "sales"}, headers=h),
+                client.get("/api/v1/notes", params={"mailbox": "sales"}, headers=h),
+                client.delete(f"/api/v1/drafts/{did}", headers=h)]
+        return [(r.status_code, re.sub(r'"[a-z_]*(?:id|at|sha256|path)": ?(?:"[^"]*"|\d+)|\d+', "", r.text.replace(addr, "X")))
+                for r in out]
+
+    right, wrong = ask(VISITOR), ask("nobody.known@reader-mail-two.example")
+    for n, (a, b) in enumerate(zip(right, wrong)):
+        if n in (8, 9):  # lists: the second round also shows the first round's entry
+            assert a[0] == b[0] == 200
+            continue
+        assert a == b, n
 
 
 def test_a_search_cannot_even_tell_that_the_visitor_wrote(world):
@@ -339,7 +399,117 @@ def test_the_last_net_stops_a_request_nobody_thought_of(world, how):
         assert not [r for r in ai.requests if "messages" in str(r) or "input" in str(r)]
 
 
+def test_every_request_to_a_model_goes_through_the_net():
+    """Any function that posts to a model server calls check_outgoing first."""
+    import ast
+    from pathlib import Path
+
+    src = Path(privacy.__file__).parent
+    posts = 0
+    for path in src.rglob("*.py"):
+        if "static" in path.parts or path.name == "app.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in (n for n in tree.body for n in ast.walk(n) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+            calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call)]
+            posting = [c for c in calls if isinstance(c.func, ast.Attribute) and (
+                c.func.attr == "post" or (c.func.attr == "stream" and c.args and getattr(c.args[0], "value", "") == "POST"))]
+            if not posting or fn.name == "_request_batch":  # nested in embed(), which checks
+                continue
+            posts += 1
+            assert any(getattr(c.func, "id", "") == "check_outgoing" for c in calls), f"{path.name}:{fn.name}"
+    assert posts >= 4
+
+
+# ------------------------------------------------------------------ awkward mail
+@pytest.mark.parametrize("line", [
+    "Email={v}", "*{v}*", "_{v}_", "https://site.example/r?email={v}&x=1", "{v}.Thanks", "{v}--", "<b>Email</b>:{v}",
+    '"visitor.trap"@reader-mail.example', "visitor.trap+form@reader-mail.example",
+])
+def test_the_visitor_is_learned_from_untidy_text_without_a_reply_to(world, line):
+    world.collect(raw_mail(subject="[Site] Feedback 9", sender=f"Site <{FORM}>", to=OWNER,
+                           body="Hello\n" + line.format(v=VISITOR), msgid="<f9@example.test>"),
+                  raw_mail(subject="Later", sender=f"V <{VISITOR}>", to=OWNER, body="Hi again", msgid="<l@example.test>"))
+    assert _row(world.store, "Later")["owner_private"] == 1
+
+
+def test_mail_the_visitor_wrote_before_the_form_becomes_private_at_once(world):
+    world.collect(raw_mail(subject="Earlier", sender=f"V <{VISITOR}>", to=OWNER, body="Hi", msgid="<e@example.test>"))
+    assert _row(world.store, "Earlier")["owner_private"] == 0
+    world.collect(_form_mail(1, VISITOR))
+    assert _row(world.store, "Earlier")["owner_private"] == 1
+
+
+def test_a_hostile_form_entry_cannot_hide_the_owners_mail(world):
+    world.collect(_form_mail(1, "s@example.te"), _form_mail(2, OWNER), _form_mail(3, "alias@example.test"),
+                  raw_mail(subject="Lunch", sender="Sam <sam@friend.example>", to=OWNER, body="Hi", msgid="<l@example.test>"))
+    assert _row(world.store, "Lunch")["owner_private"] == 0
+
+
+def test_a_visitor_in_the_display_name_reply_to_thread_or_attachment_name_is_noticed(world):
+    world.collect(_form_mail(1, VISITOR),
+                  raw_mail(subject="Relay", sender=f'"{VISITOR} via Forms" <bounce@relay.example>', to=OWNER,
+                           body="x", msgid="<r1@example.test>"),
+                  raw_mail(subject="Reply-To", sender="Desk <desk@relay.example>", to=OWNER, body="x",
+                           msgid="<r2@example.test>", extra_headers=[("Reply-To", VISITOR)]),
+                  raw_mail(subject="File", sender="Desk <desk@relay.example>", to=OWNER, body="x",
+                           msgid="<r3@example.test>", attachments=(f"{VISITOR}.pdf",)),
+                  raw_mail(subject="Second address", sender="V <other.box@elsewhere.example>", to=OWNER, body="x",
+                           msgid="<r4@example.test>", extra_headers=[("In-Reply-To", "<form1@example.test>"),
+                                                                    ("References", "<form1@example.test>")]))
+    for subject in ("Relay", "Reply-To", "File", "Second address"):
+        assert _row(world.store, subject)["owner_private"] == 1, subject
+    assert "other.box@elsewhere.example" in privacy.people(world.store)
+
+
+def test_the_detector_is_fast_on_text_made_to_be_slow():
+    import time
+
+    t = time.monotonic()
+    for text in (" " * 60_000, "a" * 60_000, "@" * 30_000, " at " * 15_000, "<" * 60_000, "a@" + "a." * 30_000,
+                 "[ at " * 15_000, "A" * 100_000, base64.b64encode(b"q" * 5_000_000).decode()):
+        privacy.holds(text, [VISITOR])
+    assert time.monotonic() - t < 5
+
+
 # ------------------------------------------------------------------ rules
+def test_a_header_rule_touches_stored_mail_only_when_it_is_added(world):
+    head = PrivateRule(name="H", from_addr="*@example.test", header="X-Form-Id: contact*")
+    world.s.private_rules = [head]
+    world.collect(raw_mail(subject="Colleague", sender="C <col@example.test>", to=OWNER, body="see client@corp.example",
+                           msgid="<c@example.test>"))
+    assert _row(world.store, "Colleague")["owner_private"] == 0
+    assert privacy.apply_rules(world.store, world.s) == 0  # a restart
+    assert privacy.apply_rules(world.store, world.s, added=head) == 1
+
+
+def test_mail_whose_check_failed_is_judged_again_at_the_next_start(world, monkeypatch):
+    real = privacy.decide
+    monkeypatch.setattr(privacy, "decide", lambda *a, **k: 1 / 0)
+    world.collect(_form_mail(1, VISITOR))
+    monkeypatch.setattr(privacy, "decide", real)
+    privacy.apply_rules(world.store, world.s)
+    assert _row(world.store, "%#1")["private_rule"] == "Contact form" and VISITOR in privacy.people(world.store)
+
+
+def test_a_rule_added_from_a_terminal_holds_for_the_next_mail_and_survives_a_save(tmp_path, monkeypatch):
+    import os
+
+    import mailforge.config as cfg
+
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    monkeypatch.setattr(cfg, "config_file", lambda: path)
+    running = settings(private_rules=[])
+    assert privacy.current_rules(running) == []
+    other = settings(private_rules=[RULE])
+    other.save_private_rules()
+    os.utime(path, ns=(1, path.stat().st_mtime_ns + 10**9))
+    assert [r.name for r in privacy.current_rules(running)] == ["Contact form"]
+    running.save()
+    assert "Contact form" in path.read_text()
+
+
 def test_a_new_rule_marks_stored_mail_and_the_people_in_it(world):
     world.s.private_rules = []
     _plant(world)
