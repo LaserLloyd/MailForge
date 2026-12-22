@@ -77,7 +77,8 @@ def read_key(key_file: str | None = None, env: dict[str, str] | None = None) -> 
             raise ClientError("no_key", f"key file {path} cannot be read. " + HOW_TO_GET_A_KEY) from None
         if not stat.S_ISREG(st.st_mode):
             raise ClientError("no_key", f"key file {path} is not a regular file")
-        if st.st_mode & 0o007:
+        # Windows has no such mode bits (every file reads as 0666): its ACLs protect the file.
+        if os.name != "nt" and st.st_mode & 0o007:
             raise ClientError("key_file_unsafe",
                               f"key file {path} is readable by everyone: chmod 600 it")
         try:

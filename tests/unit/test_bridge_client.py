@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 
 import pytest
 from _agentkit import _registry_and_limits  # noqa: F401  (autouse fixture)
@@ -120,10 +121,11 @@ def test_key_file_rules(tmp_path):
     f.write_text(key + "\n", encoding="utf-8")
     f.chmod(0o600)
     assert bcl.read_key(str(f)) == key
-    f.chmod(0o644)
-    with pytest.raises(bcl.ClientError, match="readable by everyone"):
-        bcl.read_key(str(f))
-    f.chmod(0o600)
+    if os.name != "nt":  # Windows has no such mode bits
+        f.chmod(0o644)
+        with pytest.raises(bcl.ClientError, match="readable by everyone"):
+            bcl.read_key(str(f))
+        f.chmod(0o600)
     f.write_text("not-a-key", encoding="utf-8")
     with pytest.raises(bcl.ClientError) as e:
         bcl.read_key(str(f))

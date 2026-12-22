@@ -152,7 +152,7 @@ def _origin_label(kind: str, row: Any) -> str:
     if kind == "staged":
         return f"staged by {str(_value(row, 'author', '') or 'an agent')}"
     return {
-        "ui_draft": "approved on the AI Review screen",
+        "ui_draft": "a reply you approved",
         "ui_compose": "written in Compose",
         "agent_bridge": "relayed for an agent",
     }.get(str(_value(row, "origin", "") or ""), "sent")
@@ -374,16 +374,20 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
             note = _append_note(row)
             if note is not None:
                 ui.label(note[0]).style(f"font-size: 12px; color: {note[1]}")
+            if state == "SENT" and _value(row, "error_text", ""):
+                ui.label(str(_value(row, "error_text", ""))).style(
+                    "font-size: 12.5px; color: var(--danger-text); overflow-wrap: anywhere"
+                )
             if state == "FAILED":
                 ui.label(
                     f"SMTP error: {str(_value(row, 'error_text', '') or '')}"
                 ).style("font-size: 12.5px; color: var(--danger-text); overflow-wrap: anywhere")
             if state == "IN_FLIGHT":
                 ui.label(
-                    "This transmission was started but its result was never written "
-                    "back — MailForge stopped between handing the message to SMTP and "
-                    "recording the outcome. Check the mailbox's Sent folder at the "
-                    "provider before resending."
+                    "This transmission was started but nobody knows how it ended: "
+                    "MailForge stopped, or the connection dropped, between handing the "
+                    "message to SMTP and getting an answer. Check the mailbox's Sent "
+                    "folder at the provider before resending."
                 ).style("font-size: 12.5px; color: var(--danger-text)")
         else:
             expires = _local(_value(row, "expires_at"))

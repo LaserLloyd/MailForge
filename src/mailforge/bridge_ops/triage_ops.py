@@ -245,9 +245,10 @@ def _withdraw_draft(data: dict[str, Any], site: str, store: Any, settings: Any) 
     author = _author(data)
     flags["withdrawn_by"] = author
     if not store.update_draft_state(
-        draft_id, "REJECTED", expect_states=bc._EDITABLE_STATES, guardrail_flags=flags
+        draft_id, "REJECTED", expect_states=bc._EDITABLE_STATES, guardrail_flags=flags,
+        expect_unopened=True,
     ):
-        raise _err("the draft changed state (it may have been sent); nothing was withdrawn")
+        raise _err("the draft changed (the owner opened or sent it); nothing was withdrawn")
     store.revoke_send_authorizations([draft_id])
     AuditLog(store).record(
         actor="agent", event="tool_call", subject_table="drafts", subject_id=draft_id,

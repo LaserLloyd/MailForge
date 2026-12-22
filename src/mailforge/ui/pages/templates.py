@@ -10,6 +10,7 @@ from nicegui import ui
 
 from ...db.store import DEFAULT_SITE_ID
 from .. import markdown as markdown_ui
+from ..confirm import ask_first
 from .. import theme
 
 log = logging.getLogger(__name__)
@@ -196,7 +197,11 @@ def render(
                         if not _value(row, "is_system", 0):
                             ui.button(
                                 icon="delete",
-                                on_click=lambda _e, i=tid: _delete(i),
+                                on_click=lambda _e, i=tid: ask_first(
+                                    "Delete this template?",
+                                    "Its text is gone for good. This cannot be undone.",
+                                    "Delete template", lambda: _delete(i),
+                                ),
                             ).props("flat round dense color=negative")
 
     _cards()

@@ -189,6 +189,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
   subject_table TEXT, subject_id INTEGER, detail_json TEXT,        -- redacted before write
   prev_hash TEXT, this_hash TEXT);                                -- sha256 chain
 CREATE INDEX IF NOT EXISTS audit_log_ts ON audit_log(ts);
+-- The newest link of the chain, written with it. The chain alone cannot show that its
+-- last rows were deleted; this can. broken_at: how many rows were left when an append
+-- found the recorded link gone (kept, so later rows never hide it).
+CREATE TABLE IF NOT EXISTS audit_head (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  last_id INTEGER NOT NULL, last_hash TEXT NOT NULL, broken_at INTEGER);
 
 CREATE TABLE IF NOT EXISTS reference_documents (
   id INTEGER PRIMARY KEY,

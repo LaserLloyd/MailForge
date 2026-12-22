@@ -105,7 +105,7 @@ def _undo_draft(store: Any, kind: str, did: int, action: Any) -> dict[str, Any]:
         flags = json.loads(draft["guardrail_flags"] or "{}") or {}
         flags["withdrawn_by"] = "undo"
         if not store.update_draft_state(did, "REJECTED", expect_states=[current["state"]],
-                                        guardrail_flags=flags):
+                                        expect_unopened=True, guardrail_flags=flags):
             raise OpConflict("changed since: the draft moved on; undo refused")
         store.revoke_send_authorizations([did])
         return {"draft_id": did, "state": "REJECTED"}
@@ -118,7 +118,7 @@ def _undo_draft(store: Any, kind: str, did: int, action: Any) -> dict[str, Any]:
     if isinstance(flags, dict):
         fields["guardrail_flags"] = flags
     if not store.update_draft_state(did, before["state"], expect_states=[current["state"]],
-                                    expect_body=current["body"], **fields):
+                                    expect_body=current["body"], expect_unopened=True, **fields):
         raise OpConflict("changed since: the draft moved on; undo refused")
     store.revoke_send_authorizations([did])
     return {"draft_id": did, "state": before["state"]}

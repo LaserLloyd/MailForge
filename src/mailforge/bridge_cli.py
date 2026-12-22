@@ -142,7 +142,7 @@ def _message_json(row: Any, *, full: bool = False) -> dict[str, Any]:
         "account_name": row["account_name"],
         "from_addr": untrusted_metadata(row["from_addr"], 254),
         "from_name": untrusted_metadata(row["from_name"], meta_limit),
-        "to_addrs": row["to_addrs"] or "",
+        "to_addrs": untrusted_metadata(row["to_addrs"], 2000),
         "subject": untrusted_metadata(row["subject"], meta_limit),
         "metadata_untrusted": True,
         "received_at": row["received_at"] or "",
@@ -720,7 +720,7 @@ def _reply_draft(data: dict[str, Any], site: str, store: Any, settings: Any) -> 
         draft_id = int(existing["id"])
         if not store.update_draft_state(
             draft_id, "PENDING", expect_states=["DEFERRED_NO_LLM"], recipient=recipient,
-            subject=subject, body=body, guardrail_flags=flags,
+            subject=subject, body=body, guardrail_flags=flags, expect_unopened=True,
         ):
             raise BridgeInputError("the draft changed in the meantime; read it and retry")
     else:
@@ -819,10 +819,10 @@ def _edit_draft(data: dict[str, Any], site: str, store: Any, settings: Any) -> d
         flags["agent_written"] = True
     if not store.update_draft_state(
         draft_id, new_state, expect_states=_EDITABLE_STATES, body=body, subject=subject,
-        guardrail_flags=flags,
+        guardrail_flags=flags, expect_unopened=True,
     ):
         raise BridgeInputError("the draft changed while it was being checked "
-                               "(it may have been sent); nothing was edited")
+                               "(the owner opened or sent it); nothing was edited")
     store.revoke_send_authorizations([draft_id])
     store.create_ai_revision(draft_id, feedback="", body=body, model_used=author,
                              role="assistant")

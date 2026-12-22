@@ -711,12 +711,23 @@ def _note_add(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _export_taxes(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
-    from ..triage.taxes import tax_year, to_csv
+    from ..triage.taxes import COUNTED_TAGS, TaxYear, tax_year, to_csv
 
     year = bc._bounded_int(p, "year", 0, 1990, 2200)
     data = tax_year(ctx.store, year, mailbox=ctx.mailbox)
     hidden = {int(r["id"]) for r in ctx.store.conn.execute("SELECT id FROM messages WHERE owner_private=1")}
     data.rows[:] = [r for r in data.rows if int(r.id) not in hidden]
+    # Tag and amount are read from the body: held mail stays out, as in search.
+    rows = []
+    for r in data.rows:
+        msg = message_in_mailbox(ctx, r.id)
+        if msg is not None and _readable(msg) is None:
+            rows.append(r)
+    totals: dict[str, float] = {}
+    for r in rows:
+        if r.tag in COUNTED_TAGS and r.amount_value is not None and r.currency:
+            totals[r.currency] = round(totals.get(r.currency, 0.0) + r.amount_value, 2)
+    data = TaxYear(year=year, rows=rows, totals=totals)
     return {"year": year, "mailbox": ctx.mailbox, "rows": len(data.rows), "csv": to_csv(data)}
 
 

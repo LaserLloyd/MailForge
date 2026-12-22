@@ -111,6 +111,10 @@ class MoveInProgress(RuntimeError):
     """A server move of this action is running at the provider right now."""
 
 
+class UndoRefused(RuntimeError):
+    """Undo would overwrite something newer, or cannot bring the mail back."""
+
+
 def _claim_cutoff() -> str:
     return (datetime.now(timezone.utc) - timedelta(seconds=CLAIM_TTL_S)).isoformat()
 
@@ -762,6 +766,14 @@ class TriageStoreMixin:
                     "SELECT COALESCE(MAX(id),0) FROM message_screening_feedback WHERE message_id=?",
                     (int(r["id"]),),
                 ).fetchone()[0])
+                # Marking spam rejects open drafts; Undo brings them back.
+                d["drafts"] = [
+                    dict(x) for x in self.conn.execute(
+                        "SELECT id, state, guardrail_flags FROM drafts WHERE message_id=? "
+                        "AND state IN ('DRAFT','PENDING','BLOCKED','DEFERRED_NO_LLM')",
+                        (int(r["id"]),),
+                    )
+                ]
                 out.append(d)
         return out
 
@@ -786,15 +798,55 @@ class TriageStoreMixin:
         pending server moves and drop the spam rule it taught. Returns the
         number of messages restored (0 when already undone). Raises
         :class:`MoveInProgress` when a move of the action is running at the
-        provider. The whole undo holds the write lock (BEGIN IMMEDIATE), so a
-        worker cannot claim a move between the check and the cancel."""
+        provider, and :class:`UndoRefused` when a later action changed the same
+        mail, or a finished move cannot be reversed. (An agent's action skips
+        those two checks here: :mod:`mailforge.agents.undo` compares the mail
+        and reverses finished moves itself.) The whole undo holds the write
+        lock (BEGIN IMMEDIATE), so a worker cannot claim a move between the
+        check and the cancel."""
         self.conn.commit()
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            return self._undo_locked(action_id)
+            moved = self._undo_checks(int(action_id))
+            restored = self._undo_locked(action_id)
         except BaseException:
             self.conn.rollback()
             raise
+        for mid, folder in moved if restored else []:
+            self.queue_server_move(mid, f"restore:{folder}", delay_s=0, reason="undo")
+        return restored
+
+    def _undo_checks(self, action_id: int) -> list[tuple[int, str]]:
+        """Refuse an undo that would roll back newer work. Returns the finished server
+        moves to reverse: ``(message id, folder it came from)``."""
+        row = self.conn.execute(
+            "SELECT message_ids FROM ui_actions WHERE id=? AND undone_at IS NULL "
+            "AND actor NOT LIKE 'agent:%'", (action_id,)
+        ).fetchone()
+        if row is None:
+            return []
+        if self.conn.execute(
+            "SELECT 1 FROM ui_actions u, json_each(u.message_ids) j WHERE u.id>? "
+            "AND u.undone_at IS NULL AND j.value IN (SELECT value FROM json_each(?)) LIMIT 1",
+            (action_id, row["message_ids"]),
+        ).fetchone():
+            raise UndoRefused("the mail was changed again after this, so nothing was put back")
+        if self.conn.execute(
+            "SELECT 1 FROM messages WHERE purged_at IS NOT NULL "
+            "AND id IN (SELECT value FROM json_each(?)) LIMIT 1", (row["message_ids"],),
+        ).fetchone():
+            raise UndoRefused("the mail was permanently deleted and cannot be brought back")
+        moved: list[tuple[int, str]] = []
+        for mv in self.conn.execute(
+            "SELECT v.message_id, v.from_folder, m.uid FROM server_moves v "
+            "LEFT JOIN messages m ON m.id=v.message_id WHERE v.action_id=? AND v.status='done'",
+            (action_id,),
+        ).fetchall():
+            if mv["message_id"] is None or mv["uid"] is None or int(mv["uid"]) <= 0:
+                raise UndoRefused("the mail server did not say where it put the mail; "
+                                  "move it back in your mail app")
+            moved.append((int(mv["message_id"]), str(mv["from_folder"])))
+        return moved
 
     def _undo_locked(self, action_id: int) -> int:
         row = self.conn.execute(
@@ -839,6 +891,13 @@ class TriageStoreMixin:
                     "DELETE FROM message_screening_feedback WHERE message_id=? AND id>?",
                     (mid, int(snap.get("feedback_max", 0))),
                 )
+                for d in snap.get("drafts", []):  # only those the spam mark rejected
+                    self.conn.execute(
+                        "UPDATE drafts SET state=?, guardrail_flags=?, updated_at=? WHERE id=? "
+                        "AND state='REJECTED' AND json_valid(guardrail_flags) "
+                        "AND json_extract(guardrail_flags,'$.reason')='human_screening'",
+                        (d["state"], d["guardrail_flags"], _now(), int(d["id"])),
+                    )
             self.conn.execute(
                 "UPDATE server_moves SET status='cancelled', done_at=? WHERE action_id=? "
                 "AND status='pending' AND (claimed_at IS NULL OR claimed_at<?)",

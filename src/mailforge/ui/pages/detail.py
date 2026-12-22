@@ -45,6 +45,7 @@ from .. import links as links_ui
 from .. import markdown as markdown_ui
 from ..interrupt import ApprovalRecord
 from .. import presend
+from ..confirm import ask_first
 from . import assistant
 
 log = logging.getLogger(__name__)
@@ -193,6 +194,7 @@ def _do_send(
         raise RuntimeError("Send blocked: reply body is empty")
     if approval.recipient != str(_value(draft, "recipient", "") or ""):
         raise PermissionError("Send blocked: approved recipient changed")
+    to_addr = presend.wire_recipients(approval.recipient)  # exactly what the confirm listed
 
     from ... import secrets as secret_store
     from ...mail.outbox import transmit_and_record
@@ -231,7 +233,7 @@ def _do_send(
         smtp_cfg=smtp_cfg,
         secret=secret,
         from_addr=from_addr,
-        to_addr=approval.recipient,
+        to_addr=to_addr,
         subject=str(_value(draft, "subject", "") or ""),
         body=body,
         html_body=markdown_to_safe_html(body),
@@ -304,6 +306,7 @@ def approve_and_transmit(
             raise RuntimeError(
                 f"This draft is {state_now.lower() or 'gone'}, so it was not sent again."
             )
+        presend.require_attempt_ack(store, draft_id, overridden)
         saved_flags = dict(flags or {})
         # Fail closed: no audit row for the override, no send.
         override_ids = presend.record_override(
@@ -330,13 +333,20 @@ def approve_and_transmit(
             recipient=recipient,
             flags=saved_flags,
         )
-        _audit(store, "user", "approval", draft_id, {
+        # Not :func:`_audit` (best effort): no approval in the log, no send.
+        from ...audit.log import AuditLog
+
+        AuditLog(store).record("user", "approval", "drafts", draft_id, {
             "recipient": recipient,
             "body_sha256": presend.body_digest(body),
             "author": presend.draft_author(current) or "",
             "read_tick": bool(read_tick),
         })
-        return _do_send(store, settings, draft, body, approval)
+        try:
+            return _do_send(store, settings, draft, body, approval)
+        except Exception as e:
+            presend.raise_if_unknown(e)
+            raise
     finally:
         with _inflight_lock:
             _inflight.discard(draft_id)
@@ -877,6 +887,7 @@ def render(
                 rate=_rate_limit_ok(settings),
                 sender_ok=source_identity != "unresolved",
                 bridge=bridge,
+                draft_id=int(draft["id"]),
             )
             seen["flags"] = ev.flags
             return ev.checks
@@ -961,7 +972,12 @@ def render(
             ui.button("Redraft", icon="auto_awesome", on_click=ai_drawer.show).props(
                 "outline no-caps color=primary"
             )
-        reject_btn = ui.button("Discard draft", icon="close", on_click=_reject).props(
+        reject_btn = ui.button("Discard draft", icon="close", on_click=lambda: ask_first(
+            "Discard this draft?",
+            "Its text is thrown away and cannot be brought back here. The mail it answers "
+            "stays where it is.",
+            "Discard draft", _reject,
+        )).props(
             "outline no-caps color=negative data-testid=editor-discard"
         )
         save_btn = ui.button("Save draft", icon="shield", on_click=_save_changes).props(

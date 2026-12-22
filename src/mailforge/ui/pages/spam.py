@@ -25,6 +25,7 @@ from urllib.parse import urlencode
 from nicegui import ui
 
 from .. import freshness, presend, theme
+from ..confirm import ask_first
 # Generic list helpers shared with the Inbox — one implementation of shift-click
 # range selection and time/snippet formatting, not two that drift apart.
 from .mail import RangeSelection, _shift_held, _short_time, _snippet, _value
@@ -496,6 +497,25 @@ def render(store: object, settings: object, account: str = "") -> None:
             ui.notify(f"Some messages failed: {problem}", type="warning", timeout=7000)
         _reload()
 
+    def _ask_mark(ids: list[int], label: str) -> None:
+        """Both labels teach rules for later mail and have no Undo here."""
+        if not ids:
+            return
+        if label == "SPAM":
+            ask_first(
+                f"Mark {len(ids)} message(s) as spam and learn?",
+                "Later mail from these senders, or with subjects like these, is filtered too. "
+                "Open reply drafts for them are thrown away.",
+                "Spam & learn", lambda: _mark(ids, label),
+            )
+        else:
+            ask_first(
+                f"Mark {len(ids)} message(s) as wanted?",
+                "They go back to normal triage, later mail like them is no longer held back, "
+                "and the AI and agents you allow can read them.",
+                "Not spam", lambda: _mark(ids, label),
+            )
+
     def _restore(ids: list[int]) -> None:
         if not ids:
             return
@@ -544,14 +564,14 @@ def render(store: object, settings: object, account: str = "") -> None:
                         ui.button(
                             "Mark as spam & learn",
                             icon="block",
-                            on_click=lambda: _mark(get_ids(), "SPAM"),
+                            on_click=lambda: _ask_mark(get_ids(), "SPAM"),
                         ).props("outline dense no-caps color=negative")
                     )
                 buttons.append(
                     ui.button(
                         "Not spam",
                         icon="verified",
-                        on_click=lambda: _mark(get_ids(), "CONTENT"),
+                        on_click=lambda: _ask_mark(get_ids(), "CONTENT"),
                     ).props("flat dense no-caps color=positive")
                 )
                 buttons.append(

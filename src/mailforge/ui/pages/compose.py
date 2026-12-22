@@ -17,6 +17,7 @@ from ...response_templates import expand_template
 from ...security.inbound_screening import ai_may_read
 from ...signatures import append_signature, signature_for, swap_signature
 from .. import presend, theme
+from ..confirm import ask_first
 from ..markdown import safe_markdown
 
 log = logging.getLogger(__name__)
@@ -135,9 +136,8 @@ def _do_send(
             "Replace all {{template_placeholders}} before sending."
         )
     block = {d.lower() for d in getattr(sec, "recipient_block_domains", set()) or set()}
+    to_addr = presend.wire_recipients(to_addr)  # exactly what the confirm listed
     recipients = split_recipients(to_addr)
-    if not recipients or any("@" not in r for r in recipients):
-        raise RuntimeError("Recipient field must contain valid email addresses.")
     for r in recipients:
         if _domain(r) in block:
             raise RuntimeError(f"Recipient domain '{_domain(r)}' is on the block list.")
@@ -279,10 +279,15 @@ def send_manual(
         ).fetchone()
         if already is not None:
             raise RuntimeError("This email was already sent, so it was not sent twice.")
-        return _do_send(
-            store, settings, frm, to_addr, subject, body, in_reply_to, draft_id,
-            author=author, read_tick=read_tick,
-        )
+        presend.require_attempt_ack(store, draft_id, overridden)
+        try:
+            return _do_send(
+                store, settings, frm, to_addr, subject, body, in_reply_to, draft_id,
+                author=author, read_tick=read_tick,
+            )
+        except Exception as e:
+            presend.raise_if_unknown(e)
+            raise
     finally:
         with _inflight_lock:
             _inflight.discard(draft_id)
@@ -328,6 +333,7 @@ def evaluate_compose(
         relax_recipient_rules=True,
         require_subject=True,
         scan_subject=True,
+        draft_id=draft_id,
     )
 
 
@@ -801,7 +807,11 @@ def render(
                                     + str(_value(row, "updated_at", "") or "")[:19].replace("T", " ")
                                 ).style(small)
                         ui.button(
-                            icon="delete", on_click=lambda _e, i=did: _delete(i)
+                            icon="delete", on_click=lambda _e, i=did: ask_first(
+                                "Delete this saved draft?",
+                                "Its text is gone for good. This cannot be undone.",
+                                "Delete draft", lambda: _delete(i),
+                            )
                         ).props("flat round dense color=negative")
 
     _saved_drafts()

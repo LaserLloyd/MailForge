@@ -17,7 +17,8 @@ from ...triage.tags import tag_key
 from .. import links as links_ui
 from .. import markdown as markdown_ui
 from .. import freshness, presend, theme
-from ...db.triage_store import DRAFT_READY_STATES
+from ..confirm import ask_first
+from ...db.triage_store import DRAFT_READY_STATES, MoveInProgress
 from . import assistant
 from . import detail as detail_page
 from ...signatures import append_signature, signature_for
@@ -265,7 +266,23 @@ def _notify_then_navigate(notice: str, url: str, *, kind: str = "positive") -> N
     ui.timer(2.6, lambda: ui.navigate.to(url), once=True)
 
 
-def _delete_notice(settings: object, changed: int) -> str:
+def _purged_soon(store: object, message_ids: list[int]) -> int:
+    """How many of these are erased for good minutes after a delete (spam and flagged mail)."""
+    try:
+        return int(store.immediate_purge_count(message_ids))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - a note must never break the delete
+        log.exception("could not count mail without a holding period")
+        return 0
+
+
+def _soon_note(soon: int) -> str:
+    return (
+        f" {soon} of them flagged or spam: erased for good after about 15 minutes, not held."
+        if soon else ""
+    )
+
+
+def _delete_notice(settings: object, changed: int, soon: int = 0) -> str:
     """What a delete actually did, in the user's terms.
 
     Deleting is a two-stage policy (see :mod:`mail.retention`): the message goes
@@ -281,9 +298,15 @@ def _delete_notice(settings: object, changed: int) -> str:
         "expunge": "removed from the mail server too",
         "off": "left untouched on the mail server (provider deletion is off)",
     }[delete_mode(settings)]
+    if soon >= changed > 0:
+        return (
+            f"Deleted {changed} message(s). Flagged and spam mail is not held: after about 15 "
+            f"minutes it is erased here and {tail}. Restore it from Trash before then."
+        )
     return (
         f"Deleted {changed} message(s). They are held for {days} days — restore them from "
         f"Trash before then — after which they are erased here and {tail}."
+        + _soon_note(soon)
     )
 
 
@@ -642,6 +665,8 @@ def _message_reader(
             label = A.ACTIONS[action][0].lower() if action in A.ACTIONS else "set the reminder"
             ui.notify(f"Could not {label}: {e}", type="negative")
             return
+        if action == "delete":
+            res.message += _soon_note(_purged_soon(store, [int(message_id)]))
         if on_quick is not None:
             on_quick([int(message_id)], res)
         else:
@@ -673,7 +698,7 @@ def _message_reader(
             return
         try:
             store.set_message_trashed(message_id, True)  # type: ignore[attr-defined]
-            _gone(_delete_notice(settings, 1))
+            _gone(_delete_notice(settings, 1, _purged_soon(store, [int(message_id)])))
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Could not move message to Trash: {e}", type="negative")
 
@@ -747,6 +772,23 @@ def _message_reader(
                 )
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Could not save screening feedback: {e}", type="negative")
+
+    def _ask_learn(label: str, learn_similar: bool = True) -> None:
+        """Ask before teaching a rule here: it affects later mail and has no Undo."""
+        if label == "SPAM":
+            ask_first(
+                "Mark as spam and learn?",
+                "Later mail from this sender, or with a subject like this, is filtered too, and "
+                "an open reply draft for this mail is thrown away.",
+                "Spam & learn", lambda: _record_screening("SPAM", learn_similar),
+            )
+        else:
+            ask_first(
+                "Mark as wanted and learn?",
+                "Later mail like this from the sender is no longer held back, and the AI and "
+                "agents you allow can read it.",
+                "Mark & learn", lambda: _record_screening(label, learn_similar),
+            )
 
     with (
         ui.dialog() as review_dialog,
@@ -835,7 +877,7 @@ def _message_reader(
     _reader_triage(
         store, msg, message_id,
         quick=_quick_reader, archive=_archive, trash=_trash, restore=_restore,
-        mark_unread=_mark_unread, record_screening=_record_screening,
+        mark_unread=_mark_unread, record_screening=_ask_learn,
         archived=archived, trashed=trashed, screening_status=screening_status,
         on_changed=on_changed, hooks=hooks,
         reply=(lambda: _reply()) if not (quarantined or screening_withheld) else None,
@@ -884,7 +926,12 @@ def _message_reader(
                     except Exception as e:  # noqa: BLE001
                         ui.notify(f"Release failed: {e}", type="negative")
 
-                ui.button("Release", icon="lock_open", on_click=_release).props(
+                ui.button("Release", icon="lock_open", on_click=lambda: ask_first(
+                    "Release this message from quarantine?",
+                    "Its text tried to give instructions to an AI. Once released, the AI you "
+                    "chose and your agents can read it. Reading it yourself needs no release.",
+                    "Release", _release,
+                )).props(
                     "outline no-caps color=negative"
                 )
 
@@ -919,7 +966,7 @@ def _message_reader(
                     ui.button(
                         "Spam & learn",
                         icon="block",
-                        on_click=lambda: _record_screening("SPAM", True),
+                        on_click=lambda: _ask_learn("SPAM"),
                     ).props("outline no-caps color=negative")
                 ui.button(
                     "Not spam — this one only"
@@ -933,7 +980,7 @@ def _message_reader(
                 ui.button(
                     "Mark as content & learn",
                     icon="verified",
-                    on_click=lambda: _record_screening("CONTENT", True),
+                    on_click=lambda: _ask_learn("CONTENT"),
                 ).props("outline no-caps color=positive").tooltip(
                     "Clear this message and let similar mail from this sender through."
                 )
@@ -1552,7 +1599,7 @@ def render(
         elif key == "r":
             ui.navigate.to(_current_url())
         elif key in {"z", "u"} and undo_bar.action_id:
-            _undo(undo_bar.action_id)
+            undo_bar._undo()
         elif key == "b" and _targets():
             _pick_reminder(_targets())
         elif key == "Escape" and open_state["id"] is not None:
@@ -1660,6 +1707,8 @@ def render(
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Could not {A.ACTIONS[action][0].lower()}: {e}", type="negative")
             return
+        if action == "delete":
+            res.message += _soon_note(_purged_soon(store, message_ids))
         _audit_bulk(f"quick:{action}", message_ids, res.count)
         _after(message_ids, res.message, res.action_id)
 
@@ -1732,6 +1781,10 @@ def render(
     def _undo(action_id: int) -> None:
         try:
             n = A.undo(store, action_id)
+        except MoveInProgress:
+            undo_bar.show("The mail server is moving this mail right now. Try Undo again in a "
+                          "moment.", action_id)
+            return
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Undo failed: {e}", type="negative")
             return
@@ -1744,7 +1797,10 @@ def render(
                 _open(int(back), seen=False)  # the mail it was for, not the one after it
             else:
                 _refresh_reader()
-            ui.notify(f"Undone ({n} message(s) put back).", type="positive")
+            if n:
+                ui.notify(f"Undone ({n} message(s) put back).", type="positive")
+            else:
+                ui.notify("This was undone already. Nothing was changed.", type="info")
         watch.mark()
 
     def _apply_bulk(action: str) -> None:
@@ -1763,7 +1819,7 @@ def render(
                 notice = f"Saved {changed} message(s) — they are under Saved."
             elif action == "trash":
                 changed = store.set_messages_trashed(message_ids, True)  # type: ignore[attr-defined]
-                notice = _delete_notice(settings, changed)
+                notice = _delete_notice(settings, changed, _purged_soon(store, message_ids))
             elif action == "restore":
                 if filter == "trash":
                     changed = store.set_messages_trashed(message_ids, False)  # type: ignore[attr-defined]
@@ -1839,7 +1895,7 @@ def render(
         Irreversible, and it reaches the provider, so it asks first — the rest of
         the bulk actions are all undoable and deliberately do not.
         """
-        from ...mail.retention import purge_now_isolated
+        from ...mail.retention import delete_mode, purge_now_isolated
 
         message_ids = selection.ids
         if not message_ids:
@@ -1849,9 +1905,14 @@ def render(
         ):
             ui.label("Delete permanently?").style("font-size: 17px; font-weight: 800")
             ui.label(
-                f"{len(message_ids)} message(s) will be deleted from this app and from "
-                "the mail server, without waiting out the holding period. "
-                "This cannot be undone."
+                f"{len(message_ids)} message(s) will be erased from this app now, without "
+                "waiting out the holding period, and "
+                + {
+                    "trash": "moved to your provider's Trash folder. ",
+                    "expunge": "removed from the mail server for good. ",
+                    "off": "left untouched on the mail server (provider deletion is off). ",
+                }[delete_mode(settings)]
+                + "This cannot be undone here."
             ).style("font-size: 12.5px; color: var(--text-secondary)")
             with ui.row().classes("w-full justify-end bb-toolbar"):
                 ui.button("Cancel", on_click=lambda: confirm.submit(False)).props("flat no-caps")
@@ -2604,8 +2665,11 @@ def _reader_triage(
                 key = str(t["tag"])
                 if key not in TAGS:
                     continue
-                with ui.element("span").classes(TV.tag_chip_class(key)).props(
-                        f'title="{TV.escape(str(t.get("reason") or ""))}"'):
+                chip = ui.element("span").classes(TV.tag_chip_class(key))
+                # Set as a value, never inside a props string: the reason can be an agent's
+                # own text, and a crafted one became an event handler on this page.
+                chip._props["title"] = str(t.get("reason") or "")
+                with chip:
                     ui.label(TAGS[key].label)
                     ui.icon("close", size="13px").style("cursor: pointer").on(
                         "click", lambda k=key: _set(k, False)).tooltip(

@@ -27,6 +27,7 @@ import copy
 import logging
 import re
 from dataclasses import dataclass, field
+from email.utils import getaddresses
 from typing import Any, Awaitable, Callable, Iterable
 
 from nicegui import run, ui
@@ -112,6 +113,25 @@ def split_recipients(value: str) -> list[str]:
     return out
 
 
+def _plain(addr: str) -> bool:
+    """True when a mail program reads ``addr`` as exactly this one address."""
+    return bool(_ADDRESS.match(addr)) and [a for _n, a in getaddresses([addr])] == [addr]
+
+
+def wire_recipients(value: str) -> str:
+    """The To line for exactly the addresses the Send confirm lists.
+
+    The field itself must not go out: a mail library reads ``eve@x <bob@y>`` as eve
+    where the confirm shows bob, and stops at a ``;`` and drops who comes after it."""
+    addrs = split_recipients(value)
+    if not addrs or not all(_plain(a) for a in addrs):
+        raise PermissionError(
+            "Send blocked: the recipient is not a plain email address. Write addresses like "
+            "name@example.com, separated by commas."
+        )
+    return ", ".join(addrs)
+
+
 def _domain(addr: str) -> str:
     return addr.rsplit("@", 1)[-1].strip().lower() if "@" in addr else ""
 
@@ -178,7 +198,7 @@ def _gate_checks(
             )
         )
 
-    bad = [r for r in recipients if not _ADDRESS.match(r) or "." not in _domain(r)]
+    bad = [r for r in recipients if not _plain(r) or "." not in _domain(r)]
     valid = bool(recipients) and not bad
     out.append(
         Check(
@@ -364,6 +384,7 @@ def evaluate(
     require_subject: bool = False,
     scan_subject: bool = False,
     bridge: Any = None,
+    draft_id: int | None = None,
 ) -> Evaluation:
     """Run every check once. Never raises: a crashing guard is itself a row."""
     addrs = split_recipients(recipients)
@@ -383,6 +404,7 @@ def evaluate(
     sec = getattr(settings, "security", settings)
     people = {a.lower() for a in participants}
     checks.extend(_first_contact_checks(store, addrs, people))
+    checks.extend(_earlier_attempt_checks(store, draft_id))
     if relax_recipient_rules and addrs:
         # A brand-new email from the owner: its own recipients count as known
         # (rules a/b bind *replies* to people already in the conversation).
@@ -447,6 +469,54 @@ def _first_contact_checks(store: Any, addrs: list[str], people: set[str]) -> lis
     ]
 
 
+def _earlier_attempt_checks(store: Any, draft_id: int | None) -> list[Check]:
+    """A warning when an earlier send of this draft was cut off with its result
+    unknown: sending again may deliver the mail twice."""
+    if draft_id is None or not _attempt_unknown(store, draft_id):
+        return []
+    return [
+        Check(
+            "earlier_attempt",
+            "This hasn't been sent already",
+            False,
+            "An earlier try to send this was cut off, and MailForge can't tell if it went out. "
+            "Look in your Sent folder first, or it may arrive twice.",
+        )
+    ]
+
+
+def _attempt_unknown(store: Any, draft_id: int) -> bool:
+    lookup = getattr(store, "send_outcome_unknown", None)
+    return bool(lookup(int(draft_id))) if callable(lookup) else False
+
+
+def require_attempt_ack(store: Any, draft_id: int, overridden: Iterable[Check]) -> None:
+    """The send path's own guard behind the ``earlier_attempt`` warning."""
+    if _attempt_unknown(store, draft_id) and "earlier_attempt" not in {c.id for c in overridden}:
+        raise RuntimeError(
+            "An earlier try to send this may have gone out, so nothing was sent. "
+            "Press Send again and read the warning."
+        )
+
+
+class SendUnknown(RuntimeError):
+    """The mail may or may not have gone out: never report it as "not sent"."""
+
+
+def raise_if_unknown(error: Exception) -> None:
+    """Raise :class:`SendUnknown` when the mail may be out although the send failed (the
+    outbox row then stays UNKNOWN, see :mod:`mailforge.mail.outbox`)."""
+    from ..mail.smtp_sender import outcome_unknown
+
+    if not outcome_unknown(error):
+        return
+    raise SendUnknown(
+        "The connection to the mail server dropped after the message was handed over, so it may "
+        "or may not have gone out. Look in your Sent folder before you send it again. "
+        "The draft is kept."
+    ) from error
+
+
 def collect_checks(*args: Any, **kwargs: Any) -> list[Check]:
     return evaluate(*args, **kwargs).checks
 
@@ -500,6 +570,7 @@ class SendResult:
     record_id: int | None = None
     persist_error: str = ""
     copy_warning: str = ""
+    unknown: bool = False  # it may have gone out; ``status`` is still "failed"
 
     @property
     def sent(self) -> bool:
@@ -517,6 +588,9 @@ def append_warning(store: Any, record_id: int | None) -> str:
         return "Sent. MailForge couldn't confirm whether the copy reached your Sent folder."
     if row is None:
         return ""
+    refused = str(_value(row, "error_text", "") or "").strip()
+    if refused:  # the server took the mail for some recipients and refused others
+        return f"Sent, but not to everyone. {refused}"
     status = str(_value(row, "imap_append", "") or "").upper()
     if status not in {"FAILED", "SKIPPED"}:
         return ""
@@ -545,7 +619,7 @@ async def run_send(
                 on_failed(e)
             except Exception:  # noqa: BLE001
                 log.exception("could not record the send failure")
-        return SendResult("failed", error=str(e))
+        return SendResult("failed", error=str(e), unknown=isinstance(e, SendUnknown))
     result = SendResult("sent", record_id=record_id if isinstance(record_id, int) else None)
     if persist is not None:
         try:
@@ -640,6 +714,8 @@ def notify_result(client: Any, result: SendResult, *, sent_text: str, failed_pre
                 f"({result.persist_error[:120]}). Don't send it again.",
                 type="warning", timeout=0, close_button=True,
             )
+    elif result.unknown:
+        safe_notify(client, result.error, type="warning", timeout=0, close_button=True)
     else:
         safe_notify(client, f"{failed_prefix}: {result.error}", type="negative",
                     timeout=0, close_button=True)

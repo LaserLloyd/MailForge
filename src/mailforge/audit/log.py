@@ -203,7 +203,8 @@ def verify_chain(db_path: str | Path) -> tuple[bool, int, int | None]:
     ``(ok, n, bad_index)`` where ``n`` is the number of entries examined and
     ``bad_index`` is the 0-based position of the first entry whose stored
     ``this_hash`` does not match the recomputation, or that fails to link to the
-    previous entry's ``this_hash`` (``None`` when ``ok`` is True).
+    previous entry's ``this_hash`` (``None`` when ``ok`` is True). When entries were
+    deleted from the end, it is the position of the first missing one.
     """
     import sqlite3
 
@@ -227,7 +228,7 @@ def verify_chain(db_path: str | Path) -> tuple[bool, int, int | None]:
 
     store = Store(db_path)
     try:
-        rows = store.iter_audit()
+        rows, broken_at = store.audit_snapshot()
     finally:
         store.close()
 
@@ -249,4 +250,6 @@ def verify_chain(db_path: str | Path) -> tuple[bool, int, int | None]:
             return (False, len(rows), index)
         prev_hash = row["this_hash"]
 
+    if broken_at is not None:  # the chain is whole, but its last rows were deleted
+        return (False, len(rows), broken_at)
     return (True, len(rows), None)

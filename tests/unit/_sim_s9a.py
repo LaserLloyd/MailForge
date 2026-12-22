@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 from nicegui import ui
-from nicegui.testing import user_simulation
+from nicegui.testing import UserInteraction, user_simulation
 
 from mailforge.agents import ops
 from mailforge.agents.ops import Ctx
@@ -177,6 +177,11 @@ async def test_discard_removes_the_draft(tmp_path, monkeypatch):
     async with user_simulation(root) as user:
         await user.open("/")
         user.find(kind=ui.button, content="Discard draft").click()
+        await asyncio.sleep(0.3)
+        assert store.get_draft(did)["state"] != "REJECTED"  # it asks first
+        yes = next(e for e in user.client.elements.values()
+                   if e._props.get("data-testid") == "ask-first-yes")
+        UserInteraction(user, {yes}, None).click()
         await asyncio.sleep(0.3)
         assert store.get_draft(did)["state"] == "REJECTED" and sent == []
     # the reader no longer offers it

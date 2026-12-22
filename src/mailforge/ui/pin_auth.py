@@ -149,6 +149,8 @@ def _fingerprint() -> str:
 # Throttle
 # --------------------------------------------------------------------------- #
 _lock = threading.Lock()
+#: One try at a time: a burst of parallel guesses must each see the failures before it.
+_attempt_lock = threading.Lock()
 _buckets: dict[tuple, list[float]] = {}  # key -> [failures, locked_until (monotonic)]
 _fail_count = 0
 _fail_until = 0.0
@@ -251,14 +253,15 @@ def register_success(device: str, ip: str) -> None:
 def attempt(secret: str, device: str, ip: str) -> tuple[bool, float]:
     """One sign-in try: ``(ok, wait)``. ``wait > 0`` means refused (locked) — when locked
     the secret is never looked at. A wrong secret that trips a lock reports the wait too."""
-    w = wait_seconds(device, ip)
-    if w > 0:
-        return False, w
-    if verify(secret):
-        register_success(device, ip)
-        return True, 0.0
-    register_failure(device, ip)
-    return False, wait_seconds(device, ip)
+    with _attempt_lock:
+        w = wait_seconds(device, ip)
+        if w > 0:
+            return False, w
+        if verify(secret):
+            register_success(device, ip)
+            return True, 0.0
+        register_failure(device, ip)
+        return False, wait_seconds(device, ip)
 
 
 # --------------------------------------------------------------------------- #

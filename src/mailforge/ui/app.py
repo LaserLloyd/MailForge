@@ -237,13 +237,19 @@ def _is_authenticated() -> bool:
     return False
 
 
+def _same_secret(given: str, expected: str) -> bool:
+    """Constant-time compare of a value from a URL (``compare_digest`` raises on
+    non-ASCII text, which would answer a mangled link with a 500 page)."""
+    return _pysecrets.compare_digest(given.encode("utf-8", "replace"), expected.encode("utf-8"))
+
+
 def _try_consume_token(token: str | None) -> bool:
     """Consume the one-shot launch token, upgrading to a session cookie."""
     global _TOKEN_CONSUMED
     if not token or _LAUNCH_TOKEN is None:
         return False
     # Constant-time compare; one-shot (rejected once consumed).
-    if _TOKEN_CONSUMED or not _pysecrets.compare_digest(token, _LAUNCH_TOKEN):
+    if _TOKEN_CONSUMED or not _same_secret(token, _LAUNCH_TOKEN):
         return False
     _TOKEN_CONSUMED = True
     try:
@@ -367,6 +373,39 @@ def _install_host_guard(port: int) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Downloads
+# --------------------------------------------------------------------------- #
+_DOWNLOAD_PREFIX = "/_nicegui/auto/static/"
+
+
+class _DownloadHeaders:
+    """An attachment is a stranger's file served from this app's own address. Always a
+    download, never a page: a browser that opens the link instead of saving it must
+    not run an HTML or SVG attachment inside the signed-in app."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http" or not scope.get("path", "").startswith(_DOWNLOAD_PREFIX):
+            await self.app(scope, receive, send)
+            return
+        forced = {
+            b"content-disposition": b"attachment",
+            b"content-security-policy": b"sandbox; default-src 'none'",
+            b"x-content-type-options": b"nosniff",
+        }
+
+        async def _send(message: Any) -> None:
+            if message.get("type") == "http.response.start":
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() not in forced]
+                message = {**message, "headers": headers + list(forced.items())}
+            await send(message)
+
+        await self.app(scope, receive, _send)
+
+
+# --------------------------------------------------------------------------- #
 # Theme folder
 # --------------------------------------------------------------------------- #
 _THEME_INSTALLED = False
@@ -432,10 +471,10 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         global _LAUNCHER_KEY, _PREV_LAUNCHER_KEY
         import time as _time
 
-        ok = bool(k and _LAUNCHER_KEY is not None and _pysecrets.compare_digest(k, _LAUNCHER_KEY))
+        ok = bool(k and _LAUNCHER_KEY is not None and _same_secret(k, _LAUNCHER_KEY))
         if not ok and k and _PREV_LAUNCHER_KEY is not None:
             prev, until = _PREV_LAUNCHER_KEY
-            ok = _time.monotonic() < until and _pysecrets.compare_digest(k, prev)
+            ok = _time.monotonic() < until and _same_secret(k, prev)
         if ok:
             try:
                 nicegui_app.storage.user["authenticated"] = True
@@ -753,6 +792,8 @@ def build_app(
 
     # The agent API at /api/v1 (Bearer agent keys only; no route sends mail).
     mount_api(nicegui_app, store, settings, _PORT)
+    if not any(m.cls is _DownloadHeaders for m in nicegui_app.user_middleware):
+        nicegui_app.add_middleware(_DownloadHeaders)
     _install_theme_files()
     _register_health(store)
     pwa.register_routes(nicegui_app)

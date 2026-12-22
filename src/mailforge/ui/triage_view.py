@@ -580,10 +580,12 @@ class UndoBar:
         self._timer = ui.timer(A.UNDO_SECONDS, self.hide, once=True)
 
     def hide(self) -> None:
+        # The offer ends with the bar (the z key too): after it a queued move may run.
+        self.action_id = 0
         self.el.set_visibility(False)
 
     def _undo(self) -> None:
-        aid, self.action_id = self.action_id, 0
+        aid = self.action_id
         self.hide()
         if aid:
             self.on_undo(aid)

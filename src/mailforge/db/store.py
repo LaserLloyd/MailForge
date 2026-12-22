@@ -116,6 +116,37 @@ def default_site_id() -> str:
 _AUDIT_APPEND_LOCK = threading.Lock()
 
 
+#: SQLite primary result codes after which the open transaction cannot finish.
+_FATAL_TX_CODES = frozenset({
+    sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR,
+})
+
+
+class _Connection(sqlite3.Connection):
+    """Rolls back when a statement fails because the database is locked or the disk is
+    full. Python opens the transaction before the statement runs, so without this the
+    connection stays inside it: every later read is stale and every later write answers
+    "database is locked" until MailForge is restarted."""
+
+    def _guarded(self, run: Callable[..., Any], *args: Any) -> Any:
+        try:
+            return run(*args)
+        except sqlite3.OperationalError as e:
+            code = getattr(e, "sqlite_errorcode", None)
+            if code is not None and (code & 0xFF) in _FATAL_TX_CODES and self.in_transaction:
+                super().rollback()
+            raise
+
+    def execute(self, *args: Any) -> sqlite3.Cursor:  # type: ignore[override]
+        return self._guarded(super().execute, *args)
+
+    def executemany(self, *args: Any) -> sqlite3.Cursor:  # type: ignore[override]
+        return self._guarded(super().executemany, *args)
+
+    def commit(self) -> None:
+        self._guarded(super().commit)
+
+
 #: True when no agent marked the row spam or trashed it (``{p}`` = table prefix).
 _HUMAN_SPAM_SQL = (
     "COALESCE({p}spam_actor,'') NOT LIKE 'agent:%' "
@@ -132,7 +163,9 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         # timeout=30: allow writers to wait up to 30 s for the write lock when
         # two IMAP listener threads backfill concurrently (default 5 s is too
         # short and causes "database is locked" during startup backfill).
-        self.conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30)
+        self.conn = sqlite3.connect(
+            self.db_path, check_same_thread=False, timeout=30, factory=_Connection
+        )
         self.conn.row_factory = sqlite3.Row
         # Explicit WAL + busy_timeout on EVERY connection (listener threads,
         # UI/graph, monitor, CLI): readers never block the writer, and a busy
@@ -433,14 +466,27 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             # old -> rename tmp) so foreign-key clauses in OTHER tables keep
             # pointing at the original table name.
             with self.conn:  # one transaction for the whole rebuild
+                self.conn.execute("BEGIN IMMEDIATE")  # DDL alone would not open one
                 for table in needs_rebuild:
                     tmp = f"{table}__rebuild"
-                    cols = [r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")]
+                    # Left behind by a rebuild an older version could not finish.
+                    self.conn.execute(f"DROP TABLE IF EXISTS {tmp}")
+                    info = self.conn.execute(f"PRAGMA table_info({table})").fetchall()
+                    cols = [r["name"] for r in info]
                     col_list = ",".join(cols)
                     ddl = self._SITE_TABLE_REBUILD_DDL[table].replace(
                         f"CREATE TABLE {table} ", f"CREATE TABLE {tmp} ", 1
                     )
                     self.conn.execute(ddl)
+                    # Columns added since the DDL above was written (drafts.author, ...).
+                    have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({tmp})")}
+                    for r in info:
+                        if r["name"] not in have:
+                            self.conn.execute(
+                                f"ALTER TABLE {tmp} ADD COLUMN {r['name']} {r['type']}"
+                                + (" NOT NULL" if r["notnull"] else "")
+                                + (f" DEFAULT {r['dflt_value']}" if r["dflt_value"] is not None else "")
+                            )
                     self.conn.execute(
                         f"INSERT INTO {tmp}({col_list}) SELECT {col_list} FROM {table}"
                     )
@@ -1538,6 +1584,13 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         )
         self.conn.commit()
 
+    def send_outcome_unknown(self, draft_id: int) -> bool:
+        """True when a transmission of this draft was started and nobody knows how it ended."""
+        return self.conn.execute(
+            "SELECT 1 FROM sent_messages WHERE draft_id=? AND outcome='UNKNOWN' LIMIT 1",
+            (int(draft_id),),
+        ).fetchone() is not None
+
     def record_send_append(
         self,
         record_id: int,
@@ -1880,6 +1933,17 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             (*self.PURGE_IMMEDIATELY, f"+{self.IMMEDIATE_GRACE_MIN} minutes", f"+{days} days"),
         ).fetchall()
         return [int(r["id"]) for r in rows]
+
+    def immediate_purge_count(self, message_ids: Iterable[int]) -> int:
+        """How many of these skip the holding period once a person deletes them (spam and
+        flagged mail, :data:`PURGE_IMMEDIATELY`; an agent's mark never counts)."""
+        placeholders = ",".join("?" for _ in self.PURGE_IMMEDIATELY)
+        return int(self.conn.execute(
+            f"SELECT COUNT(*) FROM messages WHERE screening_status IN ({placeholders}) "
+            f"AND {_HUMAN_SPAM_SQL.format(p='')} AND purged_at IS NULL "
+            "AND id IN (SELECT value FROM json_each(?))",
+            (*self.PURGE_IMMEDIATELY, json.dumps([int(i) for i in message_ids])),
+        ).fetchone()[0])
 
     def attachment_paths(self, message_ids: Iterable[int]) -> list[str]:
         ids = self._message_ids(message_ids)
@@ -3209,6 +3273,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 self.conn.execute("BEGIN IMMEDIATE")
                 began = True
             try:
+                broken_at = self._audit_head_broken_at()
                 prev_hash = self.last_audit_hash()
                 this_hash = hasher(prev_hash)
                 cur = self.conn.execute(
@@ -3217,12 +3282,46 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                     (ts, actor, event, subject_table, subject_id, detail_json,
                      prev_hash, this_hash),
                 )
+                self.conn.execute(
+                    "INSERT INTO audit_head(id,last_id,last_hash,broken_at) VALUES(1,?,?,?) "
+                    "ON CONFLICT(id) DO UPDATE SET last_id=excluded.last_id,"
+                    "last_hash=excluded.last_hash,broken_at=excluded.broken_at",
+                    (int(cur.lastrowid or 0), this_hash, broken_at),
+                )
                 self.conn.commit()
             except Exception:
                 if began:
                     self.conn.rollback()
                 raise
             return int(cur.lastrowid), this_hash
+
+    def _audit_head_broken_at(self) -> int | None:
+        """How many audit rows were left when the newest recorded one was found gone
+        or changed (rows deleted from the end), or None while the end is intact."""
+        head = self.conn.execute("SELECT * FROM audit_head WHERE id=1").fetchone()
+        if head is None:
+            return None
+        if head["broken_at"] is not None:
+            return int(head["broken_at"])
+        row = self.conn.execute(
+            "SELECT this_hash FROM audit_log WHERE id=?", (int(head["last_id"]),)
+        ).fetchone()
+        if row is not None and row["this_hash"] == head["last_hash"]:
+            return None
+        return int(self.conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0])
+
+    def audit_snapshot(self) -> tuple[list[sqlite3.Row], int | None]:
+        """Every audit row and :meth:`_audit_head_broken_at`, read at one moment (a row
+        appended in between must not look like tampering)."""
+        self.conn.execute("BEGIN")
+        try:
+            rows = self.iter_audit()
+            known = self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_head'"
+            ).fetchone()
+            return rows, (self._audit_head_broken_at() if known else None)
+        finally:
+            self.conn.rollback()
 
     def append_audit(
         self,
