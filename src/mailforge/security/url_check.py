@@ -62,6 +62,9 @@ def _registered_domain(host: str) -> str:
     return host.lower()
 
 
+registered_domain = _registered_domain
+
+
 def _strip_trackers(url: str, parts: tuple) -> str:
     scheme, netloc, path, query, fragment = parts
     kept = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if not _TRACKING_PARAMS.match(k)]

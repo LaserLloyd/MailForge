@@ -45,9 +45,9 @@ Confidence = Annotated[float, BeforeValidator(_clamp)]
 
 
 def _tag_keys() -> tuple[str, ...]:
-    from ..triage.tags import TAGS
+    from ..triage.model_tagger import MODEL_TAGS
 
-    return tuple(sorted(TAGS))
+    return MODEL_TAGS
 
 
 class TagItem(_Out):

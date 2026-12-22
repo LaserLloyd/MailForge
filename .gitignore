@@ -43,6 +43,8 @@ scripts/publish_public.py
 *.sqlite
 *.sqlite3
 *.eml
+# ...except the made-up attack messages of the adversarial test set.
+!tests/fixtures/adversarial/eml/*.eml
 *.mbox
 config.toml
 attachments/

@@ -20,17 +20,19 @@ _REDACTIONS: list[tuple[re.Pattern[str], str]] = [
     # leaves part of one behind.
     (re.compile(r"mfk_[A-Za-z0-9_-]+"), "<AGENT_KEY>"),
     # secrets
-    (re.compile(r"-----BEGIN[\s\S]*?PRIVATE KEY-----"), "<PRIVATE_KEY>"),
+    # The key body goes too, not only its header line.
+    (re.compile(r"-----BEGIN[A-Z \t]{0,40}PRIVATE KEY-----"
+                r"(?:[A-Za-z0-9+/=\s\\]*-----END[A-Z \t]{0,40}PRIVATE KEY-----)?"), "<PRIVATE_KEY>"),
     (re.compile(r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA)[0-9A-Z]{16}\b"), "<AWS_KEY>"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"), "<GITHUB_TOKEN>"),
     (re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"), "<SLACK_TOKEN>"),
-    (re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b"), "<JWT>"),
+    (re.compile(r"\beyJ[A-Za-z0-9_\-]{1,1000}\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b"), "<JWT>"),
     (re.compile(r"\b[Bb]earer\s+[A-Za-z0-9._\-]{16,}"), "Bearer <TOKEN>"),
     (re.compile(r"(?i)(api[_-]?key|secret|password|passwd|token)(\s*[:=]\s*)['\"]?[A-Za-z0-9/+_\-]{6,}"), r"\1\2<REDACTED>"),
     # PII
     (re.compile(r"\b(?!000|666|9\d\d)\d{3}[-\s]?(?!00)\d{2}[-\s]?(?!0000)\d{4}\b"), "<US_SSN>"),
     (re.compile(r"\b(?:\d[ -]?){13,19}\b"), "<CARD_NUMBER>"),
-    (re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"), "<EMAIL>"),
+    (re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"), "<EMAIL>"),
     (re.compile(r"(?<!\d)(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}(?!\d)"), "<PHONE>"),
 ]
 

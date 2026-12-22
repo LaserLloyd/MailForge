@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from ..security import run_output_guardrails
-from ..security.inbound_screening import ai_may_read
+from ..security.inbound_screening import ai_may_read, sender_domain
 from . import worker
 
 
@@ -114,7 +114,13 @@ async def revise_draft(
             "body": body,
             "thread_id": draft["thread_id"],
         },
-        {"thread_participants": participants, "site_id": site_id},
+        {
+            "thread_participants": participants, "site_id": site_id,
+            "model_text": body,
+            # Links the draft already had, or that the feedback asked for, are not new.
+            "known_text": f"{draft['body'] or ''}\n{feedback}",
+            "own_domains": {sender_domain(draft["sender_addr"])},
+        },
         store,
         settings.security,
         bridge,

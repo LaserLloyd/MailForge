@@ -63,6 +63,9 @@ _NON_WORD = re.compile(r"[^a-z0-9]+")
 # one status that means "stop and check this".  The subject is what the sender
 # actually chose to say, so it carries the weight; the body only corroborates.
 _BODY_SCAN_CHARS = 2000
+# A header can be megabytes; no rule needs more than this of a subject or a name,
+# and some of them take quadratic time on a hostile one.
+_SUBJECT_SCAN_CHARS = 2000
 
 # TOPICAL content — things only someone actually engaging with the site's
 # subject matter says. This packaged default is deliberately generic; a site
@@ -824,7 +827,8 @@ def assess_inbound(
     standard = str(mode or "standard").lower() != "content_only"
     headers = dict(headers or {})
     own_domains = tuple(own_domains or ())
-    subject = subject or ""
+    subject = (subject or "")[:_SUBJECT_SCAN_CHARS]
+    from_name = (from_name or "")[:_SUBJECT_SCAN_CHARS]
     domain = sender_domain(from_addr)
     link_note = " Embedded links remain disabled." if link_count else ""
     examples = list(learned_examples or ())

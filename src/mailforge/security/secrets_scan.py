@@ -21,12 +21,12 @@ log = logging.getLogger(__name__)
 # ----- regex fallback patterns: (type_name, regex) -----
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("AWSKeyDetector", re.compile(r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA)[0-9A-Z]{16}\b")),
-    ("PrivateKeyDetector", re.compile(r"-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP)?\s*PRIVATE KEY-----")),
+    ("PrivateKeyDetector", re.compile(r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s*)?PRIVATE KEY-----")),
     ("GitHubTokenDetector", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
     ("SlackTokenDetector", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
     ("StripeKeyDetector", re.compile(r"\b[sr]k_(?:live|test)_[0-9A-Za-z]{16,}\b")),
     ("GoogleApiKeyDetector", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
-    ("JwtTokenDetector", re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b")),
+    ("JwtTokenDetector", re.compile(r"\beyJ[A-Za-z0-9_\-]{1,1000}\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b")),
     ("BearerTokenDetector", re.compile(r"\b[Bb]earer\s+[A-Za-z0-9._\-]{16,}")),
     ("BasicAuthDetector", re.compile(r"https?://[^/\s:@]+:[^/\s:@]+@", re.I)),
     ("KeywordDetector", re.compile(

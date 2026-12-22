@@ -231,7 +231,7 @@ ATTACHMENT_RULES: list[tuple[re.Pattern[str], str]] = [
 ]
 
 _PROMO = _rx(
-    r"\d+\s*%\s*off|\bsale\b|\bdeal(?:s)?\b|\bsave\s+(?:up\s+to|\$|\d)|\bcoupon\b|"
+    r"\d\s*%\s*off|\bsale\b|\bdeal(?:s)?\b|\bsave\s+(?:up\s+to|\$|\d)|\bcoupon\b|"
     r"\bdiscount\b|\bpromo(?:tion)?\b|\blimited\s+time\b|\bfree\s+shipping\b|\bshop\s+now\b|"
     r"\bwin\b|\bgiveaway\b|\bnew\s+arrivals\b|セール|クーポン|割引|キャンペーン|ポイント\d+倍|プレゼント"
 )
@@ -291,7 +291,7 @@ _CUR_SYMBOL = {"$": "USD", "us$": "USD", "usd": "USD", "¥": "JPY", "￥": "JPY"
 _AMOUNT = re.compile(
     r"(?P<pre>US\$|A\$|C\$|USD|JPY|EUR|GBP|AUD|CAD|[$¥￥€£])\s?(?P<n1>\d{1,3}(?:,\d{3})+|\d+)"
     r"(?P<d1>\.\d{1,2})?(?!\d)"
-    r"|(?P<n2>\d{1,3}(?:,\d{3})+|\d+)(?P<d2>\.\d{1,2})?\s?(?P<post>円|JPY|USD|EUR|GBP|AUD|CAD)",
+    r"|(?<!\d)(?P<n2>\d{1,3}(?:,\d{3})+|\d+)(?P<d2>\.\d{1,2})?\s?(?P<post>円|JPY|USD|EUR|GBP|AUD|CAD)",
     re.I,
 )
 _TOTAL_WORDS = _rx(
@@ -466,7 +466,7 @@ def tag_message(
     allowlisted: bool = False,
 ) -> TagResult:
     """Run the deterministic rules on one message."""
-    subj = " ".join(str(subject or "").split())
+    subj = " ".join(str(subject or "")[:2000].split())  # a header can be megabytes
     body = str(text or "")[:8000]
     meta = header_meta or {}
     dom = sender_domain(from_addr)

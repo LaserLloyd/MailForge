@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..mail.normalize import neutralize_delimiters
+from ..llm.frames import defang
 
 log = logging.getLogger(__name__)
 
@@ -22,8 +22,9 @@ PROMPT_NOTE_CHARS = 600
 EXAMPLE_COUNT = 2
 EXAMPLE_CHARS = 600
 
-_URL = re.compile(r"(?i)(?:\b[a-z][a-z0-9+.-]*://|\bwww\.|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|co|jp|de|uk|us|info|biz|app|dev|ai|eu|fr|es|cn|ru|au|ca|me|ly|gov|edu|example|test|local)\b)")
-_EMAIL = re.compile(r"[^\s@<>]+@[^\s@<>]+")
+# Every repeat below is bounded or starts at a fixed place: these run over whole mails.
+_URL = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]{0,30}://|\bwww\.|(?:[a-z0-9-]{1,63}\.){1,10}(?:com|org|net|io|co|jp|de|uk|us|info|biz|app|dev|ai|eu|fr|es|cn|ru|au|ca|me|ly|gov|edu|example|test|local)\b)")
+_EMAIL = re.compile(r"(?<![^\s@<>])[^\s@<>]+@[^\s@<>]+")
 _PHONE = re.compile(r"(?<![\w.])\+?\(?\d[\d\s().\-]{6,}\d(?![\w])")
 _LONG_DIGITS = re.compile(r"\d{6,}")
 _SPACED_DIGITS = re.compile(r"(?:\d[\s\-.]?){8,}")
@@ -33,8 +34,8 @@ _STREET_WORDS = (r"street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd|
 # "12 Elm Street", "221B Baker Road", "Hauptstrasse 5", "rue 12": a house number next to a street word.
 _STREET = re.compile(
     r"(?i)\b\d{1,5}[a-z]?\s+(?:[a-z.'-]+\s+){0,3}(?:" + _STREET_WORDS + r")\b\.?"
-    r"|\b[a-zäöüß.'-]*(?:strasse|straße|str\.|gasse|weg|platz|allee)\s*\d{1,5}[a-z]?\b"
-    r"|\b(?:rue|calle|via|avenida)\s+[a-zà-ÿ'-]+(?:\s+[a-zà-ÿ'-]+)?\s*,?\s*\d{1,5}\b")
+    r"|\b[a-zäöüß.'-]{0,40}(?:strasse|straße|str\.|gasse|weg|platz|allee)\s*\d{1,5}[a-z]?\b"
+    r"|\b(?:rue|calle|via|avenida)\s+[a-zà-ÿ'-]+(?:\s+[a-zà-ÿ'-]+)?\s*(?:,\s*)?\d{1,5}\b")
 
 
 def has_private_detail(text: str) -> bool:
@@ -54,12 +55,33 @@ def redact(text: str) -> str:
     return t
 
 
-_OWN_TAG = re.compile(r"(?i)<+\s*/?\s*OWNER_[A-Z_]*[^>\n]{0,40}>*")
+_QUOTED = re.compile(r"\s*[>\uff1e]")
+_ORIGINAL_BELOW = re.compile(
+    r"(?i)\s*-{2,}\s*(?:original message|forwarded message|urspr\w{0,12}|message d'origine|mensaje original|元のメッセージ)\b"
+)
+
+
+def own_words(text: str) -> str:
+    """A reply without the mail it quotes: quoted lines, the "X wrote:" line above
+    them and everything under an "Original Message" rule are the other side's text,
+    and must never be learned from or shown as an example of how the owner writes."""
+    out: list[str] = []
+    for line in str(text or "").splitlines():
+        if _ORIGINAL_BELOW.match(line):
+            break
+        if _QUOTED.match(line):
+            while out and not out[-1].strip():
+                out.pop()
+            if out and out[-1].rstrip().endswith((":", "\uff1a")) and not _QUOTED.match(out[-1]):
+                out.pop()
+            continue
+        out.append(line)
+    return "\n".join(out).strip()
 
 
 def _frame_safe(text: str) -> str:
     """Defang look-alikes of both the mail framing and this module's own data blocks."""
-    return _OWN_TAG.sub("[tag-removed]", neutralize_delimiters(text))
+    return defang(text)
 
 
 def clean_note(text: str) -> str | None:
@@ -163,7 +185,7 @@ def draft_context(store: Any, settings: Any, *, recipient: str, kind: str = "") 
         lines = ["- " + text for _r, text in chosen]
         ids = [int(r["id"]) for r, _t in chosen]
         examples = [
-            redact(_frame_safe(b)).strip()[:EXAMPLE_CHARS]
+            redact(_frame_safe(own_words(b))).strip()[:EXAMPLE_CHARS]
             for b in store.learning_recent_sent(str(recipient or "").strip().lower(), EXAMPLE_COUNT)
         ]
         return StyleContext("\n".join(lines), ids, [e for e in examples if e])

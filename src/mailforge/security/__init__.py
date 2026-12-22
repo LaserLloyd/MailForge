@@ -19,6 +19,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from bleach.linkifier import TLDS
+
 from . import (
     crossthread,
     guardrails,
@@ -53,6 +55,66 @@ _URL_EXTRACT_RE = re.compile(r"https?://[^\s)>\]}\"']+", re.I)
 
 def _extract_urls(text: str) -> list[str]:
     return _URL_EXTRACT_RE.findall(text or "")
+
+
+#: Endings that are country domains but far more often a file name (``setup.py``):
+#: such a host counts only with a path behind it.
+_FILE_ENDINGS = frozenset({"py", "sh", "md", "pl", "rs", "ps", "so"})
+# Whatever the outgoing HTML would turn into a link: an address with any scheme, a
+# Markdown target (also ``//host``), and a bare ``host.tld`` (bleach links those).
+_MODEL_LINK_RES = (
+    re.compile(r"[a-z][a-z0-9+.\-]{0,20}:/{2,}([^\s/?#)>\]\"'\\]+)", re.I),
+    re.compile(r"\]\([ \t]{0,20}<?/{2,}([^\s/?#)>\]\"'\\]+)"),
+    # Not bleach's own pattern: that one takes minutes on a long run of ``a-``.
+    re.compile(r"(?<![a-z0-9@.\-])((?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.){1,8}(?:" + "|".join(t for t in TLDS if t not in _FILE_ENDINGS)
+               + "|(?:" + "|".join(sorted(_FILE_ENDINGS)) + r")(?=/)))(?![a-z0-9\-]|\.[a-z0-9])", re.I),
+)
+
+
+def _link_hosts(text: str) -> set[str]:
+    hosts = {h for rx in _MODEL_LINK_RES for h in rx.findall(text or "")}
+    return {re.sub(r":\d*$", "", h.rsplit("@", 1)[-1]).strip(".").lower() for h in hosts} - {""}
+
+
+def _invented_links(written: str, context: dict, store: object, settings: object) -> list[str]:
+    """Hosts of links in ``written`` (by a model) that nobody vouched for.
+
+    A model only ever sees ``[link_N]``, so a real address in its text was invented
+    or dictated by the mail. Known are: the link allowlist, our own domains, hosts
+    already in ``known_text``, and domains of people we wrote to. A sender does not
+    count as known for having written to us (the drafter records every sender in the
+    recipient allowlist), and an empty allowlist allows nothing here.
+    """
+    known = {str(d).lower() for d in getattr(settings, "link_allowlist_domains", set()) or set()}
+    known |= {str(d).lower() for d in context.get("own_domains") or () if d}
+    known |= _link_hosts(str(context.get("known_text") or ""))
+    try:
+        known |= {
+            str(r["domain"]).lower() for r in store.conn.execute(  # type: ignore[attr-defined]
+                "SELECT DISTINCT domain FROM recipient_allowlist WHERE source!='inbound_thread' AND domain!=''"
+            )
+        }
+    except Exception as e:  # noqa: BLE001 - no table, no trust
+        log.debug("known link domains unavailable: %s", e)
+    return sorted(
+        h for h in _link_hosts(written)
+        if h not in known and url_check.registered_domain(h) not in known
+    )
+
+
+def _own_subject(subject: str, thread_id: str, store: object) -> str:
+    """``subject``, or "" when it only repeats a subject of the thread being answered."""
+    def bare(value: object) -> str:
+        words = " ".join(str(value or "")[:2000].split())
+        while (rest := re.sub(r"^(?:re|fwd?|aw|wg)\s?:\s?", "", words, flags=re.I)) != words:
+            words = rest
+        return words
+
+    try:
+        seen = {bare(m["subject"]) for m in store.thread_messages(thread_id)}  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 - unknown thread: check the subject
+        seen = set()
+    return "" if bare(subject) in seen else subject
 
 
 def score_injection(text: str) -> float:
@@ -91,6 +153,8 @@ def run_output_guardrails(
     ``recipient``, ``body`` and ``thread_id``. ``context`` is forwarded to the
     LocalPolicy engine (may carry ``thread_participants``,
     ``last_untrusted_fetch_ts``, ``secrets_found``, ``pii_found``, ``urls``).
+    ``model_text`` = the part a model wrote (no signature); links in it are held to
+    a stricter rule, see :func:`_invented_links`.
     """
     context = dict(context or {})
 
@@ -101,11 +165,14 @@ def run_output_guardrails(
 
     body = str(_get("body", "") or "")
     thread_id = str(_get("thread_id", "") or "")
+    # The subject goes out too: a secret or a link must not pass by sitting there.
+    own_subject = _own_subject(str(_get("subject", "") or ""), thread_id, store)
+    text = f"{own_subject}\n{body}".strip()
 
     report = GuardrailReport(passed=True, flags={}, reasons=[])
 
     # --- 1. detect-secrets (independent of llm-guard) ---
-    secrets_found = secrets_scan.scan(body)
+    secrets_found = secrets_scan.scan(text)
     report.flags["secrets"] = secrets_found
     if secrets_found:
         report.passed = False
@@ -113,14 +180,14 @@ def run_output_guardrails(
 
     # --- 2. Presidio PII (honour configured block categories) ---
     block_cats = list(getattr(settings, "pii_block_categories", []) or []) or None
-    pii_found = presidio.detect_pii(body, block_cats)
+    pii_found = presidio.detect_pii(text, block_cats)
     report.flags["pii"] = pii_found
     if pii_found:
         report.passed = False
         report.reasons.append(f"blocked PII in draft: {', '.join(pii_found)}")
 
     # --- 3. llm-guard output scanners ---
-    gr = guardrails.scan_output(body)
+    gr = guardrails.scan_output(text)
     report.flags["llm_guard"] = gr.flags
     if not gr.passed:
         report.passed = False
@@ -129,7 +196,7 @@ def run_output_guardrails(
     # --- 4. URL allowlist (reject IPs/punycode/non-http(s), strip trackers) ---
     targets = context.get("urls")
     if targets is None:
-        targets = _extract_urls(body)
+        targets = _extract_urls(text)
     allow_domains = {d.lower() for d in getattr(settings, "link_allowlist_domains", set()) or set()}
     try:
         allow_domains |= {d.lower() for d in store.allowlisted_domains()}  # type: ignore[attr-defined]
@@ -140,6 +207,12 @@ def run_output_guardrails(
     if not ur.passed:
         report.passed = False
         report.reasons.extend(f"url blocked: {b}" for b in ur.blocked)
+    if context.get("model_text"):
+        invented = _invented_links(f"{own_subject}\n{context['model_text']}", context, store, settings)
+        if invented:
+            report.passed = False
+            report.flags["urls"]["invented"] = invented
+            report.reasons.extend(f"url blocked: {h} (a link the model wrote to an unknown site)" for h in invented)
 
     # --- 5. cross-thread leak guard ---
     try:

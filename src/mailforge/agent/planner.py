@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
+from ..llm.frames import plain_domain
 from ..llm.prompts import load
 from .tools import ALLOWED_TOOLS
 
@@ -104,7 +105,7 @@ async def freeze_plan(bridge, refs: SymbolicRefs, settings) -> Plan:
         user = (
             f"USER POLICY:\n{_policy_summary(security, style)}\n\n"
             f"SYMBOLIC MESSAGE FACTS (no content):\n"
-            f"- sender_domain: {refs.sender_domain}\n"
+            f"- sender_domain: {plain_domain(refs.sender_domain)}\n"
             f"- thread_known: {refs.thread_known}\n"
             f"- link_count: {refs.link_count}\n"
             f"- has_attachments: {refs.has_attachments}\n"
@@ -126,12 +127,13 @@ async def freeze_plan(bridge, refs: SymbolicRefs, settings) -> Plan:
             schema,
             schema_name="plan_decision",
         )
-        if out and "should_draft" in out:
+        if out and isinstance(out.get("should_draft"), bool):  # "false" is not a yes
             # Policy block always wins over an LLM "yes" (defence in depth).
-            plan.should_draft = bool(out["should_draft"]) and not sender_blocked
-            plan.notes += f" | llm_reason={out.get('reason', '')[:120]}"
+            plan.should_draft = out["should_draft"] and not sender_blocked
+            reason = str(out.get("reason") or "")[:120]
+            plan.notes += f" | llm_reason={reason}"
             plan.decided_by = "policy+llm"
-            plan.raw = out
+            plan.raw = {"should_draft": out["should_draft"], "reason": reason}
     except Exception as e:
         # Any planner failure → keep the conservative policy plan.
         log.warning("planner LLM refinement failed; keeping policy plan: %s", e)

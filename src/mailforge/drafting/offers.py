@@ -18,7 +18,7 @@ from typing import Any
 
 from ..security.inbound_screening import ai_may_read
 from . import learn
-from .notes import learning_enabled, redact
+from .notes import learning_enabled, own_words, redact
 
 log = logging.getLogger(__name__)
 
@@ -124,8 +124,9 @@ def capture_sent(store: Any, settings: Any, *, draft_id: int | None, sent_body: 
         offered = str(offer["offered_body"] or "")
         if not sent:
             return
-        feats = learn.features(offered, sent)
-        pair_id = store.learning_add_pair(int(offer["id"]), sent, learn.similarity(offered, sent), feats)
+        source = store.get_message(int(offer["message_id"])) if offer["message_id"] is not None else None
+        feats = learn.features(offered, sent, str(source["sanitized_text"] or "") if source is not None else "")
+        pair_id = store.learning_add_pair(int(offer["id"]), sent, learn.similarity(offered, own_words(sent)), feats)
         if pair_id is None:
             return  # this offer was already paired
         store.learning_prune()

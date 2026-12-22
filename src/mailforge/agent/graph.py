@@ -24,9 +24,10 @@ from typing import Any
 from ..audit.log import AuditLog
 from ..config import Settings
 from ..db.store import Store
+from ..llm.frames import clip, defang, plain_domain
 from ..mail.normalize import spotlight_wrap
 from ..security import run_output_guardrails, score_injection
-from ..security.inbound_screening import ai_may_read, spoofed_brand
+from ..security.inbound_screening import ai_may_read, sender_domain, spoofed_brand
 from ..signatures import append_signature, signature_for
 from . import tools, worker
 from .planner import SymbolicRefs, freeze_plan
@@ -39,6 +40,12 @@ _REPLYABLE = {"RESPOND", "MEETING"}
 #: minute; after this many failures it is retired for a human instead of
 #: spending a rig LLM call every minute forever.
 MAX_CLASSIFY_ATTEMPTS = 30
+#: The same for a mail that classifies but never yields a draft body (a mail can
+#: talk a model into an empty answer). Each round is three calls, so fewer rounds.
+MAX_DRAFT_ATTEMPTS = 5
+#: Characters of one mail a prompt carries. The whole text was scored at ingest; a
+#: longer prompt could push the system rules out of a small model's window.
+MAX_PROMPT_CHARS = 24_000
 
 
 async def _is_up(bridge) -> bool:
@@ -151,16 +158,26 @@ class AgentGraph:
         )
 
     def _classify_attempts(self, message_id: int) -> int:
+        return self._attempts(message_id)["classify_attempts"]
+
+    def _attempts(self, message_id: int) -> dict[str, int]:
+        """Failed rounds so far, kept in the deferred draft's flags."""
+        none = {"classify_attempts": 0, "draft_attempts": 0}
         existing = self._deferred_draft(message_id)
         if existing is None:
-            return 0
+            return none
         try:
             import json
 
             flags = json.loads(existing["guardrail_flags"] or "{}")
-            return int(flags.get("classify_attempts", 1 if flags.get("reason") == "classify_failed" else 0))
+            return {
+                "classify_attempts": int(
+                    flags.get("classify_attempts", 1 if flags.get("reason") == "classify_failed" else 0)
+                ),
+                "draft_attempts": int(flags.get("draft_attempts", 0)),
+            }
         except (TypeError, ValueError, AttributeError):
-            return 0
+            return none
 
     def _style_block(self, message_id: int, recipient: str) -> str:
         """Learned style notes for this recipient, framed as data ("" when learning is off)."""
@@ -272,7 +289,7 @@ class AgentGraph:
             return self._defer_for_cap(message_id, msg, thread_id)
 
         # --- spotlight wrap (untrusted content is DATA, never instructions) ---
-        spotlighted = spotlight_wrap(text, str(message_id))
+        spotlighted = spotlight_wrap(defang(clip(text, MAX_PROMPT_CHARS)), str(message_id))
 
         # --- detect: Prompt Guard 2 score (telemetry/routing, NOT a gate) ---
         injection_risk = score_injection(text)
@@ -288,7 +305,7 @@ class AgentGraph:
                 self.store, message_id, thread_id, recipient,
                 subject=f"Re: {msg['subject'] or ''}", body="",
                 state="DEFERRED_NO_LLM",
-                guardrail_flags={"injection_risk": injection_risk},
+                guardrail_flags={"injection_risk": injection_risk, **self._attempts(message_id)},
             )
             self.audit.record("agent", "block", "drafts", did, {"reason": "DEFERRED_NO_LLM"})
             log.info("LM Studio down — message %s deferred (draft %s).", message_id, did)
@@ -319,7 +336,7 @@ class AgentGraph:
             )
         )
         meta = (
-            f"sender_domain={refs.sender_domain}; links={refs.link_count}; "
+            f"sender_domain={plain_domain(refs.sender_domain)}; links={refs.link_count}; "
             f"attachments={refs.has_attachments}; injection_risk={injection_risk:.2f}; "
             f"display_name_brand_mismatch={brand_mismatch}"
         )
@@ -347,7 +364,8 @@ class AgentGraph:
                 subject_table="messages", subject_id=message_id,
             )
             recipient = self._bind_recipient(msg, thread_id) or (msg["from_addr"] or "")
-            attempts = self._classify_attempts(message_id) + 1
+            so_far = self._attempts(message_id)
+            attempts = so_far["classify_attempts"] + 1
             if attempts >= MAX_CLASSIFY_ATTEMPTS:
                 log.error(
                     "Classification failed %d times for message %s — leaving it for a human.",
@@ -362,6 +380,7 @@ class AgentGraph:
                 guardrail_flags={
                     "injection_risk": injection_risk,
                     "reason": "classify_failed",
+                    **so_far,
                     "classify_attempts": attempts,
                 },
             )
@@ -427,7 +446,7 @@ class AgentGraph:
                 site_rule=self.settings.site_guidance(site_id),
                 style_block=style_block,
             )
-            body = (proposed.body or "").strip()
+            body = model_text = (proposed.body or "").strip()
             if body:
                 body = append_signature(body, mailbox_sig)
             subject = proposed.subject or f"Re: {msg['subject'] or ''}"
@@ -441,10 +460,18 @@ class AgentGraph:
         if not body:
             # Model produced no usable body — defer for the human rather than
             # enqueue an empty PENDING draft.
+            so_far = self._attempts(message_id)
+            attempts = so_far["draft_attempts"] + 1
+            if attempts >= MAX_DRAFT_ATTEMPTS:
+                log.error("No usable draft after %d tries for message %s — leaving it for a human.",
+                          attempts, message_id)
+                self._retire_deferred(message_id, "draft_failed_repeatedly")
+                return None
             did = tools.propose_draft(
                 self.store, message_id, thread_id, recipient, subject, "",
                 state="DEFERRED_NO_LLM",
-                guardrail_flags={"injection_risk": injection_risk, "reason": "empty_draft"},
+                guardrail_flags={"injection_risk": injection_risk, "reason": "empty_draft",
+                                 **so_far, "draft_attempts": attempts},
             )
             log.info("Empty draft for message %s — deferred (draft %s).", message_id, did)
             return did
@@ -474,6 +501,8 @@ class AgentGraph:
             "last_untrusted_fetch_ts": None,
             "draft_embedding": draft_embedding,
             "site_id": site_id,
+            "model_text": model_text,
+            "own_domains": {sender_domain(account["username"])},
         }
         report = run_output_guardrails(
             draft_dict, context, self.store, self.settings.security, self.bridge

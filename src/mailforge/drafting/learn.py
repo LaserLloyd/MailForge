@@ -21,7 +21,8 @@ import statistics
 from dataclasses import dataclass
 from typing import Any
 
-from .notes import clean_note, has_private_detail
+from ..security.prompt_guard import _heuristic_score
+from .notes import clean_note, has_private_detail, own_words
 
 log = logging.getLogger(__name__)
 
@@ -150,9 +151,13 @@ def detect_language(text: str) -> str | None:
     return best[0]
 
 
-def features(offered: str, sent: str) -> dict[str, Any]:
+def features(offered: str, sent: str, source: str = "") -> dict[str, Any]:
     """What this one edit changed. Stored with the pair; sentences carrying a web address,
-    email address, phone or account-like number are left out."""
+    email address, phone or account-like number are left out, and so are sentences of the
+    mail being answered (``source``) and any that read as a prompt injection: a note is
+    about the owner's words, and the other side must not be able to write one."""
+    offered, sent = own_words(offered), own_words(sent)
+    theirs = f" {_norm(source)} "
     off_sents, sent_sents = _sentences(_core(offered)), _sentences(_core(sent))
 
     def similar(norm: str, pool: dict[str, str]) -> bool:
@@ -165,9 +170,14 @@ def features(offered: str, sent: str) -> dict[str, Any]:
                 return True
         return False
 
-    cut = [s for n, s in off_sents.items() if not similar(n, sent_sents) and not has_private_detail(s)]
-    added = [s for n, s in sent_sents.items() if not similar(n, off_sents) and not has_private_detail(s)]
+    def owners(norm: str, s: str) -> bool:
+        return not has_private_detail(s) and f" {norm} " not in theirs and not _heuristic_score(s)
+
+    cut = [s for n, s in off_sents.items() if not similar(n, sent_sents) and owners(n, s)]
+    added = [s for n, s in sent_sents.items() if not similar(n, off_sents) and owners(n, s)]
     o_tail, s_tail = signoff_tail(offered), signoff_tail(sent)
+    o_tail = None if o_tail and _heuristic_score(o_tail) else o_tail
+    s_tail = None if s_tail and _heuristic_score(s_tail) else s_tail
     # a closing block with an address, number or link is the owner's signature, not a habit: never kept
     o_tail = None if o_tail and has_private_detail(o_tail) else o_tail
     s_tail = None if s_tail and has_private_detail(s_tail) else s_tail

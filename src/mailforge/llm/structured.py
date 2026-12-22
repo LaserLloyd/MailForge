@@ -13,11 +13,31 @@ from __future__ import annotations
 import json
 import re
 from enum import Enum
-from typing import Any, TypeVar
+from typing import Annotated, Any, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 T = TypeVar("T", bound=BaseModel)
+
+
+#: Control and direction-changing characters a model has no reason to write; they
+#: can make a line read differently from what it says.
+_UNSEEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+
+
+def _line(limit: int):
+    """One bounded line: a model answer never carries a second header or a flood."""
+    def trim(value: Any) -> Any:
+        return " ".join(_UNSEEN.sub("", value).split())[:limit] if isinstance(value, str) else value
+
+    return BeforeValidator(trim)
+
+
+def _text(limit: int):
+    def trim(value: Any) -> Any:
+        return _UNSEEN.sub("", value)[:limit] if isinstance(value, str) else value
+
+    return BeforeValidator(trim)
 
 
 class Category(str, Enum):
@@ -36,7 +56,7 @@ class Classification(BaseModel):
 
     category: Category
     priority: int = Field(ge=0, le=5, description="0=lowest .. 5=highest")
-    rationale: str
+    rationale: Annotated[str, _line(300)]
 
 
 class ProposedDraft(BaseModel):
@@ -46,10 +66,10 @@ class ProposedDraft(BaseModel):
     (spec §0.4 / §5); the model proposing it does not grant send capability.
     """
 
-    recipient: str
-    subject: str
-    body: str
-    rationale: str
+    recipient: Annotated[str, _line(320)]
+    subject: Annotated[str, _line(300)]
+    body: Annotated[str, _text(50_000)]
+    rationale: Annotated[str, _line(300)]
 
 
 class RecipientExtraction(BaseModel):
@@ -96,7 +116,7 @@ def _harden_schema(schema: dict[str, Any]) -> None:
 # --------------------------------------------------------------------------- #
 # Robust parsing of messy local-model JSON
 # --------------------------------------------------------------------------- #
-_FENCE_RE = re.compile(r"^\s*```(?:json|JSON)?\s*|\s*```\s*$", re.MULTILINE)
+_FENCE_RE = re.compile(r"^[ \t]*```(?:json|JSON)?\s*|```[ \t]*$", re.MULTILINE)
 
 
 def _extract_json_object(text: str) -> str | None:

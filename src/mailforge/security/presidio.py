@@ -20,7 +20,8 @@ from functools import lru_cache
 log = logging.getLogger(__name__)
 
 # Presidio-compatible entity names so the rest of the system speaks one vocab.
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+# A match starts only where a run of address characters starts (linear on long runs).
+_EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
 _SSN_RE = re.compile(r"\b(?!000|666|9\d\d)\d{3}[-\s]?(?!00)\d{2}[-\s]?(?!0000)\d{4}\b")
 _PHONE_RE = re.compile(
     # Not inside a longer hyphen/dot-grouped number (order and reference ids

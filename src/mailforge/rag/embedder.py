@@ -157,7 +157,14 @@ async def ingest_thread_history(
         log.warning("ingest_thread_history: LM Studio down; skipping thread %s", thread_id)
         return 0
 
-    messages = store.thread_messages(thread_id)
+    from ..security.inbound_screening import ai_may_read
+
+    # Held and quarantined mail reaches no model: not the embedder, and not a later
+    # draft in the same thread, which would retrieve these chunks.
+    messages = [
+        m for m in store.thread_messages(thread_id)
+        if not m["quarantined"] and not m["purged_at"] and ai_may_read(m["screening_status"])
+    ]
     site_id = default_site_id()
     if messages:
         account = store.get_account_for_message(messages[0]["id"])

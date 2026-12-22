@@ -24,7 +24,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from ..mail.normalize import neutralize_delimiters
+from ..llm.frames import defang
 from . import needs as N
 
 log = logging.getLogger(__name__)
@@ -106,7 +106,7 @@ def _items(store: Any, rows: list[Any]) -> list[dict[str, Any]]:
             "from": r["from_addr"],
             "subject": r["subject"],
             "attachments": names[:10],
-            "excerpt": neutralize_delimiters(" ".join(str(r["sanitized_text"] or "").split())[:EXCERPT_CHARS]),
+            "excerpt": defang(" ".join(str(r["sanitized_text"] or "").split())[:EXCERPT_CHARS]),
             "screening_status": r["screening_status"],
             "quarantined": bool(r["quarantined"]),
         })

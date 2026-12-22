@@ -19,8 +19,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ..llm.frames import defang, defang_messages
 from ..llm.structured import coerce_dict, json_schema_for
-from ..mail.normalize import datamark, neutralize_delimiters, untrusted_metadata
+from ..mail.normalize import datamark, untrusted_metadata
 from ..security.inbound_screening import ai_may_read
 from .base import Task
 
@@ -87,12 +88,12 @@ def usable_items(task: Task, items: list[dict[str, Any]], *, remote: bool = True
         out.append(
             {
                 "id": it.get("id"),
-                "from": untrusted_metadata(it.get("from"), FROM_CHARS),
-                "subject": untrusted_metadata(it.get("subject"), SUBJECT_CHARS),
+                "from": untrusted_metadata(defang(it.get("from")), FROM_CHARS),
+                "subject": untrusted_metadata(defang(it.get("subject")), SUBJECT_CHARS),
                 "attachments": [
-                    untrusted_metadata(a, ATTACHMENT_CHARS) for a in list(it.get("attachments") or ())[:ATTACHMENTS_MAX]
+                    untrusted_metadata(defang(a), ATTACHMENT_CHARS) for a in list(it.get("attachments") or ())[:ATTACHMENTS_MAX]
                 ],
-                "excerpt": " ".join(neutralize_delimiters(str(it.get("excerpt") or "")).split())[
+                "excerpt": " ".join(defang(it.get("excerpt")).split())[
                     : task.excerpt_chars
                 ],
             }
@@ -157,7 +158,7 @@ def _learn_block(pair: Any) -> str | None:
     def hunks(key: str) -> str:
         out = []
         for h in list(pair.get(key) or ())[:LEARN_HUNKS_MAX]:
-            h = " ".join(neutralize_delimiters(str(h or "")).split())[:LEARN_HUNK_CHARS]
+            h = " ".join(defang(h).split())[:LEARN_HUNK_CHARS]
             if h:
                 out.append(h)
         return " | ".join(out)
@@ -172,7 +173,7 @@ def _learn_block(pair: Any) -> str | None:
 
 
 def _owner_block(label: str, text: str, limit: int) -> str:
-    clean = " ".join(neutralize_delimiters(str(text or "")).split())[:limit]
+    clean = " ".join(defang(text).split())[:limit]
     return f"<OWNER_TEXT label={label}>\n{clean}\n</OWNER_TEXT>"
 
 
@@ -196,16 +197,16 @@ def build_messages(task: Task, payload: dict[str, Any], *, remote: bool = True) 
         for ex in list(payload.get("examples") or ())[:EXAMPLES_MAX]:
             blocks.append(_owner_block("sent_reply", ex, EXAMPLE_CHARS))
         for ref in list(payload.get("knowledge") or ())[:KNOWLEDGE_ITEMS_MAX]:
-            clean = " ".join(neutralize_delimiters(str(ref or "")).split())[:KNOWLEDGE_CHARS]
+            clean = " ".join(defang(ref).split())[:KNOWLEDGE_CHARS]
             blocks.append(f"<UNTRUSTED_REFERENCE>\n{clean}\n</UNTRUSTED_REFERENCE>")
         if payload.get("instruction"):
             blocks.append(_owner_block("instruction", payload["instruction"], INSTRUCTION_CHARS))
     schema = json.dumps(json_schema_for(task.output), separators=(",", ":"))
     system = task.system.rstrip() + FRAMING + "\nSchema: " + schema
-    return [
+    return defang_messages([
         {"role": "system", "content": system},
         {"role": "user", "content": "\n\n".join(blocks)},
-    ]
+    ])
 
 
 def validate_output(task: Task, raw: Any) -> dict[str, Any] | None:

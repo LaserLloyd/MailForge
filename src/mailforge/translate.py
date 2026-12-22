@@ -33,7 +33,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from .mail.normalize import neutralize_delimiters
+from .llm.frames import defang
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +84,6 @@ _EN_WORDS = frozenset(
 )
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _LANG_OK = re.compile(r"^[A-Za-z][A-Za-z ()\-/,.']{0,47}$")
-_MARKER = re.compile(r"(?i)<+\s*/?\s*(?:END_)?EMAIL_TO_TRANSLATE[^>\n]{0,40}>*")
 _CONTROL = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
 )
@@ -119,12 +118,6 @@ def looks_non_english(subject: str, body: str) -> bool:
     return hits / len(words) < 0.06
 
 
-def defang(text: str) -> str:
-    """Remove anything shaped like our own or the app's untrusted-data markers,
-    so an email cannot close the frame early and speak as the controller."""
-    return _MARKER.sub("[tag-removed]", neutralize_delimiters(str(text or "")))
-
-
 def clean_output(text: Any, limit: int) -> str:
     """Model output as safe plain text: control/bidi characters removed,
     delimiter look-alikes defanged, length capped."""
@@ -154,12 +147,19 @@ def allowed_statuses(settings: Any) -> frozenset[str]:
     return frozenset(statuses)
 
 
-def may_translate(msg: Any, settings: Any, *, on_request: bool = False) -> bool:
+def leaves_machine(bridge: Any, settings: Any) -> bool:
+    """True when a translation request may go to a hosted or platform model."""
+    cfg = getattr(settings, "translation", None)
+    return bool(getattr(bridge, "use_cloud", False)) and not bool(getattr(cfg, "local_only", False))
+
+
+def may_translate(msg: Any, settings: Any, *, on_request: bool = False, remote: bool = False) -> bool:
     """Whether this message may be shown to the translator at all.
 
     ``on_request`` (the person pressed Translate) also allows SPAM/FILED mail
     and anything outside the auto window, but never quarantined mail, and held
-    mail only while ``include_held`` is on.
+    mail only while ``include_held`` is on. ``remote`` (the text would leave this
+    machine) never allows held, spam or filed mail, whatever the settings say.
     """
     def get(name: str, default: Any = None) -> Any:
         try:
@@ -172,6 +172,8 @@ def may_translate(msg: Any, settings: Any, *, on_request: bool = False) -> bool:
     status = str(get("screening_status", "") or "UNSCREENED").strip().upper() or "UNSCREENED"
     cfg = getattr(settings, "translation", None)
     if status in HELD_STATUSES and cfg is not None and not getattr(cfg, "include_held", True):
+        return False
+    if remote and status not in AUTO_STATUSES:
         return False
     if on_request:
         return True
@@ -190,7 +192,7 @@ async def translate_message(
     (``done`` / ``english`` / ``failed``), or ``skipped`` / ``unavailable``
     when nothing was stored."""
     msg = store.get_message(int(message_id))
-    if not may_translate(msg, settings, on_request=on_request):
+    if not may_translate(msg, settings, on_request=on_request, remote=leaves_machine(bridge, settings)):
         return "skipped"
     subject = str(msg["subject"] or "")
     body = str(msg["sanitized_text"] or "")
@@ -267,7 +269,7 @@ async def run_pass(store: Any, bridge: Any, settings: Any, *, limit: int = 10) -
         return 0
     now = datetime.now(timezone.utc)
     rows = store.translation_candidates(
-        statuses=allowed_statuses(settings),
+        statuses=AUTO_STATUSES if leaves_machine(bridge, settings) else allowed_statuses(settings),
         since_iso=(now - timedelta(days=int(cfg.backfill_days))).isoformat(),
         max_attempts=MAX_ATTEMPTS,
         retry_after_iso=(now - RETRY_AFTER).isoformat(),

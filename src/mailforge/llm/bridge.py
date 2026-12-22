@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 import httpx
 
 from ..privacy import check_outgoing
+from .frames import defang_messages
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..config import Settings
@@ -191,11 +192,16 @@ def _failure_hint(exc: Exception, model: str, key_hint: str = LOCAL_KEY_HINT) ->
 
 
 _THINK = re.compile(r"<think>.*?</think>\s*", re.S | re.I)
+_THINK_END = re.compile(r"</think>\s*", re.I)
 
 
 def _strip_think(text: str) -> str:
     """Drop ``<think>…</think>`` reasoning a hosted model left in its answer."""
-    return _THINK.sub("", text or "").strip()
+    text = text or ""
+    # Nothing after the last closing tag can match; leaving it out keeps an answer
+    # full of unclosed ``<think>`` from costing quadratic time.
+    end = max((m.end() for m in _THINK_END.finditer(text)), default=0)
+    return (_THINK.sub("", text[:end]) + text[end:]).strip()
 
 
 def _normalize_host(host: str) -> str:
@@ -704,7 +710,7 @@ class LMStudioBridge:
             return ""
         payload: dict[str, Any] = {
             "model": model,
-            "messages": messages,
+            "messages": defang_messages(messages),
             "temperature": temperature,
         }
         headers: dict[str, str] = {}
