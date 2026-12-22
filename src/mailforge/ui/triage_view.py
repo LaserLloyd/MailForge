@@ -143,7 +143,7 @@ def remind_button(on_pick: Callable[[str], Any], *, current: str = "") -> Any:
     back = remind_label(current)
     b = ui.button(back or "Until…", icon="event",
                   on_click=lambda: reminder_dialog(on_pick)).props(
-        "outline no-caps dense color=primary data-remind=1").classes("mf-act")
+        "outline no-caps dense color=none data-remind=1").classes("mf-act")
     b.tooltip("Put it away and bring it back in Today on a day you choose (b)")
     return b
 
@@ -406,12 +406,6 @@ def row_actions_for(row: Any, tags: list[dict[str, Any]], view: str, picks: list
     return out
 
 
-ACTION_STYLE = {
-    "spam": "color=negative", "delete": "color=negative", "leave": "color=negative",
-    "notspam": "color=positive", "restore": "color=positive", "file": "color=positive",
-}
-
-
 def action_button(action: str, on_click: Callable[[], Any], *, quiet: bool = False) -> Any:
     """``quiet``: a plain word on a list row. Else a tonal button with its icon; only Done
     is filled, so one action leads."""
@@ -419,8 +413,9 @@ def action_button(action: str, on_click: Callable[[], Any], *, quiet: bool = Fal
     if quiet:
         b = ui.button(label, on_click=on_click).props(f"flat no-caps dense color=none data-act={action}")
     else:
-        style = "unelevated color=primary" if action == "done" else "outline " + ACTION_STYLE.get(
-            action, "color=primary")
+        # No Quasar colour on the outline ones: its text classes are !important inside a cascade
+        # layer, which no app rule can override, and its "negative" is a fill tone (pale on Paper).
+        style = "unelevated color=primary" if action == "done" else "outline color=none"
         b = ui.button(label, icon=icon, on_click=on_click).props(
             f"{style} no-caps dense data-act={action}")
     b.classes("mf-act")

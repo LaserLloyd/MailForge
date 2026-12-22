@@ -572,9 +572,9 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
 }
 .mf-reader-actions .mf-act.q-btn { min-height: 34px; }
 /* outline buttons write in the text tones, readable on light and dark alike */
-.mf-act.q-btn--outline.text-primary { color: var(--text-link) !important; }
-.mf-act.q-btn--outline.text-negative { color: var(--danger-text) !important; }
-.mf-act.q-btn--outline.text-positive { color: var(--success-text) !important; }
+.mf-act.q-btn--outline { color: var(--text-link); }
+.mf-act.q-btn--outline:is([data-act=delete], [data-act=spam], [data-act=leave]) { color: var(--danger-text); }
+.mf-act.q-btn--outline:is([data-act=notspam], [data-act=restore], [data-act=file]) { color: var(--success-text); }
 .mf-key { display: inline-block; min-width: 26px; padding: 2px 7px; text-align: center; font-family: var(--font-mono);
   font-size: 12.5px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--radius-sm); }
 .q-btn:focus-visible, .bb-row:focus-visible, .mf-tab:focus-visible, a:focus-visible {

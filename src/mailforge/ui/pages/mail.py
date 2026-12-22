@@ -2520,7 +2520,7 @@ def _reader_triage(
             if reply is not None and not trashed:
                 # on a phone this row is the bottom bar: Reply belongs within reach there
                 ui.button("Reply", icon="reply", on_click=reply).props(
-                    "outline no-caps dense color=primary data-act=reply").classes("mf-act mf-phone-only")
+                    "outline no-caps dense color=none data-act=reply").classes("mf-act mf-phone-only")
             _action_buttons(state, archived, trashed, screening_status, tagset, spammy)
 
     def _action_buttons(state: str, archived: bool, trashed: bool, screening_status: str,

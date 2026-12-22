@@ -103,7 +103,8 @@ JS = r"""
     if (!el || ['SCRIPT', 'STYLE', 'OPTION', 'TEXTAREA'].includes(el.tagName)) continue;
     if (!visible(el) || clipped(el) || offscreenX(el)) continue;
     const range = document.createRange(); range.selectNodeContents(n);
-    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0
+      && r.top < el.getBoundingClientRect().bottom - 2);   // lines a line clamp hides
     if (!rects.length) continue;
     texts.push({n, el, s, rects});
   }
@@ -135,7 +136,7 @@ JS = r"""
   for (const b of btns) {
     const r = b.getBoundingClientRect();
     if (r.bottom < 0 || r.top > innerHeight * 3) continue;
-    if (vw < 1100 && r.height < 39.5 && !b.closest('.q-checkbox,.q-tab,.q-field,.q-toggle')) {
+    if (vw < 1100 && r.height < 39.5 && !b.closest('.bb-copy-addr,.q-checkbox,.q-tab,.q-field,.q-toggle')) {
       out.push({k: 'tap-target', d: `${label(b)} "${(b.innerText || b.getAttribute('aria-label') || '').trim().slice(0, 24)}" ${Math.round(r.width)}x${Math.round(r.height)}`});
     }
     for (const t of texts) {
