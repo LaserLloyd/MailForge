@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable, Iterable
 
 from nicegui import run, ui
 
+from ..llm.frames import strip_format_chars
 from ..security import run_output_guardrails
 from ..security.inbound_screening import ai_may_read
 
@@ -114,8 +115,9 @@ def split_recipients(value: str) -> list[str]:
 
 
 def _plain(addr: str) -> bool:
-    """True when a mail program reads ``addr`` as exactly this one address."""
-    return bool(_ADDRESS.match(addr)) and [a for _n, a in getaddresses([addr])] == [addr]
+    """True when a mail program reads ``addr`` as exactly this one address, and a person
+    can see all of it (no invisible or direction-changing character in it)."""
+    return addr.isprintable() and strip_format_chars(addr) == addr and bool(_ADDRESS.match(addr)) and [a for _n, a in getaddresses([addr])] == [addr]
 
 
 def wire_recipients(value: str) -> str:
@@ -354,8 +356,10 @@ def _guard_checks(report: Any) -> list[Check]:
             "; ".join(buckets["content"][:3])),
         row("links", "Links are on your allowed list", bool(buckets["urls"] or blocked_urls),
             "Not allowed: " + ", ".join(blocked_urls or buckets["urls"][:3])),
-        row("other_threads", "Nothing copied from someone else's emails", cross_bad,
-            "; ".join(buckets["cross"][:2]) or "Text matches another conversation."),
+        # Shown only when there was something to compare with: a tick means it was checked.
+        *([row("other_threads", "Nothing copied from someone else's emails", cross_bad,
+               "; ".join(buckets["cross"][:2]) or "Text matches another conversation.")]
+          if cross_bad or cross.get("compared") else []),
         row("rule_a", "You've dealt with this person before", bool(buckets["a"]),
             "This address isn't in the conversation, your contacts or your allowed list."),
         row("rule_b", "The recipient's domain is on your allowed list", bool(rule_b),
@@ -488,6 +492,12 @@ def _earlier_attempt_checks(store: Any, draft_id: int | None) -> list[Check]:
 def _attempt_unknown(store: Any, draft_id: int) -> bool:
     lookup = getattr(store, "send_outcome_unknown", None)
     return bool(lookup(int(draft_id))) if callable(lookup) else False
+
+
+def refuse_if_delivered(store: Any, draft_id: int) -> None:
+    """No draft goes out twice, whatever state it is in: the outbox record decides."""
+    if store.delivered_at(int(draft_id)) is not None:
+        raise RuntimeError("This email was already sent, so it was not sent twice.")
 
 
 def require_attempt_ack(store: Any, draft_id: int, overridden: Iterable[Check]) -> None:

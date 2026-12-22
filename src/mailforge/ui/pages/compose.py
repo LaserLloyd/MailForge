@@ -170,7 +170,7 @@ def _do_send(
             "kind": "manual_compose",
             "from": from_addr,
             "to": to_addr,
-            "subject": subject,
+            "subject_chars": len(subject),
             "chars": len(body),
             "in_reply_to": in_reply_to,
             "body_sha256": presend.body_digest(body),
@@ -205,7 +205,7 @@ def _do_send(
                 "kind": "manual_compose",
                 "from": from_addr,
                 "to": to_addr,
-                "subject": subject,
+                "subject_chars": len(subject),
                 "chars": len(body),
             },
         )
@@ -273,12 +273,7 @@ def send_manual(
                 guardrail_flags={**(flags or {}), "override": ids},
             ):
                 raise RuntimeError("This draft changed, so it was not sent.")
-        already = store.conn.execute(  # type: ignore[attr-defined]
-            "SELECT 1 FROM sent_messages WHERE draft_id=? AND outcome='SENT' LIMIT 1",
-            (int(draft_id),),
-        ).fetchone()
-        if already is not None:
-            raise RuntimeError("This email was already sent, so it was not sent twice.")
+        presend.refuse_if_delivered(store, draft_id)
         presend.require_attempt_ack(store, draft_id, overridden)
         try:
             return _do_send(

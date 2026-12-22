@@ -38,6 +38,8 @@ class CrossThreadResult:
     leaked_ngrams: list[str] = field(default_factory=list)
     leaked_thread_ids: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    #: False = there was no other thread's text to compare with, so "passed" says nothing.
+    compared: bool = False
 
 
 def _ngrams(text: str, n: int) -> set[str]:
@@ -113,6 +115,7 @@ class CrossThreadGuard:
         # ---- 1. n-gram overlap against other threads ----
         draft_grams = _ngrams(draft_body, self.n)
         other_grams, owner = self._other_thread_ngrams(current_thread_id, site_id)
+        res.compared = bool(other_grams)
         overlap = sorted(draft_grams & other_grams)
         if overlap:
             res.passed = False

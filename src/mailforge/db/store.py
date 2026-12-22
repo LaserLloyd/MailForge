@@ -1595,13 +1595,29 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
     def release_interrupted_sends(self) -> list[int]:
         """Drafts left APPROVED because MailForge stopped in the middle of their send.
         Back to PENDING, never sent from here; when the mail may have gone out, its
-        ``UNKNOWN`` send record makes the next Send ask first. Goes by age, so a send
-        that another process is running right now is never touched."""
+        ``UNKNOWN`` send record makes the next Send ask first. One whose send record says
+        ``SENT`` was delivered before the stop: it becomes SENT and is not offered again.
+        Goes by age, so a send that another process is running right now is never touched."""
         cutoff = (datetime.now(timezone.utc) - timedelta(seconds=self.INTERRUPTED_SEND_S)).isoformat()
         ids = [int(r["id"]) for r in self.conn.execute(
             "SELECT id FROM drafts WHERE state='APPROVED' AND updated_at<? ORDER BY id", (cutoff,))]
-        return [i for i in ids if self.update_draft_state(
-            i, "PENDING", expect_states=["APPROVED"], approved_by=None, approved_at=None)]
+        released = []
+        for i in ids:
+            sent_at = self.delivered_at(i)
+            if sent_at is not None:
+                self.update_draft_state(i, "SENT", expect_states=["APPROVED"], sent_at=sent_at)
+            elif self.update_draft_state(i, "PENDING", expect_states=["APPROVED"],
+                                         approved_by=None, approved_at=None):
+                released.append(i)
+        return released
+
+    def delivered_at(self, draft_id: int) -> str | None:
+        """When the mail server accepted this draft, or None when no send of it is on record."""
+        row = self.conn.execute(
+            "SELECT COALESCE(completed_at, created_at) AS t FROM sent_messages "
+            "WHERE draft_id=? AND outcome='SENT' ORDER BY id LIMIT 1", (int(draft_id),),
+        ).fetchone()
+        return str(row["t"]) if row is not None else None
 
     def send_outcome_unknown(self, draft_id: int) -> bool:
         """True when a transmission of this draft was started and nobody knows how it ended."""

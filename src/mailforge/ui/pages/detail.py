@@ -306,6 +306,7 @@ def approve_and_transmit(
             raise RuntimeError(
                 f"This draft is {state_now.lower() or 'gone'}, so it was not sent again."
             )
+        presend.refuse_if_delivered(store, draft_id)
         presend.require_attempt_ack(store, draft_id, overridden)
         saved_flags = dict(flags or {})
         # Fail closed: no audit row for the override, no send.

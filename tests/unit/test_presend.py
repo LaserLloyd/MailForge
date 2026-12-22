@@ -53,7 +53,7 @@ def store(tmp_path):
 def test_clean_message_passes_every_check(store):
     checks = _by_id(_eval(store).checks)
     assert all(c.passed for c in checks.values()), [c for c in checks.values() if not c.passed]
-    assert {"secrets", "pii", "content", "links", "other_threads", "rule_a", "rule_b",
+    assert {"secrets", "pii", "content", "links", "rule_a", "rule_b",
             "rule_c"} <= set(checks)
 
 

@@ -71,14 +71,15 @@ def outcome_unknown(error: BaseException) -> bool:
     """True when the connection failed after the message text was handed to the
     server but before it answered: the mail may or may not have gone out. Any
     answer, even a refusal, is a known outcome."""
-    if isinstance(error, smtplib.SMTPResponseException):
-        return False
+    if isinstance(error, smtplib.SMTPDataError):  # the server's own answer: a "no" is known
+        return not 400 <= int(error.smtp_code) < 600
     tb = error.__traceback__
     while tb is not None:
         code = tb.tb_frame.f_code
-        # smtplib.SMTP.data() sets ``q`` (the text) right before it sends it.
+        # Anything else that ends smtplib's data(). It may also have died just before the
+        # text left; then "unknown" costs one look in the Sent folder, not a second copy.
         if code.co_name == "data" and code.co_filename.endswith("smtplib.py"):
-            return "q" in tb.tb_frame.f_locals
+            return True
         tb = tb.tb_next
     return False
 

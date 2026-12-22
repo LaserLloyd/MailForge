@@ -228,6 +228,7 @@ def run_output_guardrails(
         report.flags["crossthread"] = {
             "leaked_thread_ids": ct.leaked_thread_ids,
             "ngrams": ct.leaked_ngrams,
+            "compared": ct.compared,
             **ct.flags,
         }
         if not ct.passed:
