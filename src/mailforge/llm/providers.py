@@ -113,9 +113,10 @@ def resolve_api_key(llm: Any) -> str:
         if value:
             return value
     try:
-        from ..secrets import get_secret
+        from ..secrets import QUICK_WAIT_S, get_secret
 
-        secret = get_secret(KEYRING_KIND, KEYRING_ACCOUNT)
+        # A locked store is not waited for: the service asks again every minute.
+        secret = get_secret(KEYRING_KIND, KEYRING_ACCOUNT, wait=QUICK_WAIT_S)
     except Exception:  # noqa: BLE001 — no keyring backend: no key
         return ""
     return secret.get_secret_value().strip() if secret is not None else ""
@@ -128,9 +129,9 @@ def resolve_platform_key(env_name: str = "") -> str:
     if value:
         return value
     try:
-        from ..secrets import get_secret
+        from ..secrets import QUICK_WAIT_S, get_secret
 
-        secret = get_secret(KEYRING_KIND, PLATFORM_KEYRING_ACCOUNT)
+        secret = get_secret(KEYRING_KIND, PLATFORM_KEYRING_ACCOUNT, wait=QUICK_WAIT_S)
     except Exception:  # noqa: BLE001 - no keyring backend: no key
         return ""
     return secret.get_secret_value().strip() if secret is not None else ""

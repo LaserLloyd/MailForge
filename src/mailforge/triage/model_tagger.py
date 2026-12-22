@@ -116,16 +116,31 @@ def _now() -> datetime:
 
 def enabled(settings: Any) -> bool:
     cfg = getattr(settings, "tagging", None)
+    ai = getattr(settings, "ai", None)
+    if ai is not None and ai.backend == "none":  # "No AI" is no AI, whatever this switch says
+        return False
     return bool(cfg is not None and getattr(cfg, "model_enabled", False))
 
 
-def candidates(store: Any, limit: int = BATCH) -> list[Any]:
-    """Queued mail that a model may read, oldest attempt first."""
+def _content_only(settings: Any) -> bool:
+    """True when the batch would go to a hosted model and he did not open ordinary mail to it."""
+    from ..ai.registry import hosted_may_read
+    from .needs_ai import is_remote
+
+    route = str(getattr(getattr(settings, "tagging", None), "model_route", "local") or "local")
+    return route == "api" and is_remote(settings) and not hosted_may_read(settings, "UNSCREENED")
+
+
+def candidates(store: Any, limit: int = BATCH, *, content_only: bool = False) -> list[Any]:
+    """Queued mail that a model may read, oldest attempt first. ``content_only`` leaves out
+    (and keeps queued) mail the screening had no opinion on."""
     rows = store.conn.execute(
         "SELECT m.id, m.from_addr, m.subject, m.sanitized_text, m.screening_status, "
         "m.quarantined, m.owner_private FROM tag_queue q JOIN messages m ON m.id=q.message_id "
         "WHERE q.status='pending' AND q.attempts<? AND m.purged_at IS NULL "
         "AND (q.next_try_at IS NULL OR q.next_try_at<=?) "
+        + ("AND UPPER(COALESCE(NULLIF(TRIM(m.screening_status),''),'UNSCREENED'))!='UNSCREENED' "
+           if content_only else "") +
         "ORDER BY q.attempts, datetime(m.received_at) DESC LIMIT ?",
         (MAX_ATTEMPTS, _now().isoformat(), int(limit) * 4),
     ).fetchall()
@@ -244,7 +259,7 @@ async def run_batch(
     """Tag one batch. Returns without any call when model tagging is off."""
     if not enabled(settings):
         return PassResult("off")
-    rows = candidates(store)
+    rows = candidates(store, content_only=_content_only(settings))
     if not rows:
         return PassResult("idle")
     items = [excerpt_for(store, r) for r in rows]

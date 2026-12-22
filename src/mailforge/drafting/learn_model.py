@@ -23,6 +23,7 @@ and to trust nothing:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -231,7 +232,7 @@ async def run_learning_pass(store: Any, settings: Any, chain: Any = None, *, now
 
     if not learning_enabled(settings):
         return PassResult("off")
-    chain = chain or needs_ai._resolve(settings)
+    chain = chain or await asyncio.to_thread(needs_ai._resolve, settings)
     if chain is None or chain.primary.level == "none":
         return PassResult("off")
     remote = chain.primary.level in ("hosted", "platform")

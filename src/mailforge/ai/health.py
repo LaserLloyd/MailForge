@@ -47,6 +47,12 @@ def unavailable(now: float | None = None) -> bool:
         return _last_fail > _last_ok and (t - _last_fail) < STALE_AFTER_S
 
 
+def failed_within(seconds: float) -> bool:
+    """True when the newest outcome is a failure less than ``seconds`` old."""
+    with _lock:
+        return _last_fail > _last_ok and time.monotonic() - _last_fail < seconds
+
+
 def last_reason() -> str:
     with _lock:
         return _last_reason

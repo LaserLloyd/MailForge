@@ -665,9 +665,12 @@ class IMAPListener:
                             "storing a stub so later mail is not blocked.",
                             msg.uid, self.account.name, failures[key],
                         )
-                        failures.pop(key, None)
-                        if self._store_stub(msg, folder):
-                            inserted += 1
+                        try:
+                            inserted += bool(self._store_stub(msg, folder))
+                        except sqlite3.OperationalError:  # the store is busy: try again, lose nothing
+                            complete = False
+                        else:
+                            failures.pop(key, None)
                         continue
                     complete = False
                     log.exception("Failed to ingest UID %s on '%s'", msg.uid, self.account.name)
@@ -927,7 +930,7 @@ class IMAPListener:
 
     def _store_stub(self, raw_msg, folder: str) -> bool:
         """Keep a visible trace of a message that could not be ingested: a row
-        held for review that says so. Never raises."""
+        held for review that says so. Raises only when the store is busy."""
         try:
             msg = SafeMessage(raw_msg)
             message_pk = self.store.insert_message(
@@ -946,6 +949,8 @@ class IMAPListener:
                 return False
             self.store.on_ingested(message_pk)
             return True
+        except sqlite3.OperationalError:
+            raise
         except Exception:  # noqa: BLE001 — the cursor must move on whatever happens here
             log.exception("Could not store a stub for UID %s", getattr(raw_msg, "uid", "?"))
             return False

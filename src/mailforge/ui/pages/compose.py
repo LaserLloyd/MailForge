@@ -694,9 +694,12 @@ def render(
                 return ev.checks
 
             async def _transmit(overridden: list[presend.Check]) -> int | None:
-                state["id"] = await run.io_bound(
+                saved = await run.io_bound(
                     save_for_send, store, settings, state["id"], frm, to_addr, subject_v, body_v
                 )
+                if saved is None:
+                    raise RuntimeError("MailForge is stopping, so nothing was sent.")
+                state["id"] = saved
                 return await run.io_bound(
                     send_manual, store, settings, state["id"], frm, to_addr, subject_v,
                     body_v, state.get("in_reply_to"), seen["flags"], overridden,

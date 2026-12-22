@@ -444,6 +444,12 @@ class LMStudioBridge:
         """True iff an OpenClaw heavy-lift endpoint is configured."""
         return bool(self.heavy_base_url and self.heavy_model)
 
+    @property
+    def heavy_leaves_machine(self) -> bool:
+        """True when the heavy-lift endpoint is not on this computer."""
+        host = _normalize_host(self.heavy_base_url).rsplit(":", 1)[0].strip("[]").lower()
+        return self.has_heavy and host not in {"localhost", "127.0.0.1", "::1"}
+
     # ----- constructors -----
     @classmethod
     def from_settings(cls, settings: "Settings") -> "LMStudioBridge":

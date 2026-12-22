@@ -13,6 +13,7 @@ import os
 import re
 import sqlite3
 import threading
+from collections import Counter
 import stat
 from datetime import datetime, timedelta, timezone
 from importlib import resources
@@ -702,6 +703,10 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "SELECT id, message_id FROM messages WHERE account_id=? AND folder=? "
             "ORDER BY (purged_at IS NOT NULL), trashed, uid DESC",
             (int(account_id), folder)).fetchall()
+        # More copies on the server than here: the extra ones came later and were not collected
+        # yet (somebody may have reused the id), so the stored rows get the oldest numbers.
+        held = Counter(ident(r["message_id"]) for r in rows)
+        by_ident = {k: uids[:held[k]] for k, uids in by_ident.items() if held[k]}
         matched: set[int] = set()
         try:
             # Two steps: a new UID may still be another row's old one (UNIQUE).
@@ -1600,12 +1605,14 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         Goes by age, so a send that another process is running right now is never touched."""
         cutoff = (datetime.now(timezone.utc) - timedelta(seconds=self.INTERRUPTED_SEND_S)).isoformat()
         ids = [int(r["id"]) for r in self.conn.execute(
-            "SELECT id FROM drafts WHERE state='APPROVED' AND updated_at<? ORDER BY id", (cutoff,))]
+            "SELECT id FROM drafts WHERE updated_at<? AND (state='APPROVED' OR (state='DRAFT' AND EXISTS "
+            "(SELECT 1 FROM sent_messages s WHERE s.draft_id=drafts.id AND s.outcome='SENT'))) ORDER BY id",
+            (cutoff,))]
         released = []
         for i in ids:
             sent_at = self.delivered_at(i)
             if sent_at is not None:
-                self.update_draft_state(i, "SENT", expect_states=["APPROVED"], sent_at=sent_at)
+                self.update_draft_state(i, "SENT", expect_states=["APPROVED", "DRAFT"], sent_at=sent_at)
             elif self.update_draft_state(i, "PENDING", expect_states=["APPROVED"],
                                          approved_by=None, approved_at=None):
                 released.append(i)
@@ -1620,9 +1627,13 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         return str(row["t"]) if row is not None else None
 
     def send_outcome_unknown(self, draft_id: int) -> bool:
-        """True when a transmission of this draft was started and nobody knows how it ended."""
+        """True when a transmission of this draft, or of another reply to the same mail, was
+        started, nobody knows how it ended, and no reply to that mail went out since."""
         return self.conn.execute(
-            "SELECT 1 FROM sent_messages WHERE draft_id=? AND outcome='UNKNOWN' LIMIT 1",
+            "SELECT 1 FROM sent_messages s JOIN drafts d ON d.id=s.draft_id, drafts me "
+            "WHERE me.id=? AND s.outcome='UNKNOWN' AND (d.id=me.id OR d.message_id=me.message_id) "
+            "AND NOT EXISTS (SELECT 1 FROM sent_messages s2 JOIN drafts d2 ON d2.id=s2.draft_id "
+            "WHERE s2.outcome='SENT' AND s2.id>s.id AND d2.message_id=me.message_id) LIMIT 1",
             (int(draft_id),),
         ).fetchone() is not None
 

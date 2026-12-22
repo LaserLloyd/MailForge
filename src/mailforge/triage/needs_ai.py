@@ -152,11 +152,11 @@ async def run_needs_pass(store: Any, settings: Any, chain: Any = None) -> PassRe
     rows = store.needs_candidates(BATCH)
     if not rows:
         return PassResult("idle")
-    chain = chain or _resolve(settings)
+    chain = chain or await asyncio.to_thread(_resolve, settings)  # it may wait for the password store
     if chain is None or chain.primary.level == "none":
         return PassResult("off")
     if chain.primary.level in ("hosted", "platform"):
-        rows = store.needs_candidates(BATCH, allow_unscreened=False)  # screening must have run first
+        rows = store.needs_candidates(BATCH, allow_unscreened=_features(settings).hosted_unscreened)
         if not rows:
             return PassResult("idle")
     result, requests = await _run(store, settings, chain, "needs", "needs", rows)
@@ -188,11 +188,11 @@ async def run_summary_pass(store: Any, settings: Any, chain: Any = None) -> Pass
     rows = store.summary_candidates(BATCH)
     if not rows:
         return PassResult("idle")
-    chain = chain or _resolve(settings)
+    chain = chain or await asyncio.to_thread(_resolve, settings)  # it may wait for the password store
     if chain is None or chain.primary.level == "none":
         return PassResult("off")
     if chain.primary.level in ("hosted", "platform"):
-        rows = store.summary_candidates(BATCH, allow_unscreened=False)
+        rows = store.summary_candidates(BATCH, allow_unscreened=_features(settings).hosted_unscreened)
         if not rows:
             return PassResult("idle")
     result, requests = await _run(store, settings, chain, "summaries", "summary", rows)

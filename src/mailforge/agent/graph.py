@@ -21,6 +21,7 @@ import logging
 from dataclasses import asdict
 from typing import Any
 
+from ..ai import health
 from ..ai.registry import effective_ai, hosted_may_read
 from ..audit.log import AuditLog
 from ..config import Settings
@@ -45,6 +46,8 @@ MAX_CLASSIFY_ATTEMPTS = 30
 #: The same for a mail that classifies but never yields a draft body (a mail can
 #: talk a model into an empty answer). Each round is three calls, so fewer rounds.
 MAX_DRAFT_ATTEMPTS = 5
+#: Rounds without any answer from the model service (days of them) before a mail is left alone.
+MAX_DOWN_ATTEMPTS = 1000
 #: Characters of one mail a prompt carries. The whole text was scored at ingest; a
 #: longer prompt could push the system rules out of a small model's window.
 MAX_PROMPT_CHARS = 24_000
@@ -164,7 +167,7 @@ class AgentGraph:
 
     def _attempts(self, message_id: int) -> dict[str, int]:
         """Failed rounds so far, kept in the deferred draft's flags."""
-        none = {"classify_attempts": 0, "draft_attempts": 0}
+        none = {"classify_attempts": 0, "draft_attempts": 0, "down_attempts": 0}
         existing = self._deferred_draft(message_id)
         if existing is None:
             return none
@@ -177,9 +180,16 @@ class AgentGraph:
                     flags.get("classify_attempts", 1 if flags.get("reason") == "classify_failed" else 0)
                 ),
                 "draft_attempts": int(flags.get("draft_attempts", 0)),
+                "down_attempts": int(flags.get("down_attempts", 0)),
             }
         except (TypeError, ValueError, AttributeError):
             return none
+
+    @staticmethod
+    def _count_down(so_far: dict[str, int]) -> dict[str, int]:
+        """No answer at all (plan spent, rate limit, timeout) is the service's trouble, not
+        this mail's: counted apart, with a far higher limit."""
+        return {**so_far, "down_attempts": so_far["down_attempts"] + 1} if health.unavailable() else so_far
 
     def _style_block(self, message_id: int, recipient: str) -> str:
         """Learned style notes for this recipient, framed as data ("" when learning is off)."""
@@ -376,8 +386,9 @@ class AgentGraph:
             )
             recipient = self._bind_recipient(msg, thread_id) or (msg["from_addr"] or "")
             so_far = self._attempts(message_id)
-            attempts = so_far["classify_attempts"] + 1
-            if attempts >= MAX_CLASSIFY_ATTEMPTS:
+            so_far = self._count_down(so_far)
+            attempts = so_far["classify_attempts"] + (0 if health.unavailable() else 1)
+            if attempts >= MAX_CLASSIFY_ATTEMPTS or so_far["down_attempts"] >= MAX_DOWN_ATTEMPTS:
                 log.error(
                     "Classification failed %d times for message %s — leaving it for a human.",
                     attempts, message_id,
@@ -458,6 +469,9 @@ class AgentGraph:
                 site_id=site_id,
                 site_rule=self.settings.site_guidance(site_id),
                 style_block=style_block,
+                # the heavy-lift endpoint is another machine: the same rule as a hosted model
+                heavy=not getattr(self.bridge, "heavy_leaves_machine", False)
+                or hosted_may_read(self.settings, screening_status),
             )
             body = model_text = (proposed.body or "").strip()
             if body:
@@ -474,8 +488,9 @@ class AgentGraph:
             # Model produced no usable body — defer for the human rather than
             # enqueue an empty PENDING draft.
             so_far = self._attempts(message_id)
-            attempts = so_far["draft_attempts"] + 1
-            if attempts >= MAX_DRAFT_ATTEMPTS:
+            so_far = self._count_down(so_far)
+            attempts = so_far["draft_attempts"] + (0 if health.unavailable() else 1)
+            if attempts >= MAX_DRAFT_ATTEMPTS or so_far["down_attempts"] >= MAX_DOWN_ATTEMPTS:
                 log.error("No usable draft after %d tries for message %s — leaving it for a human.",
                           attempts, message_id)
                 self._retire_deferred(message_id, "draft_failed_repeatedly")

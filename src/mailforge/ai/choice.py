@@ -124,6 +124,23 @@ def key_source(typed: str) -> KeyFor:
     return key_for
 
 
+def key_for_other_host(settings: Any, ai: AiSettings) -> str:
+    """The host of the chosen service when the stored key was saved for another one ("" = the
+    same, or none was chosen before). A key goes to its own service only."""
+    from urllib.parse import urlsplit
+
+    from .registry import hosted_preset
+
+    def base(a: AiSettings) -> str:
+        url = hosted_preset(a)[0] if ai.backend == "hosted" else a.platform.base_url
+        return (urlsplit(url.strip()).hostname or "").lower()
+
+    if ai.backend not in REMOTE_LEVELS:
+        return ""
+    before, now = base(effective_ai(settings)), base(ai)
+    return now if before and before != now else ""
+
+
 def backend_for(ai: AiSettings, typed_key: str = "") -> Any:
     """The backend the candidate would use (for Test and the disclosure text)."""
     return build_backend(ai.backend, ai, key_source(typed_key))

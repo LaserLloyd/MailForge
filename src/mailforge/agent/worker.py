@@ -74,6 +74,7 @@ async def draft_reply(
     site_id: str = "",
     site_rule: str | None = None,
     style_block: str = "",
+    heavy: bool = True,
 ) -> ProposedDraft:
     """Draft a reply body. ``style_block`` = the owner's learned style notes and own earlier
     replies (already framed as data, see ``drafting.notes.prompt_block``); empty when learning is off.
@@ -98,7 +99,7 @@ async def draft_reply(
         [{"role": "system", "content": system}, {"role": "user", "content": user}],
         schema,
         schema_name="proposed_draft",
-        heavy=True,
+        heavy=heavy,
     )
     return coerce(raw, ProposedDraft)
 

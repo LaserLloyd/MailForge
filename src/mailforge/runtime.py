@@ -23,6 +23,7 @@ import queue
 import threading
 
 from .agent.graph import AgentGraph
+from .ai import health
 from .audit.monitor import AnomalyMonitor
 from .config import load_settings
 from .db.store import open_store
@@ -31,6 +32,7 @@ from .security.logging_filter import install_redaction
 
 log = logging.getLogger(__name__)
 DEFERRED_RETRY_INTERVAL_S = 60
+HOSTED_RETRY_S = 600
 #: How long one wait for new mail lasts. A thread blocked in ``Queue.get`` for good
 #: would keep a stopping service from ending.
 QUEUE_WAIT_S = 1.0
@@ -217,11 +219,18 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
             # event loop or the UI freezes every minute while LM Studio is down.
             if bridge is None or not await asyncio.to_thread(bridge.is_up):
                 return
+            # A hosted service that just failed gets ten minutes, not a call a minute.
+            if bridge.use_cloud and health.failed_within(HOSTED_RETRY_S):
+                return
+            failed = 0
             for d in store.deferred_drafts():
                 try:
                     await graph.process_message(d["message_id"])
                 except Exception as e:
                     log.error("Resume of deferred draft %s failed: %s", d["id"], e)
+                failed = failed + 1 if health.failed_within(HOSTED_RETRY_S) else 0
+                if bridge.use_cloud and failed >= 3:
+                    return  # it is the service, not one mail
 
     async def _deferred_resumer() -> None:
         while not stop_event.is_set():

@@ -98,6 +98,46 @@ def test_the_confirm_ticks_other_threads_only_when_it_compared_them():
     assert "other_threads" not in rows(False) and "other_threads" in rows(True)
 
 
+def test_a_send_cut_off_by_a_stop_is_never_reported_or_recorded_as_sent(store):
+    persisted = []
+
+    async def stopping():
+        return None  # what the UI's thread helper answers while the app stops
+
+    res = asyncio.run(presend.run_send(stopping, persist=persisted.append, on_failed=persisted.append, store=store))
+    assert not res.sent and res.unknown and persisted == []
+
+
+def test_a_new_reply_to_the_same_mail_still_warns_about_the_cut_off_one(store):
+    did = _reply(store)
+    store.conn.execute(
+        "INSERT INTO sent_messages(draft_id,site_id,origin,from_addr,to_addrs,outcome,created_at) "
+        "VALUES(?,'main','ui_draft',?,'bob@example.test','UNKNOWN','2026-12-01T00:00:00+00:00')", (did, ME))
+    store.update_draft_state(did, "REJECTED", expect_states=None)
+    mid = store.get_draft(did)["message_id"]
+    again = store.create_draft(mid, "t", "bob@example.test", "Re: Q", "Second.", "PENDING")
+    other = store.create_manual_draft(ME, "bob@example.test", "s", "text")
+    assert store.send_outcome_unknown(again) and not store.send_outcome_unknown(other)
+    store.conn.execute(
+        "INSERT INTO sent_messages(draft_id,site_id,origin,from_addr,to_addrs,outcome,created_at) "
+        "VALUES(?,'main','ui_draft',?,'bob@example.test','SENT','2026-12-02T00:00:00+00:00')", (again, ME))
+    third = store.create_draft(mid, "t", "bob@example.test", "Re: Q", "Third.", "PENDING")
+    assert not store.send_outcome_unknown(third)  # answered since: no warning for ever
+
+
+def test_a_saved_draft_that_was_delivered_leaves_the_saved_drafts(store, sink):
+    did = _send(store, send_settings(sink.port), "bob@example.test")
+    assert store.get_draft(did)["state"] == "DRAFT"  # the crash came before it was marked
+    _hour_ago(store)
+    assert store.release_interrupted_sends() == [] and store.get_draft(did)["state"] == "SENT"
+
+
+def test_an_encoded_word_is_not_an_address():
+    assert presend.wire_recipients("bob@example.test") == "bob@example.test"
+    with pytest.raises(PermissionError):
+        presend.wire_recipients("=?utf-8?q?eve?=@example.test")
+
+
 # ------------------------------------------------------------------ keys
 class _Provider:
     """A hosted service or a local server. ``open_list``: /models answers for any key."""
@@ -180,6 +220,16 @@ def test_a_local_server_that_checks_no_key_never_vouches_for_one(key_store, sett
     assert {m for m, _b in net.seen} == {"GET"}  # no model is loaded for a test
 
 
+def test_a_saved_key_is_never_tried_on_another_service(settings):
+    from mailforge.ai import choice
+
+    settings.ai = _hosted()
+    same, other = _hosted(), _hosted()
+    same.hosted.model, other.hosted.base_url = "another", "https://api.elsewhere.example/v1"
+    assert choice.key_for_other_host(settings, same) == ""
+    assert choice.key_for_other_host(settings, other) == "api.elsewhere.example"
+
+
 # ------------------------------------------------------------------ what a model may read
 @pytest.fixture
 def model(monkeypatch):
@@ -221,6 +271,67 @@ def test_a_hosted_model_reads_only_what_was_switched_on(store, model, status, sw
     assert ("canary-mail" in model.all_text()) is read
 
 
+@pytest.mark.parametrize("backend, route, status, switch, read", [
+    ("none", "local", "CONTENT", True, False), ("local", "local", "UNSCREENED", False, True),
+    ("hosted", "api", "UNSCREENED", False, False), ("hosted", "api", "CONTENT", False, True),
+    ("hosted", "api", "UNSCREENED", True, True)])
+def test_model_tags_follow_the_same_rule(store, model, backend, route, status, switch, read):
+    from mailforge.triage import model_tagger
+
+    s = model_settings()
+    s.tagging.model_enabled, s.tagging.model_route, s.ai.backend = True, route, backend
+    s.ai.features.hosted_unscreened = switch
+    mid = _put(store, text="canary-mail", screening_status=status)
+    store.conn.execute("INSERT OR REPLACE INTO tag_queue(message_id,status,attempts,updated_at) "
+                       "VALUES(?,'pending',0,'2026-12-01')", (mid,))
+    asked = []
+
+    async def post(messages, _schema):
+        asked.append(str(messages))
+        return {}
+
+    asyncio.run(model_tagger.run_batch(store, s, post=post))
+    assert ("canary-mail" in "".join(asked)) is read
+    if not read:  # still waiting, should he switch it on
+        assert store.conn.execute("SELECT status FROM tag_queue").fetchone()[0] == "pending"
+
+
+def test_another_machine_for_heavy_work_is_treated_like_a_hosted_model(store, model):
+    s = model_settings()
+    s.ai.features.auto_drafts = True
+    bridge = LMStudioBridge.from_settings(s)
+    bridge.heavy_base_url, bridge.heavy_model = "https://heavy.example/v1", "big"
+    assert bridge.heavy_leaves_machine
+    asyncio.run(AgentGraph(store, s, bridge).process_message(_put(store, screening_status="UNSCREENED")))
+    assert all(r["model"] != "big" for r in model.requests)
+    asyncio.run(AgentGraph(store, s, bridge).process_message(_put(store, 2, screening_status="CONTENT")))
+    assert any(r["model"] == "big" for r in model.requests)
+
+
+def test_an_outage_of_the_service_does_not_give_up_on_the_mail(store, monkeypatch):
+    from mailforge.agent import graph as G
+    from mailforge.ai import health
+
+    s, mid = model_settings(), _put(store)
+    bridge = SimpleNamespace(is_up=lambda: True, use_cloud=True)
+
+    async def nothing(*_a, **_k):
+        health.note_failure("hosted")
+        return {}
+
+    bridge.chat_structured = nothing
+    g = AgentGraph(store, s, bridge)
+    try:
+        for _ in range(G.MAX_CLASSIFY_ATTEMPTS + 5):
+            asyncio.run(g.process_message(mid))
+        assert store.latest_draft_for_message(mid)["state"] == "DEFERRED_NO_LLM"
+        monkeypatch.setattr(G, "MAX_DOWN_ATTEMPTS", 3)
+        asyncio.run(g.process_message(mid))
+        assert store.latest_draft_for_message(mid)["state"] == "REJECTED"  # not for ever either
+    finally:
+        health.reset()
+
+
 def test_held_mail_reaches_no_model_until_switched_on_even_with_an_old_config(store, model):
     old = TranslationSettings.model_validate({"enabled": True, "include_held": True})  # 0.11 wrote its default out
     assert old.held_mail is False
@@ -256,6 +367,45 @@ def test_agent_notes_have_a_daily_limit(tmp_path):
 def _mail(n, frm, subject, body, extra=b""):
     return (f"From: {frm}\r\nTo: {ME}\r\nMessage-ID: <{n}@x.test>\r\nSubject: {subject}\r\n").encode() + extra \
         + b"\r\n" + body + b"\r\n"
+
+
+def test_a_busy_store_never_costs_an_unreadable_mail(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(imap_listener, "data_dir", lambda: tmp_path)
+    with open_store(tmp_path / "m.db") as st:
+        server = FakeServer()
+        server.next_uid["INBOX"] = 1
+        server.add("INBOX", _mail(1, "a@x.example", "Broken", b"x"))
+        listener = IMAPListener(IMAPAccount(name="a", host="h", username=ME, auth_method="password"),
+                                st, lambda _m: None)
+        box = server.mailbox()
+        box.folder.set("INBOX")
+
+        def crash(*_a, **_k):
+            raise ValueError("parser")
+
+        monkeypatch.setattr(listener, "_ingest_one", crash)
+        real, busy = st.insert_message, [1, 1]
+
+        def insert(**kw):
+            if busy:
+                busy.pop()
+                raise sqlite3.OperationalError("database is locked")
+            return real(**kw)
+
+        monkeypatch.setattr(st, "insert_message", insert)
+        for n in range(6):
+            listener._ingest_missing(box, "INBOX", initial=n == 0)
+        assert [r["subject"] for r in st.conn.execute("SELECT subject FROM messages")] == ["Broken"]
+
+
+def test_a_reused_message_id_does_not_take_over_the_stored_mail(store):
+    _reply(store)
+    acc, first = store.conn.execute("SELECT account_id, id FROM messages").fetchone()
+    # the folder was renumbered; 51 is the stored mail, 90 a later one with the same id
+    assert store.renumber_folder(acc, "INBOX", {51: "<q@example.test>", 90: "<q@example.test>"}) == {51}
+    assert store.get_message(first)["uid"] == 51
 
 
 def test_only_form_mail_is_private_when_ordinary_mail_comes_with_it(tmp_path, monkeypatch):

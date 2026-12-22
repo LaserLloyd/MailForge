@@ -27,6 +27,7 @@ import copy
 import logging
 import re
 from dataclasses import dataclass, field
+from email.message import EmailMessage
 from email.utils import getaddresses
 from typing import Any, Awaitable, Callable, Iterable
 
@@ -117,7 +118,14 @@ def split_recipients(value: str) -> list[str]:
 def _plain(addr: str) -> bool:
     """True when a mail program reads ``addr`` as exactly this one address, and a person
     can see all of it (no invisible or direction-changing character in it)."""
-    return addr.isprintable() and strip_format_chars(addr) == addr and bool(_ADDRESS.match(addr)) and [a for _n, a in getaddresses([addr])] == [addr]
+    if not addr.isprintable() or strip_format_chars(addr) != addr or not _ADDRESS.match(addr):
+        return False
+    try:  # as the outgoing message will hold it: an encoded word would be decoded there
+        built = EmailMessage()
+        built["To"] = addr
+        return [a.addr_spec for a in built["To"].addresses] == [addr] == [a for _n, a in getaddresses([addr])]
+    except Exception:  # noqa: BLE001 - the email package cannot write it: not an address
+        return False
 
 
 def wire_recipients(value: str) -> str:
@@ -483,7 +491,7 @@ def _earlier_attempt_checks(store: Any, draft_id: int | None) -> list[Check]:
             "earlier_attempt",
             "This hasn't been sent already",
             False,
-            "An earlier try to send this was cut off, and MailForge can't tell if it went out. "
+            "An earlier try to send this, or another reply to the same mail, was cut off, and MailForge can't tell if it went out. "
             "Look in your Sent folder first, or it may arrive twice.",
         )
     ]
@@ -617,11 +625,17 @@ async def run_send(
 ) -> SendResult:
     """Transmit, then do the bookkeeping. Only ``transmit`` is allowed to fail.
 
-    ``transmit`` returns the outbox record id (or None). Everything after it
-    returns is best effort and reported, never raised.
+    ``transmit`` returns the outbox record id. Everything after it returns is best
+    effort and reported, never raised. No id is not a delivery: the UI's thread helper
+    answers None when MailForge is stopping, with the send still running or never begun.
     """
     try:
         record_id = await transmit()
+        if not isinstance(record_id, int):
+            log.warning("a send was cut off because MailForge is stopping; its outbox record says how it ended")
+            return SendResult("failed", unknown=True, error=(
+                "MailForge is stopping, so it can't say whether this went out. After the restart, look "
+                "under Sent before you send it again. The draft is kept."))
     except Exception as e:  # noqa: BLE001
         log.warning("send failed: %s", e)
         if on_failed is not None:
@@ -630,7 +644,7 @@ async def run_send(
             except Exception:  # noqa: BLE001
                 log.exception("could not record the send failure")
         return SendResult("failed", error=str(e), unknown=isinstance(e, SendUnknown))
-    result = SendResult("sent", record_id=record_id if isinstance(record_id, int) else None)
+    result = SendResult("sent", record_id=record_id)
     if persist is not None:
         try:
             persist(record_id)
