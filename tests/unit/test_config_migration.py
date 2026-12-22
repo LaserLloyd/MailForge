@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tomllib
 from datetime import date
 from pathlib import Path
@@ -55,12 +56,13 @@ def test_config_migration_llm_to_ai(tmp_path, shape, monkeypatch):
     assert rc == 0
     # .bak first, byte-identical, private
     bak = tmp_path / "config.toml.bak-ai-20261207"
-    assert bak.read_bytes() == original and (bak.stat().st_mode & 0o777) == 0o600
+    assert bak.read_bytes() == original
     new = cfg.read_text(encoding="utf-8")
     after = tomllib.loads(new)
-    assert (cfg.stat().st_mode & 0o777) == 0o600
+    if os.name == "posix":  # Windows has no such mode bits
+        assert (cfg.stat().st_mode & 0o777) == (bak.stat().st_mode & 0o777) == 0o600
     # [security] byte-identical, text and data
-    assert cm.security_text(new) == cm.security_text(original.decode()) != ""
+    assert cm.security_text(new) == cm.security_text(original.decode().replace("\r\n", "\n")) != ""
     assert after["security"] == before["security"]
     # nothing else moved: the old text is a prefix except the rename and the dead keys
     for table in ("imap_accounts", "smtp", "llm", "tagging", "translation", "compose", "category_rules", "ui", "sites"):
@@ -132,11 +134,11 @@ def test_backup_is_written_before_the_config(tmp_path, monkeypatch):
     real = Settings._write_text
     calls: list[str] = []
 
-    def spy(target, text):
+    def spy(target, text, **kw):
         calls.append(Path(target).name)
         if Path(target).name == "config.toml":
             raise OSError("disk full")
-        return real(target, text)
+        return real(target, text, **kw)
 
     monkeypatch.setattr(Settings, "_write_text", staticmethod(spy))
     rc, out = migrate(cfg)  # a failed write ends cleanly: no traceback, the backup is named
@@ -144,7 +146,7 @@ def test_backup_is_written_before_the_config(tmp_path, monkeypatch):
     assert calls[0].startswith("config.toml.bak-ai-") and cfg.read_bytes() == original
     assert (tmp_path / calls[0]).read_bytes() == original
     # a failed backup leaves the config alone and says so
-    def fail_backup(target, text):
+    def fail_backup(target, text, **kw):
         raise OSError("read-only")
 
     monkeypatch.setattr(Settings, "_write_text", staticmethod(fail_backup))
@@ -252,8 +254,8 @@ def test_file_changed_since_the_plan_aborts(tmp_path, monkeypatch):
     cfg = setup(tmp_path, "config_live_hosted.toml")
     real = Settings._write_text
 
-    def edit_during_backup(target, text):
-        r = real(target, text)
+    def edit_during_backup(target, text, **kw):
+        r = real(target, text, **kw)
         if ".bak-ai-" in Path(target).name:
             cfg.write_text(cfg.read_text(encoding="utf-8") + "\n# edited meanwhile\n", encoding="utf-8")
         return r
@@ -308,9 +310,9 @@ def test_directory_is_synced_after_backup_and_after_replace(tmp_path, monkeypatc
     events: list[str] = []
     real = Settings._write_text
 
-    def spy(target, text):
+    def spy(target, text, **kw):
         events.append("write:" + ("bak" if ".bak-ai-" in Path(target).name else "config"))
-        return real(target, text)
+        return real(target, text, **kw)
 
     monkeypatch.setattr(Settings, "_write_text", staticmethod(spy))
     monkeypatch.setattr(cm, "_fsync_dir", lambda d: events.append("sync"))

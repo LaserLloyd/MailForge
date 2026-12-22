@@ -382,7 +382,7 @@ def _restore_config(path, prior: bytes | None) -> None:
         else:
             from .config import Settings as _S
 
-            _S._write_text(path, prior.decode("utf-8"))
+            _S._write_text(path, prior.decode("utf-8"), newline="")
     except Exception as e:  # noqa: BLE001
         log.warning("Could not restore the settings file: %s", e)
 

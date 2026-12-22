@@ -834,7 +834,7 @@ class Settings(BaseSettings):
         return self._write_text(path or config_file(), self.to_toml())
 
     @staticmethod
-    def _write_text(target: Path, text: str) -> Path:
+    def _write_text(target: Path, text: str, newline: str | None = None) -> Path:
         import os
         import stat
 
@@ -843,7 +843,7 @@ class Settings(BaseSettings):
         temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
         try:
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as stream:
                 stream.write(text)
                 stream.flush()
                 os.fsync(stream.fileno())

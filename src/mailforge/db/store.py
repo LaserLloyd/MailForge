@@ -14,7 +14,7 @@ import re
 import sqlite3
 import threading
 import stat
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -1584,6 +1584,20 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         )
         self.conn.commit()
 
+    #: No send takes this long: every step of it has a timeout.
+    INTERRUPTED_SEND_S = 600
+
+    def release_interrupted_sends(self) -> list[int]:
+        """Drafts left APPROVED because MailForge stopped in the middle of their send.
+        Back to PENDING, never sent from here; when the mail may have gone out, its
+        ``UNKNOWN`` send record makes the next Send ask first. Goes by age, so a send
+        that another process is running right now is never touched."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=self.INTERRUPTED_SEND_S)).isoformat()
+        ids = [int(r["id"]) for r in self.conn.execute(
+            "SELECT id FROM drafts WHERE state='APPROVED' AND updated_at<? ORDER BY id", (cutoff,))]
+        return [i for i in ids if self.update_draft_state(
+            i, "PENDING", expect_states=["APPROVED"], approved_by=None, approved_at=None)]
+
     def send_outcome_unknown(self, draft_id: int) -> bool:
         """True when a transmission of this draft was started and nobody knows how it ended."""
         return self.conn.execute(
@@ -1862,14 +1876,17 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         placeholders = ",".join("?" for _ in ids)
         if trashed:
             # trashed_at starts the retention clock (security.trash_retention_days);
-            # COALESCE so re-deleting an already-deleted message does not restart it.
+            # Re-deleting an already-deleted message does not restart it, but a date
+            # left from an earlier stay in Trash never counts.
             sql = (
-                "UPDATE messages SET trashed=1,archived=0,trashed_at=COALESCE(trashed_at,?),"
+                "UPDATE messages SET trashed=1,archived=0,"
+                "trashed_at=CASE WHEN trashed=1 THEN COALESCE(trashed_at,?) ELSE ? END,"
                 "trashed_by=CASE WHEN trashed=1 THEN COALESCE(trashed_by,?) ELSE ? END,"
                 f"triage_state='done' WHERE id IN ({placeholders})"
             )
             who = str(actor or "user")[:80]
-            params: tuple[Any, ...] = (_now(), who, who, *ids)
+            now = _now()
+            params: tuple[Any, ...] = (now, now, who, who, *ids)
         else:
             sql = (
                 "UPDATE messages SET trashed=0,trashed_at=NULL,trashed_by=NULL,"

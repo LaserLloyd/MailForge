@@ -22,7 +22,8 @@ def safe_markdown(
 
 # ``[label](url)`` / ``![alt](url)`` as stored by the HTML converter. The address may
 # hold spaces (a sloppy href) and an optional "title"; it ends at the first ")".
-_MD_LINK = re.compile(r"!?\[([^\]\n]*)\]\(([^)\n]*)\)")
+# The lengths are bounded: a body of nothing but "[" would otherwise cost n*n steps.
+_MD_LINK = re.compile(r"!?\[([^\]\n]{0,500})\]\(([^)\n]{0,4000})\)")
 _TITLE = re.compile(r"\s+\"[^\"]*\"\s*$")
 
 

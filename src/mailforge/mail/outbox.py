@@ -82,8 +82,13 @@ def transmit_and_record(
                 authorization_id=authorization_id,
             )
         )
-    except Exception:  # noqa: BLE001 - logging must never block a send
-        log.exception("could not open outbox record; sending anyway")
+    except Exception as e:
+        # Without the row a crash during the send would leave no trace of it.
+        log.exception("could not open the outbox record; nothing was sent")
+        raise RuntimeError(
+            f"Nothing was sent: the send could not be recorded first ({e.__class__.__name__}). "
+            "Check that the disk is not full, then try again."
+        ) from e
 
     try:
         result = smtp_sender.send_email(

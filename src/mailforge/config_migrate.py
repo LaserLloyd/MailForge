@@ -329,7 +329,7 @@ def run_migrate(
         return 1
     bak = backup_path(config, today)
     try:
-        Settings._write_text(bak, text)  # 0600, atomic
+        Settings._write_text(bak, text, newline="")  # 0600, atomic
         if bak.read_bytes() != raw:
             raise OSError("the backup does not match the original")
         _fsync_dir(bak.parent)
@@ -341,7 +341,7 @@ def run_migrate(
              f"the config was NOT changed. The backup is {bak}. Run migrate again.")
         return 1
     try:
-        Settings._write_text(config, plan.new_text)
+        Settings._write_text(config, plan.new_text, newline="")
         _fsync_dir(config.parent)
     except OSError as exc:
         echo(f"Could not write the config ({exc}); the config was NOT changed. The backup is {bak}.")

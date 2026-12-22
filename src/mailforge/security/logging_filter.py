@@ -62,11 +62,14 @@ class RedactionFilter(logging.Filter):
                     record.args = tuple(
                         redact(a) if isinstance(a, str) else a for a in record.args
                     )
+            if record.exc_info:  # the formatter would add the traceback as it is
+                record.exc_text = redact(logging.Formatter().formatException(record.exc_info))
         except Exception:
             # Never let redaction failure suppress (or crash) logging; on error
             # drop args to a safe placeholder rather than risk a leak.
             record.args = None
             record.msg = "<REDACTION_ERROR: message suppressed>"
+            record.exc_info = record.exc_text = None
         return True
 
 

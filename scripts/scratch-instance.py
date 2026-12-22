@@ -78,9 +78,29 @@ def _state(home: Path) -> dict:
         return {}
 
 
-def _alive(pid: int | None) -> bool:
+def _hold_lock(home: Path):
+    """Windows: lock ``<home>/instance.lock`` until this process ends, or None when
+    another process holds it. (A PID alone may belong to something else by now.)"""
+    import msvcrt
+
+    try:
+        fh = open(home / "instance.lock", "a+b")
+    except OSError:
+        return None if (home / "instance.lock").exists() else False
+    try:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+def _alive(pid: int | None, home: Path) -> bool:
     if not pid:
         return False
+    if os.name == "nt":  # no /proc: the running instance holds a lock on this file
+        return _hold_lock(home) is None
     try:
         cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
@@ -210,6 +230,7 @@ def cmd_run(args) -> int:
     for sub in (("tls",) if args.keep else ("config", "data", "tls")):
         shutil.rmtree(home / sub, ignore_errors=True)
     (home / MARKER).write_text("scratch home; safe to delete\n", encoding="utf-8")
+    lock = _hold_lock(home) if os.name == "nt" else None  # noqa: F841 - held until exit
     os.environ["MAILFORGE_HOME"] = str(home)  # before mailforge is imported
     os.environ["MAILFORGE_NO_LISTENERS"] = "0"
     if args.allowed_host:  # extra Host names the UI answers (a reverse-proxy shape)
@@ -388,7 +409,7 @@ def _summary(info: dict) -> str:
 def cmd_start(args) -> int:
     home = _home(args.home)
     st = _state(home)
-    if _alive(st.get("pid")):
+    if _alive(st.get("pid"), home):
         print(f"already running (pid {st['pid']}); stop it first", file=sys.stderr)
         return 1
     if home.exists() and not _may_wipe(home):
@@ -445,12 +466,12 @@ def cmd_stop(args) -> int:
     home = _home(args.home)
     st = _state(home)
     pid = st.get("pid")
-    if not _alive(pid):
+    if not _alive(pid, home):
         print("not running")
         return 0
     os.kill(pid, signal.SIGTERM)
     for _ in range(100):
-        if not _alive(pid):
+        if not _alive(pid, home):
             print("stopped")
             return 0
         time.sleep(0.1)
@@ -470,8 +491,9 @@ def cmd_url(args) -> int:
 
 
 def cmd_status(args) -> int:
-    st = _state(_home(args.home))
-    print(json.dumps({**st, "running": _alive(st.get("pid"))}, indent=2) if st else "none")
+    home = _home(args.home)
+    st = _state(home)
+    print(json.dumps({**st, "running": _alive(st.get("pid"), home)}, indent=2) if st else "none")
     return 0
 
 

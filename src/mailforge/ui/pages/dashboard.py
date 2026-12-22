@@ -421,7 +421,7 @@ def refresh(store: object, settings: object) -> None:
                 ui.icon("pending_actions", size="18px").style("color: var(--text-link)")
                 ui.label("Needs your action").style("font-size: 16px; font-weight: 800")
                 ui.space()
-                ui.link("Open AI Review", "/drafts").style("font-size: 12px")
+                ui.link("Open drafts", "/drafts").style("font-size: 12px")
             action_rows = list(snapshot.get("actionable_drafts", []))
             q_rows = list(snapshot.get("quarantined_messages", []))
             review_rows = list(snapshot.get("questionable_messages", []))

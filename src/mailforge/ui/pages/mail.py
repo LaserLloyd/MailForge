@@ -25,6 +25,14 @@ from ...signatures import append_signature, signature_for
 
 log = logging.getLogger(__name__)
 
+#: The editor opens under the mail, often below the visible part: without this, pressing
+#: Reply looks as if nothing happened.
+_GO_TO_EDITOR = (
+    "(function(){var e=document.querySelector('[data-testid=reader-editor]');if(!e)return;"
+    "e.scrollIntoView({block:'start'});var t=e.querySelector('textarea:not([readonly])');"
+    "if(t){t.focus();t.setSelectionRange(0,0);}})();"
+)
+
 _VIEW_LABELS: dict[str, str] = {
     "now": "Today",
     "new": "New",
@@ -1054,6 +1062,9 @@ def _message_reader(
             )
 
     if editable_draft:
+        ui.timer(0.3, lambda: ui.run_javascript(
+            "if (sessionStorage.getItem('mf-go-to-editor')) {"
+            f"sessionStorage.removeItem('mf-go-to-editor'); {_GO_TO_EDITOR}}}"), once=True)
         agent = presend.agent_label(presend.draft_author(working))
         mine = (not agent) or bool(_value(working, "human_opened_at", None))
         if open_draft or mine:
@@ -1085,6 +1096,7 @@ def _message_reader(
     def _reply() -> None:
         if editable_draft:
             _show_editor()
+            ui.run_javascript(_GO_TO_EDITOR)
             return
         try:
             did = start_reply_draft(store, settings, msg)
@@ -1095,6 +1107,7 @@ def _message_reader(
         if did is None:
             ui.notify("This mail cannot be replied to from here.", type="warning")
             return
+        ui.run_javascript("sessionStorage.setItem('mf-go-to-editor', '1')")
         ui.navigate.to(self_url)
 
     if hooks is not None and not (quarantined or screening_withheld):
@@ -2718,12 +2731,13 @@ def _translation_card(
     Markdown/HTML, so nothing in it is clickable. See ``mailforge.translate``
     for why this is safe for held mail and never runs on quarantined mail.
     """
-    from ...translate import looks_non_english, may_translate, translate_message
+    from ...translate import leaves_machine, looks_non_english, may_translate, translate_message
 
     message_id = int(_value(msg, "id"))
     subject = str(_value(msg, "subject", "") or "")
     body = str(_value(msg, "sanitized_text", "") or "")
-    if not may_translate(msg, settings, on_request=True):
+    if not may_translate(msg, settings, on_request=True,
+                         remote=leaves_machine(bridge, settings)):
         return None
     busy = {"on": False}
 

@@ -30,6 +30,8 @@ _TAGS = {
     "tr",
     "ul",
 }
+#: Above this, bare addresses are not made clickable: the finder is quadratic.
+MAX_LINKIFY_CHARS = 20_000
 _ATTRS = {"a": ["href", "title", "rel"]}
 
 
@@ -53,7 +55,7 @@ def markdown_to_safe_html(text: str, *, allow_links: bool = True) -> str:
         protocols={"http", "https", "mailto"},
         strip=True,
     )
-    if not allow_links:
+    if not allow_links or len(cleaned) > MAX_LINKIFY_CHARS:
         return cleaned
     return bleach.linkify(
         cleaned,

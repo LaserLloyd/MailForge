@@ -44,6 +44,16 @@ _INVISIBLE_RANGES = (
     (0x2066, 0x2069),    # bidi isolates
     (0xE0000, 0xE007F),  # Unicode tag characters (tag-smuggling)
     (0xE0100, 0xE01EF),  # variation selectors supplement
+    (0x00AD, 0x00AD),    # soft hyphen
+    (0x034F, 0x034F),    # combining grapheme joiner
+    (0x061C, 0x061C),    # Arabic letter mark
+    (0x115F, 0x1160),    # Hangul fillers
+    (0x180B, 0x180F),    # Mongolian selectors
+    (0x200E, 0x200F),    # direction marks
+    (0x2061, 0x2064),    # invisible operators
+    (0x206A, 0x206F),    # deprecated format controls
+    (0x3164, 0x3164),    # Hangul filler
+    (0xFE00, 0xFE0F),    # variation selectors
 )
 
 

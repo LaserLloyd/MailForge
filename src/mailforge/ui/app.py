@@ -113,6 +113,26 @@ def _random_high_port() -> int:
         return int(s.getsockname()[1])
 
 
+def port_problem(host: str, port: int) -> str:
+    """Why the UI cannot listen there ("" = it can). Asked before anything else starts:
+    the web server itself only says so after the service has announced that it is up."""
+    import errno
+    import os
+    import socket
+
+    with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as s:
+        if os.name == "posix":  # a port just closed by a restart is free, as for the server
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, port))
+        except OSError as e:
+            if e.errno == errno.EADDRINUSE:
+                return (f"port {port} is already in use, most likely by a MailForge that is already running "
+                        "(see 'mailforge health'). To use another port, set MAILFORGE_UI_PORT.")
+            return f"it cannot listen on {host}:{port} ({e.strerror or e.__class__.__name__})"
+    return ""
+
+
 def persistent_port() -> int:
     """Return the UI port: ``MAILFORGE_UI_PORT`` if set, else ``[ui] port`` from
     config.toml if set, else the persisted random one (generated + stored on first run)."""

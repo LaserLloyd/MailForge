@@ -125,6 +125,13 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         raise SystemExit(f"MailForge will not start: {e}") from None
 
     prepare_private_state(start_ui)
+    if start_ui:
+        from .ui.app import persistent_port, port_problem, ui_host
+
+        problem = port_problem(ui_host(), int(ui_port) if ui_port is not None else persistent_port())
+        if problem:
+            log.error("MailForge will not start: %s", problem)
+            raise SystemExit(f"MailForge will not start: {problem}")
 
     # Lockout recovery: a RESET_LOGIN file in the data dir is read ONCE, here, before
     # any credential is touched, and deleted (see recovery.consume_reset_sentinel).
@@ -221,6 +228,13 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
             await asyncio.sleep(DEFERRED_RETRY_INTERVAL_S)
             if stop_event.is_set():
                 return
+            try:
+                interrupted = store.release_interrupted_sends()
+                if interrupted:
+                    log.warning("%d draft(s) were being sent when MailForge stopped; they wait for "
+                                "you again and nothing was resent", len(interrupted))
+            except Exception:  # noqa: BLE001
+                log.exception("Could not release drafts whose send was interrupted")
             try:
                 await _resume_deferred()
             except Exception:  # noqa: BLE001 — one bad pass must not end the task

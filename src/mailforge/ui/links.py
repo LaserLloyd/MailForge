@@ -38,7 +38,8 @@ class LinkInfo:
 
 def _host_of(target: str) -> tuple[str, str]:
     try:
-        parts = urlsplit(target.strip())
+        # Browsers read a backslash as a slash: https://evil\\@good/ goes to evil.
+        parts = urlsplit(target.strip().replace("\\", "/"))
         scheme = (parts.scheme or "").lower()
         if scheme == "mailto":
             host = parts.path.rsplit("@", 1)[-1].lower() if "@" in parts.path else ""
