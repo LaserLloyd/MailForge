@@ -147,8 +147,9 @@ def remind(store: Any, message_ids: Iterable[int], day: str) -> ActionResult:
     ids = _ids(message_ids)
     if not ids:
         return ActionResult(0, 0, "Nothing selected")
-    action_id = store.record_action("remind", ids, store.snapshot(ids))
-    n = store.set_reminder(ids, when.isoformat())
+    before = store.snapshot(ids)
+    n = store.set_reminder(ids, when.isoformat())  # raises when the mail cannot be put away
+    action_id = store.record_action("remind", ids, before)
     return ActionResult(action_id, n, f"{n} back on {when.strftime('%a')} {when.day} {when.strftime('%b')}")
 
 

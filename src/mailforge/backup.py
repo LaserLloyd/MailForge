@@ -96,7 +96,7 @@ def _copy(src: Path, dest: Path) -> None:
         finally:
             a.close()
         verify(dest)
-        with open(dest, "rb") as fh:
+        with open(dest, "r+b") as fh:  # Windows only syncs a file that is open for writing
             os.fsync(fh.fileno())
     except BaseException as e:
         dest.unlink(missing_ok=True)

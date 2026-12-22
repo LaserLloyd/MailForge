@@ -70,7 +70,7 @@ def test_a_delete_says_when_the_mail_is_not_held(tmp_path):
 def test_no_text_is_built_into_a_quoted_props_string():
     """``props('title="..."')`` is parsed: text in it can add event handlers. Set
     ``element._props[...]`` instead. Fixed keys and numbers are the only exceptions."""
-    fixed = {"key", "mid", "label", "H.frame_sandbox(state[\"links\"])"}
+    fixed = {"key", "mid", "label", "item.sent_id", "H.frame_sandbox(state[\"links\"])"}
     bad = []
     for path in Path(mailforge.__file__).parent.joinpath("ui").rglob("*.py"):
         src = path.read_text(encoding="utf-8")
