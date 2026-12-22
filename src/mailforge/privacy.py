@@ -247,7 +247,7 @@ def _mentions(data: bytes) -> bool:
         return b"\x00@" in low or b"@\x00" in low
     sample = data[:400].replace(b"\x00", b"")
     odd = sum(1 for b in sample if b < 9 or 13 < b < 32)
-    return odd * 10 <= len(sample)
+    return odd * 25 <= len(sample)
 
 
 def _in_bytes(data: bytes, people: set[str]) -> bool:
@@ -570,10 +570,10 @@ def free_own_notes(store: Any, data: Any, agent_id: str) -> Any:
     """Notes in an answer that the asking agent wrote itself go back as written, wherever they
     are listed; notes from before a person became private do not."""
     if isinstance(data, dict):
-        if data.get("author") == agent_id and "title" in data and "created_at" in data:
-            row = store.conn.execute("SELECT title, body, created_at FROM agent_notes WHERE id=?",
-                                     (data.get("id"),)).fetchone()
-            if row is not None and _own_guess(store, f"{row['title']} {row['body']}", row["created_at"]):
+        if {"id", "kind", "title"} <= data.keys():  # a note, in whichever list; its author from the store
+            row = store.conn.execute("SELECT author, title, body, created_at FROM agent_notes WHERE id=? AND title=?",
+                                     (data["id"], data["title"])).fetchone()
+            if row is not None and row["author"] == agent_id and _own_guess(store, f"{row['title']} {row['body']}", row["created_at"]):
                 return as_written(data)
         return {k: free_own_notes(store, v, agent_id) for k, v in data.items()}
     if isinstance(data, list):
