@@ -26,6 +26,9 @@ needing a reply (so ``POST /api/v1/messages/<id>/draft-proposal`` writes a model
 prompt that carries style notes gets a draft that uses a sign-off note and echoes the notes. A model-assisted
 learning request (``learn`` in ``model-requests.jsonl``) is answered with one valid and one injected note.
 
+To see how trouble looks: create ``<home>/stop-imap`` (the fake mail server goes away for good) or
+``<home>/lock-keyring`` (the password store hangs, as after a reboot, until the file is removed).
+
 ``--home DIR`` defaults to /var/tmp/mf-scratch. ``start`` wipes that home first
 (only a directory under /var/tmp, or one this script made, is ever wiped). Add
 ``--keep`` to ``start``/``run`` to reuse an existing scratch home instead: the settings,
@@ -43,6 +46,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -229,6 +233,8 @@ def cmd_run(args) -> int:
             self._d: dict = {}
 
         def get_password(self, service, username):
+            while (home / "lock-keyring").exists():  # a locked desktop keyring: calls hang
+                time.sleep(0.5)
             return self._d.get((service, username))
 
         def set_password(self, service, username, password):
@@ -317,6 +323,12 @@ def cmd_run(args) -> int:
             settings.smtp.port = sink.port
     settings.save()
 
+    def _watch_for_outage() -> None:
+        while not (home / "stop-imap").exists():
+            time.sleep(0.5)
+        imap.stop()
+
+    threading.Thread(target=_watch_for_outage, daemon=True).start()
     info = {
         "pid": os.getpid(), "home": str(home),
         "ui_url": f"http://127.0.0.1:{ui_port}", "ui_port": ui_port,
