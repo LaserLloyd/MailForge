@@ -101,24 +101,24 @@ def test_nothing_stuck_to_the_front_gets_past_the_two_nets(front):
     assert not privacy.holds(f"x{REAL}", [REAL], wide=True)  # another person: xvisitor.trap@
 
 
-@pytest.mark.parametrize("text", ["visitor.trap @ gmail . com", "visitor.trap\u3010at\u3011gmail.com",
-                                  "visitor.trap\u3010@\u3011gmail\u3010dot\u3011com", "visitor.trap\uff08at\uff09gmail.com",
-                                  "visitor.trap@gmail. com"])
+@pytest.mark.parametrize("text", ["visitor.trap @ example . com", "visitor.trap\u3010at\u3011example.com",
+                                  "visitor.trap\u3010@\u3011example\u3010dot\u3011com", "visitor.trap\uff08at\uff09example.com",
+                                  "visitor.trap@example. com"])
 def test_written_out_spellings_of_japanese_and_careful_people(text):
     assert privacy.holds(f"please write to {text} soon", [REAL])
 
 
 @pytest.mark.parametrize("data", [
-    ("a,b\n" * 40_000 + "visitor.trap at gmail.com\n").encode(),
-    b"\x1b$B$3\x1b(Bvisitor.trap@gmail.com\x1b$B$^\x1b(B",
-    b"x " * 150 + "visitor.trap@gmail.com".encode("utf-16-le"),
-    ("a,b\n" * 40_000 + "visitor.trap=40gmail.com\n").encode(),
-    ("a,b\n" * 40_000 + "visitor.trap@\n gmail.com\n").encode(),
+    ("a,b\n" * 40_000 + "visitor.trap at example.com\n").encode(),
+    b"\x1b$B$3\x1b(Bvisitor.trap@example.com\x1b$B$^\x1b(B",
+    b"x " * 150 + "visitor.trap@example.com".encode("utf-16-le"),
+    ("a,b\n" * 40_000 + "visitor.trap=40example.com\n").encode(),
+    ("a,b\n" * 40_000 + "visitor.trap@\n example.com\n").encode(),
     b"%PDF" + bytes(4_100_000),  # too large to vouch for
-    "宛先 visitor.trap＠gmail.com まで".encode(), "宛先 visitor.trap＠gmail.com まで".encode("cp932"),
-    "宛先 visitor.trap【at】gmail.com まで".encode(), "write visitor.trap at gmail.com now".encode("utf-16"),
-    b"write visitor.trap@gmail.comPhone 1", "宛先は visitor.trap＠gmail.com までお願いします".encode("utf-16"),
-    "宛先は visitor.trap＠gmail.com まで".encode("euc_jp"), "宛先は visitor.trap＠gmail.com まで".encode("iso2022_jp"), b"\x89PNG\x00\x01\x02" * 90 + b" visitor.trap@gmail.com ",
+    "宛先 visitor.trap＠example.com まで".encode(), "宛先 visitor.trap＠example.com まで".encode("cp932"),
+    "宛先 visitor.trap【at】example.com まで".encode(), "write visitor.trap at example.com now".encode("utf-16"),
+    b"write visitor.trap@example.comPhone 1", "宛先は visitor.trap＠example.com までお願いします".encode("utf-16"),
+    "宛先は visitor.trap＠example.com まで".encode("euc_jp"), "宛先は visitor.trap＠example.com まで".encode("iso2022_jp"), b"\x89PNG\x00\x01\x02" * 90 + b" visitor.trap@example.com ",
 ], ids=["large csv", "iso-2022-jp", "late utf-16", "large qp", "large folded", "huge",
         "full width", "full width sjis", "brackets", "small utf-16", "glued", "japanese utf-16", "euc-jp", "iso-2022-jp wide", "in a picture"])
 def test_a_file_is_handed_out_only_after_it_was_read(data):
@@ -167,9 +167,9 @@ def test_people_merely_named_in_the_message_are_left_alone_and_a_mistake_can_be_
 
 
 def test_an_owner_whose_name_ends_like_a_visitors_is_never_withheld(monkeypatch):
-    monkeypatch.setattr(privacy, "_owner", {"sam.trap@gmail.com"})
-    assert privacy.mask("to sam.trap@gmail.com", ["trap@gmail.com"]) == "to sam.trap@gmail.com"
-    assert privacy.mask("to jo.trap@gmail.com", ["trap@gmail.com"]) == privacy.WITHHELD
+    monkeypatch.setattr(privacy, "_owner", {"sam.trap@example.com"})
+    assert privacy.mask("to sam.trap@example.com", ["trap@example.com"]) == "to sam.trap@example.com"
+    assert privacy.mask("to jo.trap@example.com", ["trap@example.com"]) == privacy.WITHHELD
 
 
 def test_a_private_person_joining_a_public_thread_does_not_hide_it(world):
@@ -222,7 +222,7 @@ def test_a_form_full_of_addresses_is_quick_and_still_finds_the_visitor(world):
 
 def test_an_international_domain_with_text_after_it():
     assert privacy.holds("宛先 v@b\u00fccher.deまで", ["v@b\u00fccher.de"])
-    assert privacy.holds("v+x@gmail.comPhone", ["v@gmail.com"]) and not privacy.holds("dv@gmail.comPhone", ["v@gmail.com"])
+    assert privacy.holds("v+x@example.comPhone", ["v@example.com"]) and not privacy.holds("dv@example.comPhone", ["v@example.com"])
 
 
 def test_an_owner_on_a_three_label_domain_stays_himself():
