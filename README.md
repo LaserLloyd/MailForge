@@ -28,15 +28,16 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 
 **Additionally:**
 - Mail is screened before any model sees it: cleaned, scored for prompt injection, quarantined when too risky, links inert until you confirm ([How a message flows](docs/how-it-works.md#how-a-message-flows))
-- An inbox that opens on New mail (New / Later / Done), local full-text search, automatic tags for receipts, payments, tax and compliance mail, one-tap actions with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
+- A first screen that says what needs you today (bills by due date, people waiting, reminders, questions of yours nobody answered), then New / Later / Done, local full-text search, automatic tags for receipts, payments, tax and compliance mail, one-tap actions with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
 - One label per mail saying what it needs from you (Reply, Pay, File, FYI, Junk), with a one-line reason
 - Several IMAP mailboxes, a phone-friendly UI you can install as an app, drafts in your own style ([Configuration](docs/configuration.md))
 - Automatic translation of non-English mail, shown under the original
 - Tamper-evident audit log of every model call, approval, send and agent change (`mailforge audit-verify`)
+- Daily checked snapshots of the mail database, and one place that lists every password and key by status
 - Sign-in by PIN or password, with recovery that needs only access to the machine ([Accounts](docs/accounts.md))
 - Runs as a background service or in Docker on Linux, Windows and macOS; demo mode with fictional mail ([Install](docs/install.md), [Commands](docs/commands.md#demo-mode))
 
-Current version: 0.10.0, see the [changelog](CHANGELOG.md).
+Current version: 0.11.0, see the [changelog](CHANGELOG.md).
 
 ## Quick start
 

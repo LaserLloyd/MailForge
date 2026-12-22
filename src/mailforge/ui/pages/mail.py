@@ -1524,7 +1524,13 @@ def render(
             return selection.ids
         return [int(open_state["id"])] if open_state["id"] is not None else []
 
-    def _on_key(e: Any) -> None:
+    async def _escape() -> None:
+        """Esc closes the open mail, unless it was meant for a dialog or a menu."""
+        if not await ui.run_javascript("!!document.querySelector('.q-dialog, .q-menu')"):
+            with workspace:
+                _close()
+
+    def _on_key(e: Any) -> Any:
         # ui.keyboard already ignores keys typed into inputs/textareas.
         if not e.action.keydown or e.modifiers.ctrl or e.modifiers.meta or e.modifiers.alt:
             return
@@ -1546,7 +1552,7 @@ def render(
         elif key == "b" and _targets():
             _pick_reminder(_targets())
         elif key == "Escape" and open_state["id"] is not None:
-            _close()
+            return _escape()
         elif key == "?":
             keys_dialog.open()
         elif key == "a" and open_state["id"] is not None:
@@ -1708,6 +1714,7 @@ def render(
                 elif notice:
                     _announce(notice, action_id)
             _refresh_counts()
+            _retitle_today()
             if open_state["id"] is not None and int(open_state["id"]) in ids:
                 _refresh_reader()
         watch.mark()
@@ -2044,16 +2051,29 @@ def render(
                 if len(rows) < page_size:
                     older.props("disable")
 
+    today_titles: dict[str, Any] = {}
+
+    def _retitle_today() -> None:
+        """The counts in Today's headings follow every action, like the tabs."""
+        needy, folded = set(now_state["t"].why), set(now_state["t"].bulk)
+        left = {"needs": sum(1 for i in visible_ids if i in needy),
+                "rest": sum(1 for i in visible_ids if i not in needy | folded)}
+        for key, words in (("needs", "Needs you"), ("rest", "Everything else new")):
+            label = today_titles.get(key)
+            if label is not None and not label.is_deleted:
+                label.set_text(f"{words} ({left[key]})")
+
     def _paint_today() -> None:
         """Today: what needs you, what you wait for, newsletters in one line, the rest."""
         t = now_state["t"]
+        today_titles.clear()
         needy = set(t.why)
         folded = set(t.bulk)
         head = [r for r in rows if int(_value(r, "id")) in needy]
         rest = [r for r in rows if int(_value(r, "id")) not in needy | folded]
         ads = [r for r in rows if int(_value(r, "id")) in folded]
         if head:
-            ui.label(f"Needs you ({len(head)})").classes("mf-day mf-day--needs")
+            today_titles["needs"] = ui.label(f"Needs you ({len(head)})").classes("mf-day mf-day--needs")
             for row in head:
                 _paint_row(row)
         elif rows or t.bulk or t.waiting:
@@ -2079,7 +2099,7 @@ def render(
             for row in ads:
                 _paint_row(row)
         if rest:
-            ui.label(f"Everything else new ({len(rest)})").classes("mf-day")
+            today_titles["rest"] = ui.label(f"Everything else new ({len(rest)})").classes("mf-day")
             for row in rest:
                 _paint_row(row)
 

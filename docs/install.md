@@ -285,6 +285,12 @@ docker compose -f deploy/compose/compose.yml logs app | grep "MailForge UI"
 - **`uv tool` (Windows, Linux, macOS):** `uv tool install --reinstall --python 3.12 "mailforge[llm,rag] @ git+https://github.com/LaserLloyd/MailForge"`   <!-- scrub-check: allow (public repo URL) -->
   upgrades (rollback: add `@<tag or commit>` after the repository URL). `uv tool uninstall mailforge` removes the program. Your config, database and
   credentials are kept (Windows: `%LOCALAPPDATA%\mailforge`; Linux: `~/.config/mailforge` and `~/.local/share/mailforge`; macOS: `~/Library/Application Support/mailforge`); delete them yourself only if you are done with the mail.
+- **Backups:** the running service snapshots its database once a day (7 kept) and before the first start of a new version (3 kept) into
+  `backups/` beside the database. `mailforge backup` makes one now. To go back: stop the service, `mailforge backup --list`,
+  `mailforge restore <snapshot>`, start it again. The replaced database is set aside, and mail that arrived since the snapshot is collected
+  again from the server; states, tags and drafts changed since then are in the file set aside. Snapshots hold no attachments and no passwords:
+  include the whole data folder in your normal backup, and keep the snapshots as private as the mail itself. After moving to another
+  computer, set each password again under Settings > Keys (`mailforge keys` lists what is missing).
 - **systemd service:** after upgrading the tool run `systemctl --user restart mailforge`. To remove it:
   `systemctl --user disable --now mailforge && rm ~/.config/systemd/user/mailforge.service && rm -r ~/.config/systemd/user/mailforge.service.d`
   (the `.d` folder exists only if you made the key file), then `systemctl --user daemon-reload`. `mailforge service install` also wrote an app-drawer

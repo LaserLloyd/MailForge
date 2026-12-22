@@ -32,10 +32,13 @@ Gold; design tokens and component conventions live in **`docs/STYLE-GUIDE.md`**)
 It fits phones, tablets and foldables (below 1100 px the sidebar becomes a drawer)
 and can be installed as an app from the browser (PWA; nothing is cached offline):
 
-- **Inbox (home)** — opens on **New**: mail you have not opened yet, grouped by
-  day. Opening a message moves it to **Later**; **Done** clears it (New = the
+- **Inbox (home)** — opens on **Today**: what needs you now, each with its reason
+  (a bill and its date, a person and how long they have waited, mail you put away
+  until today), mail you sent that got no answer, newsletters folded into one line,
+  then everything else that is new. Rules only: no model, nothing is moved.
+  **New** is mail you have not opened yet, grouped by day. Opening a message moves it to **Later**; **Done** clears it (New = the
   server's unread flag cleared, Later/Done = set; nothing else changes on the
-  server). Tabs New · Later · Done · Saved · Spam · Trash; tag chips with counts
+  server). Tabs Today · New · Later · Done · Saved · Spam · Trash; tag chips with counts
   (Receipt, Payment, To pay, Tax, Compliance, People; the rest under More).
   Each row has one-tap buttons (Later, Done, Save, Spam, Delete, File; Not spam
   on spam), a selection bar for many rows, "select all Likely spam", keyboard

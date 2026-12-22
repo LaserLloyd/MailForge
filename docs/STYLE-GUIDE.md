@@ -46,14 +46,14 @@ NiceGUI/Quasar adapter, the component layer, and `VERSION` (`ThemeForge <version
 <digest>`) plus `files.json` (a sha256 for every file). **Never edit a file in that
 folder.** The folder is written whole by `python -m forgeui vendor`, driven by the
 manifest `forgeui.json` at the repository root (it names the folder, the accepted
-version `1.2`, the adapter `quasar`, and the app's theme settings). Nothing else
+version `2.1`, the adapter `quasar`, and the app's theme settings). Nothing else
 changes: the folder is served at `/mf-theme/` with `no-cache`, so a new copy is live on
 the next page load.
 
 To update the bundle (no private registry, no copy-paste):
 
 ```bash
-uv pip install "forgeui @ git+https://github.com/LaserLloyd/ThemeForge@v1.2.0"   # the release forgeui.json accepts (not PyPI)  # scrub-check: allow (public repo URL)
+uv pip install "forgeui @ git+https://github.com/LaserLloyd/ThemeForge@v2.1.0"   # the release forgeui.json accepts (not PyPI)  # scrub-check: allow (public repo URL)
 python -m forgeui vendor            # replace the folder, verified against files.json, VERSION last
 python -m forgeui vendor --check    # exit 1 on drift (CI and tests/unit/test_forgeui_vendor.py run this)
 # offline: python -m forgeui vendor --source <ThemeForge checkout, ui-theme folder, zip or wheel>
@@ -194,6 +194,12 @@ radius, no shadow). Use for any self-contained block.
 with ui.card().classes("w-full bb-card").style("padding: 12px; gap: 6px"):
     ui.label("Attachments (2)").style("font-weight: 700")
 ```
+
+**List rows stay quiet.** In `.bb-mail-list` a row is text first: sender, reason and time on one line, subject,
+one line of content. Its actions are plain words (`triage_view.action_button(..., quiet=True)`), shown under the
+pointer or the focus on a desktop and as one 44 px line on a phone. Only one button in a view is filled (Done in the
+reader). A tone (`mf-why--late`) is used only for something past its date, always with the word that says so.
+Whatever hides behind an open mail on a phone carries `mf-listchrome`.
 
 **`.bb-row`** — clickable list row (inbox rows, dashboard mini-rows). Same
 surface as a card plus pointer cursor and hover (`--surface-3` /

@@ -86,8 +86,8 @@ jobs:
         # section 2). forgeui comes from the release tag, not PyPI (that name belongs to
         # another project); it is a dev tool, not a dependency of the app.
         run: |
-          # ForgeUI 1.2.0 pinned to the ThemeForge commit; switch to @v1.2.0 once that tag exists (OWNER_ACTIONS #22)
-          uv pip install "forgeui @ git+https://github.com/LaserLloyd/ThemeForge@d70f6608bdf386fc095d43fc1caec61e88664795"  # scrub-check: allow (git commit pin, not a secret)
+          # ForgeUI 2.1.0 pinned to the ThemeForge commit; switch to @v2.1.0 once that tag exists (OWNER_ACTIONS #22)
+          uv pip install "forgeui @ git+https://github.com/LaserLloyd/ThemeForge@730fa730dfb3ec5b6926a3355b006cfc807b3e77"  # scrub-check: allow (git commit pin, not a secret)
           uv run --no-sync python -m forgeui vendor --check
 
       - name: Lint

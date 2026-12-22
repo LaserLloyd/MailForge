@@ -1,8 +1,9 @@
 # Known limits
 
-- **A UIDVALIDITY reset is detected, not repaired.** If the server renumbers
-  UIDs, the sync chip says so and new mail in that folder may be missed until you
-  re-sync it (delete the account's rows and re-backfill).
+- **After a UIDVALIDITY reset, mail without a Message-ID may appear twice.** The
+  folder is matched again by Message-ID; the rare mail that has none cannot be.
+- **"No answer yet" knows only mail sent from MailForge**, not mail you wrote in
+  another program, and any later mail from the same company counts as an answer.
 - **Only the first configured folder is watched** per account (`folders[0]`).
 - **Reply-all, forward and Cc are not implemented** — replies go to the sender
   through the receiving mailbox.

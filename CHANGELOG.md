@@ -3,6 +3,21 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## 0.11.0 — 2026-12-23
+
+- **Today is the first screen.** It lists what needs you now, with the reason on each row: bills by due date (overdue ones marked), people waiting for an answer and for how long, official mail nobody has dealt with, and mail you asked to have back. Then the mail you sent from MailForge that asks something and got no answer in 3 days, newsletters and ads folded into one line (Show, All done, Stop them), and the rest of New. It is worked out from stored mail by rule: no model, nothing moved, nothing sent. New, Later and Done are unchanged and one tab away.
+- **People you have not written to count as people.** A mail from a company or private domain that greets you or signs off, has no mailing-list headers and does not read like a form letter gets the People tag, so a question in it shows as Reply. Before, only known correspondents and free-mail addresses did. Stored mail is re-tagged once, locally; your own tags and labels stay.
+- **Later until a day.** "Until…" (key `b`) puts a mail away until tomorrow, the weekend, next week or any date; it comes back in Today on that day. Undo works.
+- **Triage without page loads.** A mail opens in place; Done, Later, Save, Spam and Delete on the open mail go straight to the next one (Settings > Tags and quick picks can switch that back to the list). A mail the app opened by itself stays New until it has been on screen for three seconds. Undo returns to the mail it was about. The browser's Back button closes the open mail. New keys: `a` answer, `b` until, `Esc` back, `?` the list of keys.
+- **A calmer list, and a real phone layout.** Row actions are plain words on one line (with a mouse they appear on the row under the pointer). On a phone the open mail gets the whole screen, its text comes first and Reply, Done, Until, Save, Spam and Delete sit at the bottom edge; tapping a sender's name in the list opens the mail instead of copying the address.
+- **Newsletters** (`/senders`): one line per sender with how many mails came in 90 days, Clear (Done, with Undo) and Unsubscribe (opens the sender's page or prepares a mail; MailForge contacts nobody). It remembers when you asked and says when mail keeps coming.
+- **Mailbox trouble in plain words**, above the list and on a phone too: which mailbox, since when, why, and what happens next. A locked password store is looked at again every 30 seconds instead of backing off for minutes, and Settings opens at once while it is locked.
+- **A renumbered folder repairs itself.** When the server resets UIDVALIDITY, stored mail is matched again by Message-ID and what arrived meanwhile is collected. Until now new mail could be missed until the account was re-synced by hand.
+- **Keys** (Settings > Keys, `mailforge keys`): every password and key by name and status (saved, missing, refused, store locked) with when it last worked; Replace tries the new value first and saves it only if it works; Test and Remove. Values go to the system keyring only and are never shown.
+- **Backups.** A checked snapshot of the database every day (7 kept) and before each new version (3 kept), `mailforge backup`, `mailforge restore`, and Settings > Privacy and data > Backups. Attachments and passwords are not in a snapshot.
+- **The agents' daily brief** counts replies and bills by the inbox's own labels (`to_pay` is new), so it is right without a model. Same fields per mail as before; held and quarantined mail is not included in the new lists.
+- **ThemeForge 2.1.** Dates of this year read "6 Dec".
+
 ## 0.10.0 — 2026-12-07
 
 - **Search leaves out Trash.** Deleted mail no longer turns up in the search box, `mailforge search` or the agents' `GET /api/v1/search`; add `in:trash` to search it. Inbox, Saved and Spam are still searched.
