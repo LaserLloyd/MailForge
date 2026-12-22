@@ -31,7 +31,7 @@ from .ops import IMPLICIT, OpConflict, OpInputError, _draft_snapshot
 #: Snapshot fields compared for "changed since" (``state_at`` and the like are not).
 _COMPARED = ("seen", "archived", "trashed", "trashed_at", "triage_state", "screening_status",
              "screening_source", "found_in_trash", "server_deleted_at", "spam_actor",
-             "trashed_by")
+             "trashed_by", "remind_on")
 
 
 class UndoFailed(Exception):

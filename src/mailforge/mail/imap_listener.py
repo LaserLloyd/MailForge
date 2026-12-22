@@ -274,11 +274,13 @@ class IMAPListener:
         category_rules: "list | tuple" = (),
         sync: SyncRegistry | None = None,
         bootstrap_allowlist_on_start: bool = False,
+        settings: object = None,
     ) -> None:
         self.account = account
         self.store = store
         self.on_new_message = on_new_message
         self.security = security or SecuritySettings()
+        self.settings = settings  # read live: a private rule added in Settings holds at once
         self.screening_mode = str(screening_mode or "standard")
         # Site vocabulary for content_only screening: configured terms win,
         # None => the packaged generic defaults (see inbound_screening).
@@ -389,6 +391,8 @@ class IMAPListener:
         """One connection session; returns on forced reconnect or stop."""
         folder = self.account.folders[0] if self.account.folders else "INBOX"
         self.sync.update(self.account.name, state="connecting")
+        if get_imap_secret(self.account.name) is None:  # before a connection is opened for nothing
+            raise CredentialUnavailable(LOCKED if store_locked("imap", self.account.name) else MISSING)
         with open_mailbox(self.account.host, self.account.port) as mailbox:
             _login(mailbox, self.account)
             self._note_key(True)
@@ -402,6 +406,9 @@ class IMAPListener:
             # high-water mark, this catches mail delivered while the service was
             # stopped or reconnecting and retries individual failed UIDs.
             self._check_uidvalidity(mailbox, folder)
+            if self._uidvalidity_alert:
+                # Not repaired: the old cursor would collect everything twice or miss mail.
+                raise RuntimeError(self._uidvalidity_alert)
             if not self._backfilled:
                 try:
                     self._checked_ingest(mailbox, folder, initial=True)
@@ -735,6 +742,22 @@ class IMAPListener:
                 self.store.relocate_message(moved, folder, int(msg.uid))
                 return False
 
+        # Private to the owner? Decided before the row exists, so no reader can come first.
+        from .. import privacy
+
+        try:
+            private_why = privacy.decide(
+                self.store, self.settings, mailbox=self.account.name, from_addr=msg.from_ or "",
+                to_addrs=",".join((*msg.to, *msg.cc)), subject=subject,
+                texts=(norm.text, msg.html, msg.text), headers=hdr)
+        except sqlite3.OperationalError:
+            raise  # the store is busy: the mail is fetched again, never stored unmarked
+        except Exception:  # noqa: BLE001 - fail closed: unsure means private
+            log.exception("Private-rule check failed for UID %s; kept private", msg.uid)
+            private_why = "check failed"
+        if private_why:
+            facts = {k: v for k, v in facts.items() if k not in ("reply_to_domain", "return_path_domain")}
+
         message_pk = self.store.insert_message(
             account_id=self._account_id,
             folder=folder,
@@ -757,6 +780,8 @@ class IMAPListener:
             screening_reason=screening.reason,
             screening_source=screening.source,
             header_meta=header_facts.dumps(facts),
+            owner_private=1 if private_why else 0,
+            private_rule=private_why or None,
         )
         if message_pk is not None and "\\Seen" in (getattr(msg, "flags", None) or ()):
             # Already read on the server (another client): show it read here.
@@ -798,6 +823,8 @@ class IMAPListener:
                 )
             except Exception:  # noqa: BLE001 — the screening status already contains it
                 log.exception("Rule classification failed for msg %d", message_pk)
+        if private_why:
+            log.info("Message %d is private to the owner (%s)", message_pk, private_why)
         if not ai_may_read(screening.status):
             log.info(
                 "Message %d screened %s (%s) — body withheld from AI.",

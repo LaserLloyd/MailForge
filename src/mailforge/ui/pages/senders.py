@@ -60,7 +60,9 @@ def render(store: Any, *, account: str = "") -> None:
                 ui.label("No newsletters in the last three months.")
             return
         for s in rows:
-            with ui.element("div").classes("bb-card w-full mf-sender").props(f'data-sender="{TV.escape(s.addr)}"'):
+            card = ui.element("div").classes("bb-card w-full mf-sender")
+            card._props["data-sender"] = s.addr  # untrusted: never through .props(), which parses it
+            with card:
                 with ui.column().classes("col").style("gap: 2px; min-width: 0"):
                     ui.label(s.name).classes("bb-clip-1").style("font-weight: 700")
                     ui.label(s.addr).classes("bb-clip-1").style("font-size: 12px; color: var(--text-tertiary)")

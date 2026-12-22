@@ -113,9 +113,16 @@ def collect(store: Any, account: str | None = None, *, now: datetime | None = No
     today = (now or datetime.now()).astimezone().date()
     stamp = today.isoformat()
     out = Today()
-    rows: list[Any] = []
-    for state in ("new", "later"):
-        rows += store.list_received(limit=LIST_LIMIT, account_name=account or None, triage_state=state)
+    # Whatever may need the owner is found by what it is, never by how recent it is: a bill or a
+    # reminder under three hundred newer mails still counts. Only the plain rest of New is capped.
+    wanted = [int(r["id"]) for r in store.conn.execute(
+        "SELECT m.id FROM messages m WHERE m.triage_state IN ('new','later') AND m.archived=0 AND m.trashed=0 "
+        "AND m.purged_at IS NULL AND (m.remind_on IS NOT NULL OR m.needs IN ('pay','reply') OR EXISTS ("
+        "SELECT 1 FROM message_tags t WHERE t.message_id=m.id AND t.tag='compliance' AND t.removed=0))")]
+    rows = list(store.list_received(limit=LIST_LIMIT, account_name=account or None, triage_state="new"))
+    have = {int(r["id"]) for r in rows}
+    rows += [r for r in store.list_received(limit=len(wanted) + 1, account_name=account or None, id_in=wanted)
+             if int(r["id"]) not in have]
     ids = [int(r["id"]) for r in rows]
     tags = store.tags_for(ids)
     facts = store.facts_for(ids)

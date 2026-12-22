@@ -202,5 +202,12 @@ def restore(db_path: str | Path, source: str | Path) -> Path | None:
             part = Path(f"{dst}{suffix}")
             if part.exists():
                 os.replace(part, Path(f"{aside}{suffix}"))
-    os.replace(tmp, dst)
+    try:
+        os.replace(tmp, dst)
+    except OSError:
+        if aside is not None:  # never leave the place empty: put the old one back
+            for suffix in ("", "-wal", "-shm"):
+                if Path(f"{aside}{suffix}").exists():
+                    os.replace(Path(f"{aside}{suffix}"), Path(f"{dst}{suffix}"))
+        raise
     return aside

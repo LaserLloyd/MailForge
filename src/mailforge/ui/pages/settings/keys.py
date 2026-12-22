@@ -97,7 +97,7 @@ def render(ctx: Ctx) -> None:
         try:
             await run.io_bound(C.check, settings, r.id)
         except C.KeyProblem as e:
-            if "refused" in str(e).lower():
+            if e.refused:
                 C.note(store, r.id, False)
             presend.safe_notify(client, f"{r.name}: {e}", type="negative", timeout=9000)
         else:
@@ -122,15 +122,24 @@ def render(ctx: Ctx) -> None:
                     kit.say(res, "Enter the new value.", False)
                     return
                 kit.say(res, "Trying it...", None)
+                worked = True
                 try:
-                    await run.io_bound(C.check, settings, r.id, value)
-                    said = C.replace(store, settings, r.id, value, test=False)
+                    C.editable(store, settings, r.id)
+                    try:
+                        await run.io_bound(C.check, settings, r.id, value.strip())
+                    except C.KeyProblem as e:
+                        if not e.untestable:
+                            raise
+                        worked = False
+                    # the keyring may hang on an unlock prompt: never on the page's own loop
+                    await run.io_bound(C.write_value, settings, r.id, value.strip())
                 except C.KeyProblem as e:
-                    kit.say(res, f"Not saved: {e}" if not str(e).startswith("Not saved") else str(e), False)
+                    kit.say(res, f"Not saved: {e}", False)
                     return
-                C.note(store, r.id, True)
+                C.record_change(store, settings, r.id, worked=worked)
                 presend.safe_ui(client, dlg.close)
-                presend.safe_notify(client, f"{r.name}: {said.split(',')[0]}. It works.", type="positive")
+                presend.safe_notify(client, f"{r.name}: saved. " + (
+                    "It works." if worked else "It could not be tried from here."), type="positive")
                 presend.safe_ui(client, draw)
 
             with kit.actions():
@@ -145,15 +154,18 @@ def render(ctx: Ctx) -> None:
             ui.label("MailForge forgets it, and what needs it stops working until you set a new one. The mailbox and "
                      "its mail stay.").style("font-size: 13px; color: var(--text-secondary)")
 
-            def _go() -> None:
+            async def _go() -> None:
+                client = ui.context.client
                 dlg.close()
                 try:
-                    C.remove(store, settings, r.id)
+                    C.editable(store, settings, r.id)
+                    await run.io_bound(C.write_value, settings, r.id, None)
                 except C.KeyProblem as e:
-                    ui.notify(str(e), type="negative", timeout=9000)
+                    presend.safe_notify(client, f"Not removed: {e}", type="negative", timeout=9000)
                     return
-                ui.notify(f"Removed {r.name}.", type="positive")
-                draw()
+                C.record_change(store, settings, r.id, worked=False, removed=True)
+                presend.safe_notify(client, f"Removed {r.name}.", type="positive")
+                presend.safe_ui(client, draw)
 
             with kit.actions():
                 kit.button("Cancel", "secondary", on_click=dlg.close)

@@ -1055,6 +1055,10 @@ def _message_reader(
     with ui.row().classes("w-full bb-sticky-actions bb-toolbar"):
         if editable_draft:
             ai_btn = None
+        elif int(_value(msg, "owner_private", 0) or 0):
+            ui.label("Private to you: no agent or model sees who wrote this.").props(
+                "data-testid=reader-private").style(
+                "font-size: 12px; color: var(--text-secondary); align-self: center")
         elif quarantined or screening_withheld:
             ai_btn = ui.button("AI draft", icon="auto_awesome").props(
                 "outline no-caps color=primary disable"
@@ -2181,7 +2185,7 @@ def render(
         _refresh_counts()
         watch.mark()
 
-    def _open(mid: int, *, seen: bool = True) -> None:
+    def _open(mid: int, *, seen: bool = True, from_history: bool = False) -> None:
         """Show ``mid`` in the pane without loading the page again."""
         mid = int(mid)
         before = open_state["id"]
@@ -2197,7 +2201,7 @@ def render(
             workspace.classes(add="has-selection")
             _show_read(mid)
         url = json.dumps(_message_url(mid, **filters))
-        verb = "replaceState" if open_state["pushed"] or before is not None else "pushState"
+        verb = "replaceState" if from_history or open_state["pushed"] or before is not None else "pushState"
         open_state["pushed"] = open_state["pushed"] or verb == "pushState"
         ui.run_javascript(
             f"history.{verb}({{mf: {mid}}}, '', {url});"
@@ -2236,7 +2240,7 @@ def render(
         if not wanted:
             _close(history=False)
         elif wanted != open_state["id"] and wanted in visible_ids:
-            _open(wanted)
+            _open(wanted, from_history=True)
             open_state["pushed"] = True
 
     def _run_hook(name: str) -> None:
@@ -2531,7 +2535,8 @@ def _reader_triage(
                 TV.action_button("done", lambda: quick("done"))
             if state == "done":
                 TV.action_button("later", lambda: quick("later"))
-            TV.remind_button(lambda day: quick("remind", day=day), current=_stored_day())
+            if screening_status != "SPAM":
+                TV.remind_button(lambda day: quick("remind", day=day), current=_stored_day())
             if archived:
                 ui.button("Back to inbox", icon="restore", on_click=restore).props(
                     "unelevated no-caps dense color=primary").classes("mf-act")

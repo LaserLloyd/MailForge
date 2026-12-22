@@ -81,6 +81,38 @@ def test_replace_tries_first_and_a_refused_value_changes_nothing(store, settings
     assert SECRET not in everything and "wrong-value" not in everything
 
 
+@pytest.mark.parametrize("said,refused", [
+    ("IMAP login failed: [Errno 111] Connection refused", False),
+    ("Outgoing mail login failed: 5.7.8 Username and Password not accepted", True),
+    ("IMAP login failed: the server refused the address or password", True),
+])
+def test_a_server_that_is_down_does_not_mark_the_password_refused(store, settings, ring, monkeypatch, said, refused):
+    from mailforge.accounts import AccountError
+
+    ring[("imap", "work")] = "x"
+
+    def fail(*_a):
+        raise AccountError(said)
+
+    monkeypatch.setattr("mailforge.accounts.test_imap_login", fail)
+    with pytest.raises(C.KeyProblem):
+        C.test_saved(store, settings, "imap:work")
+    assert (_by_id(store, settings)["imap:work"].status == "refused") is refused
+
+
+def test_an_oauth_token_for_sending_can_be_saved_untested(store, settings, ring):
+    settings.imap_accounts[0].auth_method = "xoauth2"
+    assert C.replace(store, settings, "smtp:me@example.test", "token") == "Saved, not tested."
+    assert ring[("smtp", "me@example.test")] == "token"
+
+
+def test_a_model_key_with_a_pasted_quote_is_refused_without_repeating_it(store, settings, ring):
+    settings.ai = AiSettings(backend="hosted")
+    with pytest.raises(C.KeyProblem) as e:
+        C.replace(store, settings, "model:hosted", "sk-abc\u201d")
+    assert "abc" not in str(e.value) and not ring
+
+
 def test_a_later_refusal_shows_until_it_works_again(store, settings, ring):
     ring[("imap", "work")] = "x"
     store.set_triage_meta("key:imap:work:ok", "2026-12-01T00:00:00+00:00")

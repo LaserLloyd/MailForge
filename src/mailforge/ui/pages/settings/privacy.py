@@ -132,7 +132,11 @@ def _backups(store: Any) -> None:
             when = newest.made.astimezone().strftime("%d %b %Y, %H:%M") if newest else "none yet"
             with kit.row("Snapshots", f"{len(snaps)} kept, newest: {when}. To put one back, stop the service and "
                          "run mailforge restore.", id="privacy-backups"):
-                kit.pill("ok" if newest else "warn", "OK" if newest else "None yet")
+                from datetime import datetime, timedelta, timezone
+
+                old = bool(newest) and datetime.now(timezone.utc) - newest.made > timedelta(days=2)
+                kit.pill("ok" if newest and not old else "warn",
+                         "None yet" if not newest else "Older than 2 days" if old else "OK")
                 kit.button("Back up now", "secondary", on_click=lambda: _now())
             res = kit.result(id="privacy-backup-result")
 

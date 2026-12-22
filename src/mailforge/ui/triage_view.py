@@ -520,8 +520,8 @@ def mail_row(
                             '<span class="mf-acct" title="Mailbox it arrived in">'
                             f'@ {escape(str(_v(row, "account_name") or ""))}</span>')
                     if needs is not None and why is None:  # Today's reason says it already
-                        key, source, conf, why = needs
-                        tip = f"{N.LABELS[key]}: {N.HINTS[key]} ({N.source_text(source, conf)}). {why}".strip()
+                        key, source, conf, needs_why = needs
+                        tip = f"{N.LABELS[key]}: {N.HINTS[key]} ({N.source_text(source, conf)}). {needs_why}".strip()
                         ui.html(f'<span class="mf-chip mf-needs mf-needs--{key}" data-needs-chip="{key}" '
                                 f'title="{escape(tip)}">{escape(N.LABELS[key])}</span>')
                     if draft_ready:

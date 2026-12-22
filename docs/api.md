@@ -168,3 +168,17 @@ Per agent (owner-editable with `mailforge agents limits <id> --set name=value`):
 120 requests and 30 writes a minute, 50 ids a call; a day: 500 tag/state/archive,
 100 trash, 100 spam, 100 file/move, 20 drafts, 5 exports. Ten failed key checks
 a minute for one key id lock that id out for 60 seconds.
+
+## Mail private to the owner
+
+Mail matched by a `[[private_rules]]` entry, and mail from, to or naming a person first seen in such mail, is listed
+with `"private": true`, `private_rule` (the rule's name, or `conversation`), its date, state and `needs`; sender,
+recipients, subject, text and attachments are empty or `[private to the owner]`. Reading attachments, drafting a
+reply and every draft on such mail answer 403 `private_to_owner`. `GET search` and `GET messages?query=` never match
+it. State, tag, archive, file, move, spam and trash work. `GET brief/daily` counts it in `private`:
+`{"Contact form": {"new": 2, "open": 3}}`. Any other text in an answer that names such a person, in any common
+spelling, is replaced by `[private to the owner]`.
+
+`GET brief/daily` lists replies and bills by the inbox's own labels (`needs_reply`, `to_pay`). A label is worked out
+from the subject and the text of mail the key may already list with a snippet; amounts and due dates are not included,
+and held, quarantined or put-away mail is left out.

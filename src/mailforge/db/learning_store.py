@@ -138,7 +138,8 @@ class LearningStoreMixin:
             "o.id AS offer_id, o.draft_id, o.recipient, o.recipient_domain, o.kind, o.source, o.offered_body, "
             "o.message_id, m.quarantined AS m_quarantined, m.screening_status AS m_screening "
             "FROM edit_pairs p JOIN draft_offers o ON o.id=p.offer_id "
-            "LEFT JOIN messages m ON m.id=o.message_id WHERE p.excluded=0"
+            "LEFT JOIN messages m ON m.id=o.message_id WHERE p.excluded=0 AND COALESCE(m.owner_private,0)=0 "
+            "AND lower(COALESCE(o.recipient,'')) NOT IN (SELECT addr FROM private_people)"
         )
         args: list[Any] = []
         if recipient is not None:

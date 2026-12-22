@@ -167,7 +167,7 @@ def may_translate(msg: Any, settings: Any, *, on_request: bool = False) -> bool:
         except (KeyError, IndexError, TypeError):
             return getattr(msg, name, default)
 
-    if msg is None or int(get("quarantined", 0) or 0) or get("purged_at"):
+    if msg is None or int(get("quarantined", 0) or 0) or get("purged_at") or int(get("owner_private", 0) or 0):
         return False
     status = str(get("screening_status", "") or "UNSCREENED").strip().upper() or "UNSCREENED"
     cfg = getattr(settings, "translation", None)

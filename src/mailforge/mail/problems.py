@@ -32,6 +32,7 @@ def explain(error: str | None) -> Problem:
     def has(*words: str) -> bool:
         return any(w in low for w in words)
 
+    refused = Problem("refused", "the mail server refused the password", "Set the new one in Settings, Keys.")
     if LOCKED in low or "credential store did not answer" in low:
         return Problem("locked", "the password store is locked",
                        "Unlock it (sign in to the desktop once); MailForge tries again every half minute.")
@@ -39,10 +40,9 @@ def explain(error: str | None) -> Problem:
         return Problem("missing", "no password is saved for it",
                        "Set it in Settings, Keys. After a restart of the computer the password store may "
                        "need a moment; MailForge keeps trying.")
-    if has("authenticationfailed", "invalid credentials", "login failed", "auth failed", "password",
-           "command: login", "not authenticated", "username and password not accepted"):
-        return Problem("refused", "the mail server refused the password",
-                       "Set the new one in Settings, Keys.")
+    if has("authenticationfailed", "invalid credentials", "auth failed", "command: login", "not authenticated",
+           "not accepted", "refused the address or password", "refused the login"):
+        return refused
     if has("certificate", "cert_"):
         return Problem("certificate", "the server's security certificate could not be verified",
                        "Nothing was sent to it. Check the server address, or ask the provider.")
@@ -54,5 +54,7 @@ def explain(error: str | None) -> Problem:
            "ssl"):
         return Problem("unreachable", "the mail server cannot be reached",
                        "Often the network. MailForge keeps trying by itself; no mail is lost.")
+    if has("login failed", "password"):  # only once nothing says the network is to blame
+        return refused
     return Problem("other", "the mail server reported a problem",
                    "MailForge keeps trying by itself. The details are in the sync tooltip.")

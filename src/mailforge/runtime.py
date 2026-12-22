@@ -139,6 +139,9 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
     backup.before_upgrade(db_path, __version__)  # before this version changes the schema
     store = open_store(db_path)  # graph/UI connection
     store.set_triage_meta("app_version", __version__)
+    from . import privacy
+
+    privacy.apply_rules(store, settings)  # before the API or a model can read anything
     bridge = _make_bridge(settings)
     graph = AgentGraph(store, settings, bridge)
 
@@ -168,6 +171,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
             # Runs in the listener's own thread: a slow Sent-folder scan used to
             # block ALL listeners (and the UI) from starting.
             bootstrap_allowlist_on_start=True,
+            settings=settings,
         )
 
     for acct in accounts_to_listen:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ssl
 
 import pytest
+from pydantic import SecretStr
 
 from fakes.imap_fake import FakeImap, make_self_signed, raw_mail
 from mailforge.config import IMAPAccount
@@ -25,7 +26,8 @@ def cert(tmp_path_factory):
 def box(cert, tmp_path, monkeypatch):
     monkeypatch.setattr(L, "tls_context", lambda: ssl.create_default_context(cafile=str(cert[0])))
     with FakeImap({USER: "pw"}, certfile=cert[0], keyfile=cert[1]) as imap, open_store(tmp_path / "r.db") as store:
-        acct = IMAPAccount(name="t", site_id="main", host="127.0.0.1", port=imap.port, username=USER)
+        acct = IMAPAccount(name="t", site_id="main", host="127.0.0.1", port=imap.port, username=USER,
+                           auth_method="password")
         lst = L.IMAPListener(acct, store, lambda _m: None, sync=SyncRegistry())
         yield imap, store, lst
 
@@ -93,9 +95,29 @@ def test_a_repair_that_fails_changes_nothing_and_is_tried_again(box, monkeypatch
     monkeypatch.setattr(store, "renumber_folder", boom)
     _session(lst, lambda mb: lst._check_uidvalidity(mb, "INBOX"))
     assert lst._uidvalidity_alert and store.mailbox_uidvalidity(lst._account_id, "INBOX") == 1
+    # and a whole connection in that state collects nothing (it would collect everything twice)
+    monkeypatch.setattr(L, "get_imap_secret", lambda _n: SecretStr("pw"))
+    imap.folders["INBOX"][0].uid = 50
+    with pytest.raises(RuntimeError, match="UIDVALIDITY"):
+        lst._connected_loop()
+    assert _subjects(store) == ["Mail 1"]
     monkeypatch.setattr(store, "renumber_folder", real)
     _session(lst, lambda mb: lst._check_uidvalidity(mb, "INBOX"))
     assert lst._uidvalidity_alert is None and store.mailbox_uidvalidity(lst._account_id, "INBOX") == 9
+
+
+def test_a_queued_move_never_names_another_mail_after_a_renumber(box):
+    _imap, store, lst = box
+    acc = lst._account_id
+    mids = [store.insert_message(account_id=acc, folder="INBOX", uid=u, message_id=i, thread_id="t", from_addr="a@b.example",
+                                 from_name="", to_addrs="", cc_addrs="", subject=str(u), received_at="2026-12-01T00:00:00+00:00",
+                                 raw_html=None, sanitized_text="x", has_attachments=0, link_count=0)
+            for u, i in ((1, "<a@x>"), (2, None))]
+    for m in mids:
+        store.queue_server_move(m, "receipts", delay_s=0, reason="t")
+    store.renumber_folder(acc, "INBOX", {2: "<a@x>", 3: "<new@x>"})
+    moves = {r["message_id"]: r["from_uid"] for r in store.conn.execute("SELECT * FROM server_moves")}
+    assert moves[mids[0]] == 2 and moves[mids[1]] > store.GONE_UID_BASE
 
 
 # ------------------------------------------------------------------ plain words

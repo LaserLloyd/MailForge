@@ -117,7 +117,7 @@ def candidates(store: Any, limit: int = BATCH) -> list[Any]:
     """Queued mail that a model may read, oldest attempt first."""
     rows = store.conn.execute(
         "SELECT m.id, m.from_addr, m.subject, m.sanitized_text, m.screening_status, "
-        "m.quarantined FROM tag_queue q JOIN messages m ON m.id=q.message_id "
+        "m.quarantined, m.owner_private FROM tag_queue q JOIN messages m ON m.id=q.message_id "
         "WHERE q.status='pending' AND q.attempts<? AND m.purged_at IS NULL "
         "AND (q.next_try_at IS NULL OR q.next_try_at<=?) "
         "ORDER BY q.attempts, datetime(m.received_at) DESC LIMIT ?",
@@ -125,7 +125,7 @@ def candidates(store: Any, limit: int = BATCH) -> list[Any]:
     ).fetchall()
     out = []
     for r in rows:
-        if int(r["quarantined"] or 0) or not ai_may_read(r["screening_status"]):
+        if int(r["quarantined"] or 0) or int(r["owner_private"] or 0) or not ai_may_read(r["screening_status"]):
             store.conn.execute(
                 "UPDATE tag_queue SET status='skipped', updated_at=? WHERE message_id=?",
                 (_now().isoformat(), int(r["id"])),
@@ -305,11 +305,11 @@ def _audit(store: Any, model: str, count: int) -> None:
 def estimate(store: Any) -> dict[str, Any]:
     """What a full model backfill would send: mail count and tokens."""
     rows = store.conn.execute(
-        "SELECT m.id, m.subject, m.sanitized_text, m.screening_status, m.quarantined "
+        "SELECT m.id, m.subject, m.sanitized_text, m.screening_status, m.quarantined, m.owner_private "
         "FROM tag_queue q JOIN messages m ON m.id=q.message_id WHERE q.status='pending' "
         "AND m.purged_at IS NULL"
     ).fetchall()
-    usable = [r for r in rows if not int(r["quarantined"] or 0) and ai_may_read(r["screening_status"])]
+    usable = [r for r in rows if not int(r["quarantined"] or 0) and not int(r["owner_private"] or 0) and ai_may_read(r["screening_status"])]
     chars = sum(
         min(EXCERPT_CHARS, len(" ".join(str(r["sanitized_text"] or "").split())))
         + len(str(r["subject"] or "")) + 80

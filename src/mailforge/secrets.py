@@ -249,6 +249,7 @@ def get_secret(kind: str, account: str) -> SecretStr | None:
         return None
     except KeyringError as e:  # pragma: no cover - environment dependent
         log.error("Keyring read failed for %s/%s: %s", kind, account, e)
+        _warned.add(wkey)  # the store said no: "locked", never "no such password"
         return None
     if v is None and _redetect_backend():
         try:

@@ -550,9 +550,10 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "account_id folder uid message_id thread_id from_addr from_name to_addrs "
             "cc_addrs subject received_at raw_html sanitized_text has_attachments link_count "
             "quarantined quarantine_reason screening_status screening_reason screening_source "
-            "header_meta"
+            "header_meta owner_private private_rule"
         ).split()
         f.setdefault("quarantined", 0)
+        f["owner_private"] = 1 if f.get("owner_private") else 0
         f.setdefault("screening_status", "UNSCREENED")
         f.setdefault("screening_source", "AUTO_POLICY")
         try:
@@ -647,14 +648,21 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         for uid in sorted(on_server):
             if on_server[uid]:
                 by_ident.setdefault(on_server[uid], []).append(uid)
+        # Of two copies with one Message-ID the live one gets the live number.
         rows = self.conn.execute(
-            "SELECT id, message_id FROM messages WHERE account_id=? AND folder=? ORDER BY uid",
+            "SELECT id, message_id FROM messages WHERE account_id=? AND folder=? "
+            "ORDER BY (purged_at IS NOT NULL), trashed, uid DESC",
             (int(account_id), folder)).fetchall()
         matched: set[int] = set()
         try:
             # Two steps: a new UID may still be another row's old one (UNIQUE).
             self.conn.execute(
                 "UPDATE messages SET uid=?+id WHERE account_id=? AND folder=?",
+                (self.GONE_UID_BASE, int(account_id), folder))
+            # A queued move must not name another mail by its old number either.
+            self.conn.execute(
+                "UPDATE server_moves SET from_uid=?+message_id WHERE account_id=? AND from_folder=? "
+                "AND status='pending' AND message_id IS NOT NULL",
                 (self.GONE_UID_BASE, int(account_id), folder))
             for r in rows:
                 free = by_ident.get(str(r["message_id"] or "").strip())
@@ -732,7 +740,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         return self.conn.execute(
             "SELECT m.id, m.subject, m.sanitized_text FROM messages m "
             "LEFT JOIN message_translations t ON t.message_id=m.id "
-            "WHERE m.quarantined=0 AND m.purged_at IS NULL AND m.trashed=0 "
+            "WHERE m.quarantined=0 AND m.owner_private=0 AND m.purged_at IS NULL AND m.trashed=0 "
             f"AND {_SCREEN} IN ({status_sql}) "
             "AND datetime(m.received_at) >= datetime(?) "
             "AND (t.message_id IS NULL OR (t.status='failed' AND t.attempts < ? "
@@ -747,7 +755,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "LEFT JOIN classifications c ON c.message_id=m.id "
             "LEFT JOIN drafts d ON d.message_id=m.id "
             f"WHERE {_UNTRIAGED_SQL} AND d.id IS NULL "
-            "AND m.archived=0 AND m.trashed=0 "
+            "AND m.archived=0 AND m.trashed=0 AND m.owner_private=0 "
             f"AND {_AI_READABLE_SQL} "
             "ORDER BY datetime(m.received_at) DESC, m.id DESC LIMIT ?",
             (max(1, min(int(limit), 1000)),),
@@ -779,7 +787,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "LEFT JOIN classifications c ON c.message_id=m.id "
             "LEFT JOIN drafts d ON d.message_id=m.id "
             f"WHERE m.id=? AND {_UNTRIAGED_SQL} AND d.id IS NULL "
-            "AND m.archived=0 AND m.trashed=0 "
+            "AND m.archived=0 AND m.trashed=0 AND m.owner_private=0 "
             f"AND {_AI_READABLE_SQL} LIMIT 1",
             (int(message_pk),),
         ).fetchone()
@@ -846,7 +854,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "a.site_id AS site_id, c.category, c.priority, c.rationale, "
             "c.injection_risk, d.id AS draft_id, d.state AS draft_state, "
             "m.triage_state, m.preview, m.found_in_trash, m.unsubscribe, "
-            "m.needs, m.needs_source, m.needs_conf, m.needs_reason, m.summary, m.remind_on "
+            "m.needs, m.needs_source, m.needs_conf, m.needs_reason, m.summary, m.remind_on, "
+            "m.owner_private, m.private_rule "
             "FROM messages m LEFT JOIN accounts a ON a.id = m.account_id "
             "LEFT JOIN classifications c ON c.message_id = m.id "
             "LEFT JOIN drafts d ON d.id = ("
@@ -910,6 +919,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 body_match = (
                     f"({body_match} AND m.quarantined=0 AND {_AI_READABLE_SQL})"
                 )
+                sql += " AND m.owner_private=0"  # nor whether a private mail matches at all
             sql += (
                 " AND (m.from_addr LIKE ? ESCAPE '\\' OR m.from_name LIKE ? ESCAPE '\\'"
                 f" OR m.subject LIKE ? ESCAPE '\\' OR {body_match})"
@@ -1840,7 +1850,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         days = max(0, int(retention_days))
         placeholders = ",".join("?" for _ in self.PURGE_IMMEDIATELY)
         return self.conn.execute(
-            "SELECT m.id, m.from_addr, m.subject, m.received_at, m.trashed_at, "
+            "SELECT m.id, m.from_addr, m.subject, m.received_at, m.trashed_at, m.owner_private, "
             "m.screening_status, m.server_deleted_at, m.server_delete_error, "
             "a.name AS account_name, a.site_id AS site_id, "
             f"CASE WHEN m.screening_status IN ({placeholders}) AND {_HUMAN_SPAM_SQL.format(p='m.')} "
@@ -2880,6 +2890,16 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             params,
         ).fetchall()
 
+    @staticmethod
+    def _important_row(row: sqlite3.Row) -> dict[str, Any]:
+        """A weekly-summary line; agents read it, so a private mail keeps only its place."""
+        from ..privacy import WITHHELD
+
+        out = dict(row)
+        if out.pop("owner_private"):
+            out.update(from_addr="", from_name="", subject=WITHHELD, private=True)
+        return out
+
     def weekly_summary(self, site_id: str, days: int = 7) -> dict[str, Any]:
         site = validate_site_id(site_id)
         days = max(1, min(int(days), 31))
@@ -2898,7 +2918,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             (site, modifier),
         ).fetchall()
         important = self.conn.execute(
-            "SELECT m.id,m.from_addr,m.from_name,m.subject,m.received_at,c.category,c.priority "
+            "SELECT m.id,m.from_addr,m.from_name,m.subject,m.received_at,m.owner_private,c.category,c.priority "
             "FROM messages m JOIN accounts a ON a.id=m.account_id "
             "LEFT JOIN classifications c ON c.message_id=m.id "
             "WHERE a.site_id=? AND datetime(m.received_at)>=datetime('now',?) "
@@ -2923,7 +2943,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "drafts": self.draft_counts(site),
             "categories": {r["category"]: int(r["n"]) for r in categories},
             "references": {r["status"]: int(r["n"]) for r in refs},
-            "important": [dict(r) for r in important],
+            "important": [self._important_row(r) for r in important],
         }
 
     def dashboard_snapshot(

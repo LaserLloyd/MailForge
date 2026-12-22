@@ -227,6 +227,10 @@ class AgentGraph:
             quarantined = bool(msg["quarantined"])
         except (IndexError, KeyError):
             quarantined = False
+        if int(msg["owner_private"] or 0):
+            log.info("Message %s is private to the owner: no model reads it.", message_id)
+            self._retire_deferred(message_id, "owner_private")
+            return None
         if quarantined:
             self.audit.block(
                 {"reason": "quarantined", "detail": str(msg["quarantine_reason"] or "")},

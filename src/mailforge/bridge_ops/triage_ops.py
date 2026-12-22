@@ -281,6 +281,14 @@ def _attachments(data: dict[str, Any], site: str, store: Any, settings: Any) -> 
     }
 
 
+def _private_to(store: Any, *texts: Any) -> bool:
+    """Mail to (or naming) a person who is private to the owner."""
+    from .. import privacy
+
+    known = privacy.people(store)
+    return bool(known) and any(privacy.holds(str(t or ""), known) for t in texts)
+
+
 def _outbox(data: dict[str, Any], site: str, store: Any, settings: Any) -> dict[str, Any]:
     from ..mail.normalize import untrusted_metadata
 
@@ -295,6 +303,7 @@ def _outbox(data: dict[str, Any], site: str, store: Any, settings: Any) -> dict[
              "subject": untrusted_metadata(r["subject"], 160),
              "created_at": r["created_at"], "expires_at": r["expires_at"]}
             for r in store.list_staged_sends(site_id=site, limit=limit)
+            if not _private_to(store, r["recipient"], r["subject"], r["body"])
         ]}
     return {"sent": [
         {"id": int(r["id"]), "draft_id": r["draft_id"], "outcome": r["outcome"],
@@ -304,6 +313,7 @@ def _outbox(data: dict[str, Any], site: str, store: Any, settings: Any) -> dict[
          "error": untrusted_metadata(r["error_text"], 200),
          "created_at": r["created_at"], "completed_at": r["completed_at"]}
         for r in store.list_sent_messages(site_id=site, limit=limit)
+        if not _private_to(store, r["to_addrs"], r["subject"], r["body"])
     ]}
 
 
@@ -312,7 +322,7 @@ def _sent(data: dict[str, Any], site: str, store: Any, settings: Any) -> dict[st
 
     bc = _bc()
     row = store.get_sent_message(bc._required_int(data, "id"))
-    if row is None or row["site_id"] != site:
+    if row is None or row["site_id"] != site or _private_to(store, row["to_addrs"], row["subject"], row["body"]):
         raise _err("id not found for site")
     return {
         "id": int(row["id"]), "outcome": row["outcome"], "origin": row["origin"],

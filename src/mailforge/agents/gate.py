@@ -21,6 +21,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from .. import privacy
 from ..bridge_cli import BridgeInputError
 from . import store as astore
 from .capabilities import Capability
@@ -124,6 +125,7 @@ def call(
                            "mailbox": str(mailbox or "")[:120], "request_id": rid}
 
     def refuse(err: GateError, *, ids: list[int] | None = None, cap: str | None = None) -> None:
+        err.message = str(privacy.mask(err.message, privacy.people(store)))
         astore.record_action(store, **row, capability=cap, message_ids=ids, outcome="refused",
                              reason=f"{err.status} {err.message}")
         if spec is not None and spec.write:
@@ -193,6 +195,17 @@ def call(
             if draft_in_mailbox(ctx, did) is None:
                 refuse(_not_found("draft_id not found"), cap=cap)
 
+    # Mail private to the owner: an agent may see that it exists and sort it, nothing else.
+    if spec.name not in privacy.AGENT_OPS:
+        for mid in ids:
+            got = store.conn.execute("SELECT owner_private FROM messages WHERE id=?", (mid,)).fetchone()
+            if got is not None and privacy.is_private(got):
+                refuse(GateError(403, "private_to_owner", privacy.REFUSAL), ids=ids, cap=cap)
+    if spec.draft_id and "draft_id" in payload:
+        drafted = store.get_draft(int(payload["draft_id"]))
+        if drafted is not None and privacy.draft_private(store, drafted):
+            refuse(GateError(403, "private_to_owner", "this draft is private to the owner"), cap=cap)
+
     bucket = bucket_for(spec.name)
     if bucket is not None:
         used, oldest = day_used(store, agent_id, bucket)
@@ -229,6 +242,8 @@ def call(
         raise GateError(500, "internal_error", "the operation failed; see the MailForge log") \
             from None
 
+    # The last net: whatever an op returned, a private address in it is withheld.
+    data = privacy.mask(data, privacy.people(store))
     touched = ctx.message_ids or ids
     action_id = astore.record_action(
         store, **row, capability=cap, message_ids=touched or None, draft_id=ctx.draft_id,

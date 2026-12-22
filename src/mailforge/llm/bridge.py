@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 
 import httpx
 
+from ..privacy import check_outgoing
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..config import Settings
 
@@ -719,6 +721,7 @@ class LMStudioBridge:
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         try:
+            check_outgoing(payload)  # a private person's address never goes to a model
             async with httpx.AsyncClient(timeout=self.timeout) as c:
                 r = await c.post(
                     f"{base_url}/chat/completions", json=payload, headers=headers
@@ -956,6 +959,7 @@ class LMStudioBridge:
         # never committed as READY.
         batch_size = 32
         try:
+            check_outgoing(texts)
             async with httpx.AsyncClient(timeout=self.timeout) as c:
                 async def _request_batch(batch: list[str]) -> list[list[float]]:
                     try:

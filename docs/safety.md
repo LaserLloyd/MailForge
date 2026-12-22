@@ -51,3 +51,24 @@ Every heavy security layer has a regex/heuristic fallback, so the architecture
 stays safe before you install any of the optional ML models.
 
 ---
+
+## Mail private to the owner
+
+A contact form's notification names the visitor. The owner needs the address; no agent and no model may have it.
+`[[private_rules]]` in `config.toml` (or `mailforge private add`) names such mail:
+
+```toml
+[[private_rules]]
+name = "Contact form"            # what agents are told
+from_addr = "form@example.com"   # * matches anything; every condition given must hold
+subject = "[Contact] *"
+# header = "X-Form-Id: contact*" # new mail only: headers of stored mail are not kept
+# mailbox = "work"
+# own_addresses = ["hello@example.org"]  # yours, at a domain none of your mailboxes uses
+```
+
+The mark is decided before the message is stored; if the check fails, the message is private. Addresses at your own
+mailbox domains are never treated as a visitor's. What the owner writes to a visitor, and what the visitor answers, is
+private too. See `mailforge/privacy.py` for the two nets behind the rules. Limits: a name without the address, an
+address inside an image or a compressed file, and anything an agent or model saw before the rule existed are not
+covered; removing a rule does not make marked mail readable again.

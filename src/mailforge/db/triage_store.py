@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS server_moves (
   due_at TEXT NOT NULL, new_uid INTEGER, error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, done_at TEXT);
 CREATE INDEX IF NOT EXISTS server_moves_due ON server_moves(status, due_at);
+CREATE TABLE IF NOT EXISTS private_people (addr TEXT PRIMARY KEY, why TEXT);
 CREATE TABLE IF NOT EXISTS image_allow (sender TEXT PRIMARY KEY, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS triage_meta (key TEXT PRIMARY KEY, value TEXT);
 """
@@ -85,6 +86,9 @@ TRIAGE_COLUMNS = {
     "summary_asks": "INTEGER NOT NULL DEFAULT 0",
     # Later until a day (local YYYY-MM-DD): the mail comes back in Today then.
     "remind_on": "TEXT",
+    # Private to the owner (privacy.py): no agent and no model sees who wrote it.
+    "owner_private": "INTEGER NOT NULL DEFAULT 0",
+    "private_rule": "TEXT",
 }
 
 #: Draft states that count as "a draft is ready for you" on a list row.
@@ -234,14 +238,18 @@ class TriageStoreMixin:
         """Later, until ``day`` (a local date, YYYY-MM-DD): out of the way now, back in
         Today on that day. Works from any place but Trash; the mail returns to the inbox."""
         when = date.fromisoformat(str(day)).isoformat()  # a bad date raises before any write
-        ids = [int(i) for i in message_ids]
+        given = [int(i) for i in message_ids]
+        ids = [int(r["id"]) for r in self.conn.execute(
+            "SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND trashed=0 "
+            "AND purged_at IS NULL AND screening_status!='SPAM'", (json.dumps(given),))]
+        if given and not ids:
+            raise ValueError("mail in Trash or Spam cannot come back in Today; restore it first")
         if not ids:
             return 0
         self.set_triage_state(ids, "later", commit=False)
         ph = ",".join("?" for _ in ids)
         cur = self.conn.execute(
-            f"UPDATE messages SET remind_on=?, archived=0 WHERE id IN ({ph}) AND trashed=0 "
-            "AND purged_at IS NULL", (when, *ids))
+            f"UPDATE messages SET remind_on=?, archived=0 WHERE id IN ({ph})", (when, *ids))
         self.conn.commit()
         poke = getattr(self, "_poke_seen_sync", None)
         if poke:
@@ -669,7 +677,7 @@ class TriageStoreMixin:
         return self.conn.execute(
             "SELECT m.id, m.from_addr, m.subject, m.sanitized_text, m.screening_status, m.quarantined "
             "FROM messages m WHERE m.purged_at IS NULL AND m.found_in_trash=0 AND m.archived=0 "
-            f"AND m.trashed=0 AND m.triage_state='new' AND m.quarantined=0 AND {_INBOX_VISIBLE_SQL} "
+            f"AND m.trashed=0 AND m.triage_state='new' AND m.quarantined=0 AND m.owner_private=0 AND {_INBOX_VISIBLE_SQL} "
             f"AND UPPER({_SCREEN}) IN ({sql_status_list(statuses)}) "
             f"AND {where} ORDER BY datetime(m.received_at) DESC LIMIT ?",
             (int(limit),),

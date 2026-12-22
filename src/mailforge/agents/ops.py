@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import bridge_cli as bc
+from .. import privacy
 from ..bridge_ops import guidance_ops, triage_ops
 from ..triage.tags import TAGS
 from . import store as astore
@@ -262,6 +263,8 @@ def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     rows = ctx.store.conn.execute(sql, params).fetchall()
     out = []
     for r in rows:
+        if privacy.draft_private(ctx.store, r):
+            continue
         row = bc._draft_row(r, ctx.store, full=False)
         row["author"] = r["author"] or ""
         out.append(row)
@@ -276,8 +279,9 @@ def _trash_queue(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     rows = [r for r in ctx.store.trash_queue(retention_days=days, site_id=ctx.site)
             if str(r["account_name"]) == ctx.mailbox][:limit]
     return {"retention_days": days, "queue": [
-        {"id": int(r["id"]), "from": untrusted_metadata(r["from_addr"], 80),
-         "subject": untrusted_metadata(r["subject"], 80), "received_at": r["received_at"],
+        {"id": int(r["id"]), "from": "" if privacy.is_private(r) else untrusted_metadata(r["from_addr"], 80),
+         "subject": privacy.WITHHELD if privacy.is_private(r) else untrusted_metadata(r["subject"], 80),
+         "received_at": r["received_at"],
          "trashed_at": r["trashed_at"], "screening_status": r["screening_status"],
          "due_at": r["due_at"] or "next sweep (spam / scam: no holding period)"}
         for r in rows
@@ -297,7 +301,8 @@ def _search(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         row = message_in_mailbox(ctx, mid)
         # Only this mailbox, and never mail whose body agents may not read: a
         # match would reveal what a withheld body says.
-        if row is None or row["trashed"] or _readable(row):
+        # Nor private mail: a match would say who wrote it.
+        if row is None or row["trashed"] or _readable(row) or privacy.is_private(row):
             continue
         out.append(bc._message_json(row))
         if len(out) >= limit:
@@ -698,6 +703,8 @@ def _export_taxes(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
 
     year = bc._bounded_int(p, "year", 0, 1990, 2200)
     data = tax_year(ctx.store, year, mailbox=ctx.mailbox)
+    hidden = {int(r["id"]) for r in ctx.store.conn.execute("SELECT id FROM messages WHERE owner_private=1")}
+    data.rows[:] = [r for r in data.rows if int(r.id) not in hidden]
     return {"year": year, "mailbox": ctx.mailbox, "rows": len(data.rows), "csv": to_csv(data)}
 
 

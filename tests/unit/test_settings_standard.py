@@ -144,7 +144,7 @@ def test_settings_search_finds_rows() -> None:
     hits = settings_page.search_settings("quarantine")
     assert hits and hits[0]["section"] == "privacy" and hits[0]["anchor"] == "privacy-quarantine-gate"
     assert hits[0]["href"] == "/settings/privacy#privacy-quarantine-gate"
-    assert settings_page.search_settings("api key")[0]["section"] == "ai"  # a synonym
+    assert settings_page.search_settings("api key")[0]["section"] == "keys"  # the page made for it (0.11)
     assert settings_page.search_settings("DARK MODE")[0]["anchor"] == "appearance-picker"  # case, synonym
     assert settings_page.search_settings("signature") and settings_page.search_settings("pin")
     assert settings_page.search_settings("") == [] and settings_page.search_settings("   ") == []

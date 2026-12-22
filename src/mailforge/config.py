@@ -311,6 +311,32 @@ GITHUB_SECURITY_SUBJECTS = (
 )
 
 
+class PrivateRule(BaseModel):
+    """Mail that is private to the owner (see mailforge/privacy.py): agents and models never
+    see who wrote it. ``*`` matches anything; case does not matter; every condition given must
+    hold, and a sender, a subject or a header is required."""
+
+    name: str
+    from_addr: str = ""  # "form@example.com" or "*@forms.example.com"
+    subject: str = ""  # "[Contact] *"
+    header: str = ""  # "X-Form-Id: contact*"; new mail only, stored mail keeps no headers
+    mailbox: str = ""  # the mailbox's label; empty = every mailbox
+    #: Your own addresses the mail may name (a site's public address): not a private person.
+    own_addresses: list[str] = Field(default_factory=list)
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def _names_something(self) -> "PrivateRule":
+        if not self.name.strip():
+            raise ValueError("a private rule needs a name")
+        wide = {"", "*"}
+        if all(v.strip() in wide for v in (self.from_addr, self.subject, self.header)):
+            raise ValueError("a private rule needs a sender, a subject or a header to match")
+        if self.header and ":" not in self.header:
+            raise ValueError("write the header as Name: value")
+        return self
+
+
 class CategoryRule(BaseModel):
     """A deterministic sender rule that files mail into its own category.
 
@@ -622,6 +648,7 @@ class Settings(BaseSettings):
     ui: UiSettings = Field(default_factory=UiSettings)
     translation: TranslationSettings = Field(default_factory=TranslationSettings)
     tagging: TaggingSettings = Field(default_factory=TaggingSettings)
+    private_rules: list[PrivateRule] = Field(default_factory=list)
     category_rules: list[CategoryRule] = Field(default_factory=default_category_rules)
     db_path: str = Field(default_factory=lambda: str(default_db_path()))
 

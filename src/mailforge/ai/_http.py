@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ..privacy import check_outgoing
+
 from .base import (
     BackendAuth,
     BackendBusy,
@@ -140,6 +142,7 @@ class HttpBackend:
     async def _post_json(self, url: str, body: dict[str, Any], headers: dict[str, str]) -> Any:
         """POST and return the parsed JSON answer; HTTP and provider-body errors
         become the matching :class:`BackendError`."""
+        check_outgoing(body)  # a private person's address never goes to a model
         chunks: list[bytes] = []
         size = 0
         async with httpx.AsyncClient(timeout=self.timeout) as client:

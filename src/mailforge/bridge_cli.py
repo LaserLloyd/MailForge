@@ -116,8 +116,20 @@ def _row_screening_status(row: Any) -> str:
 
 
 def _message_json(row: Any, *, full: bool = False) -> dict[str, Any]:
+    from . import privacy
     from .mail.normalize import neutralize_delimiters, untrusted_metadata
 
+    if privacy.is_private(row):
+        # Private to the owner: that it exists, when, which rule, and what the inbox says it needs.
+        return {
+            "id": int(row["id"]), "site_id": row["site_id"], "account_name": row["account_name"],
+            "from_addr": "", "from_name": "", "to_addrs": "", "subject": privacy.WITHHELD,
+            "metadata_untrusted": True, "received_at": row["received_at"] or "",
+            "has_attachments": False, "seen": bool(row["seen"]), "archived": _row_flag(row, "archived"),
+            "trashed": _row_flag(row, "trashed"), "screening_status": _row_screening_status(row),
+            "screening_reason": "", "private": True, "private_rule": _row_text(row, "private_rule"),
+            "needs": _row_text(row, "needs"), "body_withheld": privacy.REFUSAL,
+        }
     body = neutralize_delimiters(row["sanitized_text"] or "")
     # Header fields are attacker-controlled and travel outside the body's
     # untrusted framing: one line, no brackets/control chars, bounded — and
@@ -262,7 +274,14 @@ def _daily_brief(store: Any, site: str) -> dict[str, Any]:
 
     from .mail.normalize import untrusted_metadata
 
+    from . import privacy
+
     def _brief_row(row: Any) -> dict[str, Any]:
+        if privacy.is_private(row):
+            return {"id": int(row["id"]), "from": privacy.WITHHELD, "subject": str(row["private_rule"] or ""),
+                    "received_at": row["received_at"] or "", "category": "", "quarantined": bool(row["quarantined"]),
+                    "screening_status": str(row["screening_status"] or "UNSCREENED"), "draft_state": "",
+                    "private": True}
         return {
             "id": int(row["id"]),
             "from": untrusted_metadata(row["from_name"] or row["from_addr"] or "", 120),
@@ -301,6 +320,8 @@ def _daily_brief(store: Any, site: str) -> dict[str, Any]:
             _brief_row(r)
             for r in store.list_received(limit=10, site_id=site, needs_action_only=True)
         ],
+        # Mail private to the owner, as counts only: {"Contact form": {"new": 2, "open": 3}}.
+        "private": _private_counts(store, site),
         "quarantined": [
             _brief_row(r)
             for r in store.list_received(limit=5, site_id=site, quarantined_only=True)
@@ -338,6 +359,17 @@ def _daily_brief(store: Any, site: str) -> dict[str, Any]:
             if r["kind"] == "request"
         ],
     }
+
+
+def _private_counts(store: Any, site: str) -> dict[str, dict[str, int]]:
+    out: dict[str, dict[str, int]] = {}
+    for r in store.conn.execute(
+        "SELECT m.private_rule AS rule, SUM(m.triage_state='new') AS fresh, COUNT(*) AS n FROM messages m "
+        "JOIN accounts a ON a.id=m.account_id WHERE m.owner_private=1 AND a.site_id=? AND m.archived=0 "
+        "AND m.trashed=0 AND m.purged_at IS NULL AND m.screening_status!='SPAM' "
+        "AND m.triage_state IN ('new','later') GROUP BY m.private_rule ORDER BY m.private_rule", (site,)):
+        out[str(r["rule"] or "private")] = {"new": int(r["fresh"] or 0), "open": int(r["n"])}
+    return out
 
 
 def _guidance_changes_for(store: Any, site: str, since: str) -> list[dict[str, Any]]:

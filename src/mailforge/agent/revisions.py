@@ -47,6 +47,10 @@ async def revise_draft(
             "source message is quarantined — release it in the local UI first"
         )
     source = store.get_message(int(draft["message_id"]))
+    from .. import privacy
+
+    if privacy.draft_private(store, draft):
+        raise ValueError("this mail is private to the owner, so no model may read it")
     if source is not None and not ai_may_read(source["screening_status"]):
         raise ValueError(
             "source message is withheld by inbound screening — mark it content-related first"

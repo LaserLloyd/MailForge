@@ -30,7 +30,13 @@ STATUS_WORDS = {"present": "Saved", "missing": "Missing", "refused": "Refused",
 
 
 class KeyProblem(ValueError):
-    """A key could not be set, tested or removed. The message is safe to show."""
+    """A key could not be set, tested or removed. The message is safe to show. ``refused``:
+    the server looked at the key and said no (as opposed to not being reachable);
+    ``untestable``: this kind of key can only be tried by using it."""
+
+    def __init__(self, message: str, *, refused: bool = False, untestable: bool = False) -> None:
+        super().__init__(message)
+        self.refused, self.untestable = refused, untestable
 
 
 @dataclass(frozen=True)
@@ -206,10 +212,12 @@ def check(settings: Any, key_id: str, value: str | None = None) -> None:
         else:
             host, port, tls = _smtp_of(settings, target)
             if getattr(target, "auth_method", "password") == "xoauth2":
-                raise KeyProblem("an OAuth2 token for outgoing mail is only tried when you send")
+                raise KeyProblem("an OAuth2 token for outgoing mail can only be tried by sending", untestable=True)
             test_smtp_login(host, port, target.username, value, tls)
     except AccountError as e:
-        raise KeyProblem(str(e)) from None
+        from .mail.problems import explain
+
+        raise KeyProblem(str(e), refused=explain(str(e)).kind == "refused") from None
 
 
 def _smtp_of(settings: Any, target: Any) -> tuple[str, int, bool]:
@@ -239,6 +247,8 @@ def _check_model(settings: Any, level: str, value: str | None) -> None:
             raise KeyProblem("choose the service under Settings, AI first")
         if not key:
             raise KeyProblem("nothing is saved yet")
+        if not key.isascii() or not key.isprintable():
+            raise KeyProblem("that is not a key: it holds a character no key has (a pasted quote mark?)")
         headers = {"Authorization": f"Bearer {key}"}
         if level == "hosted" and ai.hosted.kind == "anthropic":
             headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
@@ -250,63 +260,80 @@ def _check_model(settings: Any, level: str, value: str | None) -> None:
     except httpx.HTTPError as e:
         raise KeyProblem(f"the server could not be reached ({type(e).__name__})") from None
     if r.status_code in (401, 403):
-        raise KeyProblem(f"the server refused the key (HTTP {r.status_code})")
-    if r.status_code not in (200, 404):  # 404: no model list, but the key was not refused
+        raise KeyProblem(f"the server refused the key (HTTP {r.status_code})", refused=True)
+    if r.status_code == 404:
+        raise KeyProblem("the server has no model list at that address, so the key could not be confirmed; check "
+                         "the address under Settings, AI", untestable=True)
+    if r.status_code != 200:
         raise KeyProblem(f"the server answered HTTP {r.status_code}; the key was neither accepted nor refused")
+
+
+def write_value(settings: Any, key_id: str, value: str | None) -> None:
+    """Put ``value`` into the system keyring (None = delete it). Blocking while the store is
+    locked: the UI calls it in a thread. Touches no database."""
+    from . import secrets as S
+
+    kind, target = _find(settings, key_id)
+    skind, account = {"imap": ("imap", getattr(target, "name", "")),
+                      "smtp": ("smtp", getattr(target, "username", "")),
+                      "model": ("llm", "api" if target == "hosted" else "platform")}[kind]
+    try:
+        if value is None:
+            S.delete_secret(skind, account)
+        else:
+            S.set_secret(skind, account, value)
+    except Exception as e:  # noqa: BLE001 - keyring backends raise many types
+        raise KeyProblem(f"the system keyring did not accept it ({type(e).__name__})") from None
+
+
+def editable(store: Any, settings: Any, key_id: str) -> None:
+    """Raise when this key is not ours to change (it comes from the environment)."""
+    kind, target = _find(settings, key_id)
+    if kind == "model":
+        row = next((r for r in _model_rows(store, settings) if r.id == key_id), None)
+        if target == "local" or (row is not None and not row.editable):
+            raise KeyProblem("this key comes from the service's environment; change it there")
+
+
+def record_change(store: Any, settings: Any, key_id: str, *, worked: bool, removed: bool = False) -> None:
+    forget(store, key_id)
+    if worked:
+        note(store, key_id, True)
+    _audit(store, "key_removed" if removed else "key_replaced", key_id)
+    kind, target = _find(settings, key_id)
+    if kind == "imap" and not removed:
+        from .mail.sync_state import registry
+
+        registry.request_refresh(target.name)  # a listener waiting out a failure tries again now
 
 
 def replace(store: Any, settings: Any, key_id: str, value: str, *, test: bool = True) -> str:
     """Save a new value (into the system keyring only), after it worked. Returns what happened.
     With ``test`` a value the server refuses, or that could not be tried, is not saved."""
-    from . import secrets as S
-
-    kind, target = _find(settings, key_id)
     value = str(value or "").strip()
     if not value:
         raise KeyProblem("enter the new value")
-    if kind == "model":
-        row = next((r for r in _model_rows(store, settings) if r.id == key_id), None)
-        if target == "local" or (row is not None and not row.editable):
-            raise KeyProblem("this key comes from the service's environment; change it there")
+    editable(store, settings, key_id)
     if test:
         try:
             check(settings, key_id, value)
         except KeyProblem as e:
-            raise KeyProblem(f"Not saved: {e}") from None
-    skind, account = {"imap": ("imap", getattr(target, "name", "")),
-                      "smtp": ("smtp", getattr(target, "username", "")),
-                      "model": ("llm", "api" if target == "hosted" else "platform")}[kind]
+            if not e.untestable:
+                raise KeyProblem(f"Not saved: {e}", refused=e.refused) from None
+            test = False
     try:
-        S.set_secret(skind, account, value)
-    except Exception as e:  # noqa: BLE001 - keyring backends raise many types
-        raise KeyProblem(f"Not saved: the system keyring did not accept it ({type(e).__name__})") from None
-    forget(store, key_id)
-    if test:
-        note(store, key_id, True)
-    _audit(store, "key_replaced", key_id)
-    if kind == "imap":
-        from .mail.sync_state import registry
-
-        registry.request_refresh(target.name)  # a listener waiting out a failure tries again now
+        write_value(settings, key_id, value)
+    except KeyProblem as e:
+        raise KeyProblem(f"Not saved: {e}") from None
+    record_change(store, settings, key_id, worked=test)
     return "Saved. It works." if test else "Saved, not tested."
 
 
 def remove(store: Any, settings: Any, key_id: str) -> None:
     """Forget the saved value. The mailbox or service stays set up and says the key is missing."""
-    from . import secrets as S
-
-    kind, target = _find(settings, key_id)
-    if kind == "model" and target == "local":
-        raise KeyProblem("this key comes from the service's environment; remove it there")
-    skind, account = {"imap": ("imap", getattr(target, "name", "")),
-                      "smtp": ("smtp", getattr(target, "username", "")),
-                      "model": ("llm", "api" if target == "hosted" else "platform")}[kind]
-    try:
-        S.delete_secret(skind, account)
-    except Exception as e:  # noqa: BLE001
-        raise KeyProblem(f"Not removed: {type(e).__name__}") from None
-    forget(store, key_id)
-    _audit(store, "key_removed", key_id)
+    editable(store, settings, key_id)
+    write_value(settings, key_id, None)
+    record_change(store, settings, key_id, worked=False, removed=True)
 
 
 def test_saved(store: Any, settings: Any, key_id: str) -> None:
@@ -314,7 +341,7 @@ def test_saved(store: Any, settings: Any, key_id: str) -> None:
     try:
         check(settings, key_id)
     except KeyProblem as e:
-        if "refused" in str(e).lower():
+        if e.refused:
             note(store, key_id, False)
         raise
     note(store, key_id, True)

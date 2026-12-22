@@ -355,6 +355,9 @@ def render_drawer(
             if site_error:
                 ui.notify(site_error, type="negative", timeout=8000)
                 return
+            if int(_value(message, "owner_private", 0) or 0):
+                ui.notify("This mail is private to you, so no model may read it.", type="warning")
+                return
             try:
                 if store.is_quarantined(int(_value(message, "id"))):  # type: ignore[attr-defined]
                     ui.notify(

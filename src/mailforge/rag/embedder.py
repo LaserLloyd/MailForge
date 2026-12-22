@@ -165,6 +165,8 @@ async def ingest_thread_history(
             site_id = account["site_id"]
     total = 0
     for msg in messages:
+        if int(msg["owner_private"] or 0):
+            continue  # private to the owner: not embedded, not retrievable
         text = (msg["sanitized_text"] or "").strip()
         if not text:
             continue

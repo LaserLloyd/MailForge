@@ -101,6 +101,18 @@ def test_today_lists_bills_by_date_and_people_by_wait_whatever_their_state(store
     assert done not in t.rows
 
 
+def test_an_old_need_is_found_under_any_number_of_newer_mails(store, monkeypatch):
+    monkeypatch.setattr(TD, "LIST_LIMIT", 5)
+    back = _add(store, "back", "news@garden.example", "Weekly tips", "Prune.", days=60, bulk=True)
+    A.remind(store, [back], _day(1))
+    store.conn.execute("UPDATE messages SET remind_on=? WHERE id=?", (_day(0), back))
+    bill = _add(store, "bill", "billing@a.example", "Invoice 1", f"Amount due: $5.00\nDue date: {_day(-9)}",
+                days=50, state="later")
+    for i in range(12):
+        _add(store, f"n{i}", "news@garden.example", "Weekly tips", "Prune.", days=i / 10, bulk=True, state="later")
+    assert [n.message_id for n in TD.collect(store).needs] == [back, bill]
+
+
 def test_a_mail_that_was_answered_or_saved_leaves_today(store):
     a = _add(store, "a", "alex@studio.example", "Plan", ASK)
     b = _add(store, "b", "bo@studio.example", "Plan", ASK)
@@ -131,6 +143,25 @@ def test_done_and_plain_later_end_a_reminder_and_a_bad_date_changes_nothing(stor
     with pytest.raises(ValueError):
         A.remind(store, [mid], "next week")
     assert store.get_message(mid)["triage_state"] == "done"
+
+
+def test_mail_in_trash_or_spam_cannot_be_put_away(store):
+    mid = _add(store, "a", "alex@studio.example", "Plan", ASK)
+    for action in ("delete", "spam"):
+        res = A.apply(store, action, [mid])
+        with pytest.raises(ValueError, match="Trash or Spam"):
+            A.remind(store, [mid], _day(3))
+        assert store.get_message(mid)["triage_state"] == "done"
+        A.undo(store, res.action_id)
+
+
+def test_an_agents_undo_does_not_erase_your_reminder(store):
+    from mailforge.agents.undo import _comparable
+
+    mid = _add(store, "a", "alex@studio.example", "Plan", ASK, state="later")
+    after = store.snapshot([mid])
+    A.remind(store, [mid], _day(3))
+    assert _comparable(after) != _comparable(store.snapshot([mid]))
 
 
 def test_remind_choices_are_all_in_the_future_on_every_weekday():

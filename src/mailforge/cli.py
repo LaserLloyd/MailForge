@@ -1056,6 +1056,75 @@ def keys_remove(key_id: str = typer.Argument(...),
     typer.secho(f"{key_id} removed", fg="green")
 
 
+private_app = typer.Typer(no_args_is_help=True, help="Mail private to you: agents and models never see who wrote it.")
+app.add_typer(private_app, name="private")
+
+
+@private_app.command("add")
+def private_add(
+    name: str = typer.Option(..., "--name", help='What agents are told, e.g. "Contact form".'),
+    from_addr: str = typer.Option("", "--from", help='Sender, * allowed: "form@example.com".'),
+    subject: str = typer.Option("", "--subject", help='Subject, * allowed: "[Contact] *".'),
+    header: str = typer.Option("", "--header", help='A header of new mail: "X-Form-Id: contact*".'),
+    mailbox: str = typer.Option("", "--mailbox", help="Only in this mailbox (its label)."),
+) -> None:
+    """Add a rule (all conditions given must hold) and mark the stored mail it matches.
+    Restart a running service afterwards."""
+    from pydantic import ValidationError
+
+    from . import privacy
+    from .config import PrivateRule
+
+    _announce()
+    settings, store = _keys_ctx()
+    try:
+        rule = PrivateRule(name=name.strip(), from_addr=from_addr.strip(), subject=subject.strip(),
+                           header=header.strip(), mailbox=mailbox.strip())
+    except ValidationError as e:
+        typer.secho("Not added: " + "; ".join(str(x["msg"]) for x in e.errors()), fg="red", err=True)
+        raise typer.Exit(code=2) from None
+    if any(r.name.lower() == rule.name.lower() for r in settings.private_rules):
+        typer.secho(f"A rule called {rule.name} exists already.", fg="red", err=True)
+        raise typer.Exit(code=1)
+    settings.private_rules.append(rule)
+    settings.save()
+    n = privacy.apply_rules(store, settings)
+    typer.secho(f"Added {rule.name}. {n} stored message(s) are now private.", fg="green")
+    if not n:
+        typer.secho("No stored message matched: check the pattern against a real one if there should be some.",
+                    fg="yellow")
+    typer.secho(_restart_hint("so new mail follows the rule"), fg="yellow")
+
+
+@private_app.command("list")
+def private_list() -> None:
+    """The rules, with how many stored messages each covers. No addresses are printed."""
+    settings, store = _keys_ctx()
+    counts = {str(r["private_rule"]): int(r["n"]) for r in store.conn.execute(
+        "SELECT private_rule, COUNT(*) AS n FROM messages WHERE owner_private=1 GROUP BY private_rule")}
+    for r in settings.private_rules:
+        what = ", ".join(f"{k} {v}" for k, v in (("from", r.from_addr), ("subject", r.subject),
+                                                 ("header", r.header), ("mailbox", r.mailbox)) if v)
+        typer.echo(f"{'on ' if r.enabled else 'off'}  {r.name}: {what}  ({counts.pop(r.name, 0)} messages)")
+    for name, n in counts.items():
+        typer.echo(f"     {name}: {n} messages")
+    people = store.conn.execute("SELECT COUNT(*) FROM private_people").fetchone()[0]
+    typer.echo(f"{people} private address(es) guarded")
+
+
+@private_app.command("remove")
+def private_remove(name: str = typer.Argument(...)) -> None:
+    """Remove a rule. Mail already marked stays private."""
+    settings, _store = _keys_ctx()
+    left = [r for r in settings.private_rules if r.name.lower() != name.strip().lower()]
+    if len(left) == len(settings.private_rules):
+        typer.secho(f"No rule called {name}.", fg="red", err=True)
+        raise typer.Exit(code=1)
+    settings.private_rules[:] = left
+    settings.save()
+    typer.secho(f"Removed {name}. Mail already marked stays private.", fg="green")
+
+
 @app.command("backup")
 def backup_command(
     list_only: bool = typer.Option(False, "--list", help="Only list what is there."),

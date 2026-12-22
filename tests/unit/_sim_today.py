@@ -109,6 +109,32 @@ async def test_the_owner_can_choose_to_go_back_to_the_list_instead(tmp_path):
         assert "Select a message to read" in _texts(user)
 
 
+async def test_a_hostile_sender_address_stays_text(tmp_path):
+    """A header is attacker text: it must not become an attribute or script on the Newsletters page."""
+    from mailforge.ui.pages import senders as senders_page
+
+    from test_today import _add
+
+    bad = '"n :title=alert(1) onclick=x x={a}"@e.example\\'
+    store, ids = build_store(tmp_path / "a.db")
+    for i in range(2):
+        _add(store, f"bad{i}", bad, "Weekly tips", "Prune.", days=i, bulk=True)
+    async with user_simulation(lambda: senders_page.render(store)) as user:
+        await user.open("/")
+        cards = [e for e in user.client.elements.values() if "mf-sender" in e.classes]
+        assert bad.lower() in [c._props["data-sender"] for c in cards]
+        assert all(set(c._props) <= {"data-sender"} for c in cards)
+
+
+async def test_tag_chips_stay_on_rows_outside_today(tmp_path):
+    store, ids, root = _page(tmp_path, view="new")
+    async with user_simulation(root) as user:
+        await user.open("/")
+        row = _row(user, ids["friend"])
+        shown = " ".join(e.content for e in row.descendants() if isinstance(e, ui.html))
+        assert ">Reply<" in shown and ">People<" in shown
+
+
 async def test_a_mailbox_in_trouble_is_said_above_the_list_in_words(tmp_path):
     store, ids, root = _page(tmp_path)
     registry.update("work", state="backoff", last_error="_ssl.c:1015: The handshake operation timed out")
