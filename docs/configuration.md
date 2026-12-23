@@ -50,6 +50,8 @@ lm_studio_host = "127.0.0.1:1234"   # any OpenAI-compatible server (StudioForge 
 api_key_env = "MAILFORGE_LLM_API_KEY"  # sent as Authorization: Bearer; STUDIOFORGE_API_KEY is the fallback
 chat_model = "your-chat-model"
 embedding_model = "your-embedding-model"
+embedding_base_url = ""           # where embedding_model runs when it is not the server above, e.g. "http://127.0.0.1:8081/v1"; this machine or your own network only
+embedding_key_env = ""            # variable with that server's key; the chat server's key is never sent there
 # Against StudioForge both ids are `publisher/repo/stem`; run `mailforge llm-check` to verify them.
 ttl_seconds = 1800
 context_length = 8192

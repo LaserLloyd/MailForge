@@ -72,7 +72,7 @@ def test_reasoning_only_reply_is_read_from_reasoning_content():
     assert out == '{"ok": true}'
 
 
-def test_embeddings_request_keys_priority_and_response_shape():
+def test_embeddings_request_keys_and_response_shape():
     fx = fixture("embeddings")
     with FakeStudioForge() as sf:
         sf.route("POST", "/v1/embeddings", 200,
@@ -80,7 +80,6 @@ def test_embeddings_request_keys_priority_and_response_shape():
         vectors = asyncio.run(_bridge(sf).embed(["a"]))
     req = sf.requests[0]
     assert sorted(req["body"]) == sorted(fx["expect_request_keys"])
-    assert req["body"]["priority"] == fx["expect_priority"]
     for k, v in fx["expect_request_headers"].items():
         assert req["headers"][k] == v
     assert len(vectors) == 1 and len(vectors[0]) == fx["dim_required"] == EMBED_DIM

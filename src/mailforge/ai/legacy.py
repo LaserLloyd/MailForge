@@ -38,7 +38,7 @@ LLM_DEFAULTS: dict[str, Any] = {
 }
 #: [llm] keys that stay where they are: embeddings always use the local server
 #: and the other callers still read them until each one moves to ``mailforge.ai``.
-LLM_KEPT = ("embedding_model", "ttl_seconds", "context_length")
+LLM_KEPT = ("embedding_model", "embedding_base_url", "embedding_key_env", "ttl_seconds", "context_length")
 LLM_KNOWN = set(LLM_DEFAULTS) | set(LLM_KEPT)
 
 

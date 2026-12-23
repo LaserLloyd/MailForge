@@ -73,7 +73,7 @@ def test_falls_back_to_local_on_plan_limit(http):
     b = _bridge()
     assert asyncio.run(b.chat([{"role": "user", "content": "hi"}])) == "local answer"
     assert b.last_model == "local-model"
-    assert seen[1]["json"]["priority"] == 2  # local call keeps its tier
+    assert seen[1]["json"]["priority"] == 3  # the local call states its tier
     # The API key never goes to the local server.
     assert seen[1]["headers"].get("authorization") != "Bearer sk-test"
 

@@ -37,8 +37,8 @@ def managed_sites(sites: dict[str, object] | None = None) -> tuple[str, ...]:
 async def _is_up(bridge) -> bool:
     """Non-blocking LM Studio probe: the sync ``is_up()`` is a 5 s HTTP call
     and these run inside the UI's event loop."""
-    # Embeddings always run on the local server, even with an API chat model.
-    fn = getattr(bridge, "local_up_async", None) or getattr(bridge, "is_up_async", None)
+    # The server that makes the embeddings, even with an API chat model.
+    fn = getattr(bridge, "embed_up_async", None) or getattr(bridge, "local_up_async", None) or getattr(bridge, "is_up_async", None)
     if fn is not None:
         return bool(await fn())
     import asyncio

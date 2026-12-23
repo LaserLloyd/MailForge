@@ -33,6 +33,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .llm.bridge import PRIORITY_BACKGROUND, PRIORITY_PERSON, held_back
 from .llm.frames import defang
 
 log = logging.getLogger(__name__)
@@ -226,7 +227,10 @@ async def translate_message(
         temperature=0.1,
         heavy=False,  # never the OpenClaw link — see the module docstring
         local_only=local_only,
+        priority=PRIORITY_PERSON if on_request else PRIORITY_BACKGROUND,
     )
+    if not result and held_back():
+        return "unavailable"  # busy with more urgent work: not a failed try
     model = _model_name(bridge)
     _audit(store, message_id, model, len(body), bool(result))
     if not result:

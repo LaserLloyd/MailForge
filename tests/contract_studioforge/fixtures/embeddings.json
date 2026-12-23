@@ -1,7 +1,6 @@
 {
   "_note": "derived from client code (llm/bridge.py embed): POST /v1/embeddings",
-  "expect_request_keys": ["model", "input", "priority"],
-  "expect_priority": 3,
+  "expect_request_keys": ["model", "input"],
   "expect_request_headers": {"X-SF-Client": "mailforge"},
   "dim_required": 768,
   "response_wider_than_required": {

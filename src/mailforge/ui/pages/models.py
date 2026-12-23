@@ -78,7 +78,8 @@ def render(bridge: object | None) -> None:
             )
         else:
             ui.label(f"Chat: {chat_id or '?'}")
-        ui.label(f"Embedding: {embed_id or '?'} (local server)")
+        own = getattr(bridge, "embed_url", "") if getattr(bridge, "has_own_embed_server", False) else ""
+        ui.label(f"Embedding: {embed_id or '?'} ({own or 'local server'})")
         ui.label("Change the AI model in Settings > AI.").style(
             "font-size: 12px; color: var(--text-secondary)"
         )
@@ -126,7 +127,8 @@ def render(bridge: object | None) -> None:
                 # Say so plainly when the configured ids are not served (a
                 # StudioForge server answers a short LM Studio id with 404).
                 served_ids = [_model_key(m) for m in models]
-                for role, wanted in (("chat", chat_id), ("embedding", embed_id)):
+                asked = [("chat", chat_id)] if own else [("chat", chat_id), ("embedding", embed_id)]
+                for role, wanted in asked:
                     note = describe_mismatch(str(wanted or ""), served_ids, role)
                     if note:
                         ui.label(note).classes("text-body2").style(

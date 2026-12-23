@@ -13,8 +13,8 @@ reverted or land together with an updated fixture and client.
 | Fixture | What MailForge depends on |
 |---|---|
 | `models.json` | `GET /v1/models -> data[].id`; additive fields are ignored |
-| `chat_completion.json` | request keys incl. `priority: 2` and `X-SF-Client: mailforge`; reply in `choices[0].message.content` or, for reasoning models, `reasoning_content` |
-| `embeddings.json` | request keys incl. `priority: 3`; reply `data[].{index,embedding}`; wider vectors are truncated to 768 |
+| `chat_completion.json` | request keys incl. `priority` (3; 1 when a person waits) and `X-SF-Client: mailforge`; reply in `choices[0].message.content` or, for reasoning models, `reasoning_content` |
+| `embeddings.json` | request keys, no `priority` (the server ignores it there); reply `data[].{index,embedding}`; wider vectors are truncated to 768 |
 | `errors.json` | `gpu_leased`, `priority_hold`, `insufficient_vram`, `model_not_found`, `unauthorized` all degrade to the sentinels (never raise) |
 
 MailForge does **not** use StudioForge's management API (`/api/*`: leases,

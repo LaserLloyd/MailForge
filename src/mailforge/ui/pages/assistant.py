@@ -9,6 +9,7 @@ from typing import Any
 
 from nicegui import context, ui
 
+from ...llm.bridge import PRIORITY_PERSON
 from ...security import run_output_guardrails
 from ...security.inbound_screening import ai_may_read
 from .. import presend
@@ -418,7 +419,7 @@ def render_drawer(
                     references=refs,
                     history=_history(),
                 )
-                body = _clean_body(await bridge.chat(messages, temperature=0.25))  # type: ignore[attr-defined]
+                body = _clean_body(await bridge.chat(messages, temperature=0.25, priority=PRIORITY_PERSON))  # type: ignore[attr-defined]
                 if not body:
                     presend.safe_notify(client, "The model returned no usable draft.", type="warning")
                     return

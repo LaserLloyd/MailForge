@@ -138,6 +138,15 @@ class LLMSettings(BaseModel):
     lm_studio_host: str = "localhost:1234"
     chat_model: str = "qwen/qwen3.6-35b-a3b"
     embedding_model: str = "text-embedding-nomic-embed-text-v1.5"
+    # The server that answers ``embedding_model`` when it is not the one above,
+    # e.g. ``http://127.0.0.1:8081/v1`` for a small model on this machine. Empty =
+    # the same server as chat. Only this machine or your own network: document and
+    # mail text goes there. After a change of either key every indexed document
+    # must be indexed again: ``mailforge references-refresh --reindex``.
+    embedding_base_url: str = ""
+    # Environment variable with that server's key, if it wants one. The chat
+    # server's key is never sent to it.
+    embedding_key_env: str = ""
     ttl_seconds: int = 1800
     context_length: int = 8192
     # Name of the environment variable holding the server's API key. When that

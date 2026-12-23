@@ -45,7 +45,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - Sign-in by PIN or password, with recovery that needs only access to the machine ([Accounts](docs/accounts.md))
 - Runs as a background service or in Docker on Linux, Windows and macOS; demo mode with fictional mail ([Install](docs/install.md), [Commands](docs/commands.md#demo-mode))
 
-Current version: 0.13.0, see the [changelog](CHANGELOG.md).
+Current version: 0.14.0, see the [changelog](CHANGELOG.md).
 
 ## Quick start
 
@@ -121,6 +121,7 @@ Published by Laser Lloyd, https://www.laserlloyd.com
 
 ## Recent updates
 
+- **2026-12-24 (0.14.0):** A translation or rewrite you click goes ahead of background work on a shared model server, and an automatic translation that met a busy server is tried again instead of being given up. The model that searches your reference documents can run on its own small server.
 - **2026-12-23 (0.13.0):** Reply all and Forward. Mail you answered in another program is Done here too, and changes to your mail can be undone for 7 days. A full disk or a damaged mail database is now said in plain words, with the way back.
 - **2026-12-23 (0.12.0):** Security update: mail goes to exactly the addresses the Send confirm shows, and a send that was cut off is never repeated without a warning.
 - **2026-12-23 (0.11.0):** A Today screen with what needs you and why, one page for every password and key, and daily backups with a restore command.

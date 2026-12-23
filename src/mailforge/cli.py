@@ -12,6 +12,7 @@ import getpass
 import logging
 import os
 import sys
+from typing import Any
 
 import typer
 
@@ -848,10 +849,36 @@ def ingest(
     typer.secho(f"Ingested {n} chunks.", fg="green")
 
 
+def _reindex_all(store: Any, bridge: Any, site: str | None) -> int:
+    """Index every reference document again. Returns how many failed; those keep
+    their old entries and are marked, so the next refresh tries them."""
+    import asyncio
+
+    from .rag.embedder import ingest_reference_document
+
+    if not bridge.embed_up():
+        typer.secho(f"The embedding server at {bridge.embed_url} does not answer: nothing was changed.",
+                    fg="red")
+        raise typer.Exit(code=1)
+    failed = 0
+    for doc in store.list_reference_documents(site):
+        try:
+            n = asyncio.run(ingest_reference_document(store, bridge, int(doc["id"])))
+            typer.echo(f"{doc['site_id']}: {doc['filename']}: {n} pieces with {bridge.embed_id}")
+        except Exception as e:  # noqa: BLE001 - one bad document must not stop the others
+            failed += 1
+            typer.secho(f"{doc['site_id']}: {doc['filename']}: {e}", fg="red")
+    return failed
+
+
 @app.command("references-refresh")
 def references_refresh(
     site: str = typer.Option(
         "all", "--site", help="Managed handbook to refresh: all, or a site id from config [sites]."
+    ),
+    reindex: bool = typer.Option(
+        False, "--reindex", help="Index every document again, uploads included: needed after "
+        "llm.embedding_model or llm.embedding_base_url changed."
     ),
 ) -> None:
     """Regenerate, index, and sync canonical response-bot site knowledge."""
@@ -877,6 +904,7 @@ def references_refresh(
                 sites=site_ids if requested == "all" else (requested,),
             )
         )
+        failed = _reindex_all(store, bridge, None if requested == "all" else requested) if reindex else 0
     for site_id, site_report in report.items():
         if "documents" not in site_report:
             typer.secho(f"{site_id}: {site_report.get('skipped', 'skipped')}", fg="yellow")
@@ -886,6 +914,9 @@ def references_refresh(
             for kind, doc in site_report["documents"].items()
         )
         typer.secho(f"{site_id}: {statuses}", fg="green")
+    if failed:
+        typer.secho(f"{failed} document(s) not indexed; run the command again.", fg="red")
+        raise typer.Exit(code=1)
 
 
 @app.command("audit-verify")
@@ -1261,7 +1292,11 @@ def llm_check_command(
         + ("set (sent as Authorization: Bearer)" if bridge.has_api_key else f"not set (${env_name})")
     )
     typer.echo(f"Chat model: {bridge.model_id}")
-    typer.echo(f"Embeddings: {bridge.embed_id}")
+    own = bridge.has_own_embed_server
+    typer.echo(f"Embeddings: {bridge.embed_id}" + (f" at {bridge.embed_url}" if own else ""))
+    embed_ok = not own or bridge.embed_up()
+    if not embed_ok:
+        typer.secho(f"UNREACHABLE: the embedding server at {bridge.embed_url} does not answer", fg="red")
     try:
         resp = httpx.get(f"{bridge.base_url}/models", headers=bridge._auth_headers(), timeout=timeout)
     except Exception as e:  # noqa: BLE001 - report, never traceback
@@ -1303,13 +1338,13 @@ def llm_check_command(
         p
         for p in (
             describe_mismatch(bridge.model_id, ids, "chat"),
-            describe_mismatch(bridge.embed_id, ids, "embedding"),
+            None if own else describe_mismatch(bridge.embed_id, ids, "embedding"),
         )
         if p
     ]
     for p in problems:
         typer.secho(p, fg="yellow")
-    if problems:
+    if problems or not embed_ok:
         raise typer.Exit(code=1)
     typer.secho("OK", fg="green")
 

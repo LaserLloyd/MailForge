@@ -181,7 +181,7 @@ def test_embedding_wide_vectors_are_truncated_renormalised_at_background_tier(mo
     monkeypatch.setattr(bridge_module.httpx, "AsyncClient", _Client)
     bridge = LMStudioBridge(host="localhost:1234", model_id="chat", embed_id="embed")
     vectors = asyncio.run(bridge.embed(["x"]))
-    assert seen[0]["json"]["priority"] == 3
+    assert "priority" not in seen[0]["json"]  # the server ignores it there
     assert seen[0]["headers"] == {"X-SF-Client": "mailforge"}
     assert len(vectors) == 1 and len(vectors[0]) == bridge_module.EMBED_DIM
     assert abs(sum(x * x for x in vectors[0]) - 1.0) < 1e-9

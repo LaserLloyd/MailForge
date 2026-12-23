@@ -14,7 +14,7 @@
 | `mailforge serve --no-ui` | Headless (e.g. under the service) |
 | `mailforge open` | Start the background service if needed, then open an authenticated browser session |
 | `mailforge ingest` | Embed your style guides / context docs for retrieval |
-| `mailforge references-refresh` | Rebuild the managed per-site knowledge handbooks |
+| `mailforge references-refresh` | Rebuild the managed per-site knowledge handbooks. `--reindex` indexes every reference document again: do that after `embedding_model` or `embedding_base_url` changed, because entries made by another model give wrong matches |
 | `mailforge bridge <action> --site <id> [--key-file F] [--url U]` | JSON stdin/stdout client of the agent API, as the agent whose key it is given (`MAILFORGE_AGENT_KEY`); refuses without a key |
 | `mailforge keys` | Every password and key by name and status, never a value (exit 1 when one is missing or refused); `keys set <id>`, `keys test <id>`, `keys remove <id>` |
 | `mailforge private add\|list\|remove\|forget` | Mail private to you (a contact form, for example): agents and models never see who wrote it ([Safety](safety.md#mail-private-to-the-owner)) |

@@ -26,6 +26,7 @@ import logging
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, AsyncIterator
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -73,6 +74,15 @@ def resolve_llm_api_key(llm: Any) -> str:
     from .providers import resolve_local_key
 
     return resolve_local_key(str(getattr(llm, "api_key_env", "") or ""), SHARED_API_KEY_ENV)
+
+
+def _embedding_server(llm: Any) -> tuple[str, str]:
+    """``(address, key)`` of the embedding server; empty = the chat server."""
+    import os
+
+    name = str(getattr(llm, "embedding_key_env", "") or "").strip()
+    return (str(getattr(llm, "embedding_base_url", "") or ""),
+            (os.environ.get(name) or "").strip() if name else "")
 
 
 def _fit_dim(vectors: list[list[float]], model: str) -> list[list[float]]:
@@ -286,6 +296,37 @@ def _ai_overrides(ai: Any) -> dict[str, Any]:
 _service_failed: ContextVar[bool] = ContextVar("mailforge_service_failed", default=False)
 
 
+#: Whether this task's last chat request met a busy local server: "come back later"
+#: (more urgent work is loading, or the card is taken), not a wrong answer.
+_held: ContextVar[bool] = ContextVar("mailforge_held", default=False)
+
+#: How urgent a call is for a server that schedules by it (StudioForge).
+PRIORITY_PERSON = 1  # a person pressed a button and is looking at the page
+PRIORITY_BACKGROUND = 3  # nobody waits: arriving mail, indexing
+
+
+def held_back() -> bool:
+    """True when the last chat call in this task was put off by a busy local server."""
+    return _held.get()
+
+
+def embedding_url(url: Any) -> str:
+    """``llm.embedding_base_url`` ready for use (``""`` when unset), or ``ValueError``:
+    this machine or a private network only, whatever the scheme."""
+    from .providers import validate_lan_url
+
+    url = str(url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if url.lower().startswith("https://"):
+        try:
+            validate_lan_url("http://" + url[len("https://"):])
+        except ValueError:
+            raise ValueError("embeddings stay on this machine or your own network") from None
+    url = validate_lan_url(url)
+    return url if urlsplit(url).path else url + "/v1"
+
+
 class LMStudioBridge:
     """Thin async bridge to LM Studio (spec §6).
 
@@ -320,6 +361,8 @@ class LMStudioBridge:
         primary: str = "local",
         fallback_to_local: bool = True,
         ai_disabled: bool = False,
+        embed_base_url: str = "",
+        embed_key: str = "",
     ) -> None:
         #: ``[ai] backend = "none"``: this bridge answers no chat call at all.
         self.ai_disabled = bool(ai_disabled)
@@ -327,6 +370,7 @@ class LMStudioBridge:
         self._scheme = _scheme_of(host)
         self.model_id = model_id
         self.embed_id = embed_id
+        self.configure_embeddings(embed_base_url, embed_key)
         self.ttl_seconds = ttl_seconds
         self.context_length = context_length
         self.timeout = timeout
@@ -354,6 +398,52 @@ class LMStudioBridge:
         #: The model that produced the most recent chat answer (audit/display).
         self.last_model = ""
         self._cloud_warned: set[int] = set()
+
+    def configure_embeddings(self, base_url: str, key: str = "") -> None:
+        """Where embeddings go: their own server, or with ``""`` the chat server.
+        A refused address switches them off; they never move to another server,
+        whose vectors would not fit the index."""
+        self._embed_refused = False
+        try:
+            self._embed_base_url = embedding_url(base_url)
+        except ValueError as exc:
+            log.error("llm.embedding_base_url is not used, embeddings are off: %s", exc)
+            self._embed_base_url, self._embed_refused = "", True
+        self._embed_key = str(key or "").strip()
+
+    @property
+    def embed_url(self) -> str:
+        """The ``/v1`` base URL embeddings go to."""
+        return self._embed_base_url or self.base_url
+
+    @property
+    def has_own_embed_server(self) -> bool:
+        return bool(self._embed_base_url)
+
+    def _embed_headers(self) -> dict[str, str]:
+        """The key of the server that is asked, never the other one's."""
+        if not self._embed_base_url:
+            return self._auth_headers()
+        return {"Authorization": f"Bearer {self._embed_key}"} if self._embed_key else {}
+
+    def embed_up(self) -> bool:
+        """Whether the server that makes the embeddings answers."""
+        if self.ai_disabled or self._embed_refused:
+            return False
+        if not self._embed_base_url:
+            return self.local_up()
+        try:
+            r = httpx.get(f"{self.embed_url}/models", headers=self._embed_headers(), timeout=5.0)
+        except Exception as e:
+            log.debug("embedding server probe failed: %s", _describe_exc(e))
+            return False
+        return r.status_code == 200
+
+    async def embed_up_async(self) -> bool:
+        """:meth:`embed_up` off the event loop."""
+        import asyncio
+
+        return await asyncio.to_thread(self.embed_up)
 
     def configure_cloud(
         self,
@@ -393,6 +483,7 @@ class LMStudioBridge:
         """Follow ``[ai]`` live (the Settings page saved a new choice): the next call
         uses the new server, the new model and the new level without a restart."""
         self._api_key = resolve_llm_api_key(settings.llm)
+        self.configure_embeddings(*_embedding_server(settings.llm))
         ai = getattr(settings, "ai", None)
         if ai is None:
             return
@@ -493,8 +584,11 @@ class LMStudioBridge:
         ai = getattr(settings, "ai", None)
         if ai is not None:  # a migrated config: [ai] decides which server answers
             kw.update(_ai_overrides(ai))
+        embed_base, embed_key = _embedding_server(llm)
         bridge = cls(
             embed_id=llm.embedding_model,
+            embed_base_url=embed_base,
+            embed_key=embed_key,
             ttl_seconds=llm.ttl_seconds,
             context_length=llm.context_length,
             heavy_base_url=heavy_base,
@@ -520,7 +614,7 @@ class LMStudioBridge:
         return await asyncio.to_thread(self.is_up)
 
     async def local_up_async(self) -> bool:
-        """:meth:`local_up` off the event loop (embeddings need the local server)."""
+        """:meth:`local_up` off the event loop."""
         import asyncio
 
         return await asyncio.to_thread(self.local_up)
@@ -642,6 +736,7 @@ class LMStudioBridge:
         *,
         temperature: float = 0.2,
         local_only: bool = False,
+        priority: int = PRIORITY_BACKGROUND,
     ) -> str:
         """Plain chat completion via OpenAI-compat ``/v1/chat/completions``.
 
@@ -685,6 +780,7 @@ class LMStudioBridge:
             response_format=response_format,
             temperature=temperature,
             api_key=self._api_key,
+            priority=priority,
         )
         if out:
             self.last_model = self.model_id
@@ -704,6 +800,7 @@ class LMStudioBridge:
         api_key: str = "",
         key_hint: str = LOCAL_KEY_HINT,
         local: bool = True,
+        priority: int = PRIORITY_BACKGROUND,
     ) -> str:
         """POST one OpenAI-compat chat completion to ``base_url``.
 
@@ -715,14 +812,14 @@ class LMStudioBridge:
         ``lm_studio_host`` in config.toml can point at a different
         OpenAI-compatible backend entirely, not literally LM Studio (see
         docs/MAINTAINERS.md), so every call here declares itself and its
-        tier: ``X-SF-Client: mailforge`` and ``priority: 2`` (a dispatched
-        agent's model, never a person waiting — tier 1 is reserved for that).
-        Harmless extra fields for a plain LM Studio backend; load-bearing
+        tier: ``X-SF-Client: mailforge`` and ``priority`` (1 a person waits at
+        the page, 3 background). Harmless extra fields for a plain LM Studio backend; load-bearing
         for one that supports request-tier scheduling.
         """
         if self.ai_disabled:  # [ai] backend = "none": no model call of any kind
             return ""
         _service_failed.set(False)  # an empty answer is still an answer
+        _held.set(False)
         payload: dict[str, Any] = {
             "model": model,
             "messages": defang_messages(messages),
@@ -730,7 +827,7 @@ class LMStudioBridge:
         }
         headers: dict[str, str] = {}
         if local:
-            payload["priority"] = 2
+            payload["priority"] = int(priority)
             headers["X-SF-Client"] = "mailforge"
         else:
             # Hosted APIs reject unknown fields; send only the provider's own
@@ -757,6 +854,7 @@ class LMStudioBridge:
             return _strip_think(text) if not local else text
         except Exception as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
+            _held.set(local and status in (429, 503, 507))
             # Another 4xx (too long, not accepted) is about this request, not about the server.
             _service_failed.set(isinstance(e, httpx.HTTPError) and not isinstance(e, OutgoingBlocked) and (
                 status is None or status >= 500 or status in (401, 402, 403, 404, 408, 429)))
@@ -806,6 +904,7 @@ class LMStudioBridge:
         temperature: float = 0.1,
         heavy: bool = False,
         local_only: bool = False,
+        priority: int = PRIORITY_BACKGROUND,
     ) -> dict[str, Any]:
         """Strict-JSON chat via ``response_format`` JSON schema (spec §6).
 
@@ -860,11 +959,14 @@ class LMStudioBridge:
 
         # Attempt 1: native json_schema response_format (local LM Studio).
         raw = await self.chat(
-            messages, response_format=rf, temperature=temperature, local_only=local_only
+            messages, response_format=rf, temperature=temperature, local_only=local_only,
+            priority=priority,
         )
         parsed = coerce_dict(raw)
         if parsed:
             return parsed
+        if held_back():
+            return {}  # busy: asking again at once would only knock twice
 
         # Attempt 2: json_mode fallback for weak models. Inject the schema so
         # the model knows the shape, then constrain output to a JSON object.
@@ -874,8 +976,16 @@ class LMStudioBridge:
             response_format={"type": "json_object"},
             temperature=temperature,
             local_only=local_only,
+            priority=priority,
         )
         return coerce_dict(raw2)
+
+    async def _embed_models(self) -> list[Any]:
+        """What the embeddings' own server lists (``[]`` when it does not answer)."""
+        async with httpx.AsyncClient(timeout=5.0) as c:
+            r = await c.get(f"{self.embed_url}/models", headers=self._embed_headers())
+            r.raise_for_status()
+            return list(r.json().get("data", []))
 
     async def model_id_notes(self) -> list[str]:
         """Plain-language problems with the configured chat/embedding ids.
@@ -886,18 +996,23 @@ class LMStudioBridge:
         """
         from .model_ids import describe_mismatch
 
+        def _ids(models: list[Any]) -> list[str]:
+            return [str(m.get("id") or m.get("model_key") or m.get("path") or "")
+                    for m in models if isinstance(m, dict)]
+
         try:
-            models = await self.list_models()
+            ids = _ids(await self.list_models())
         except Exception:
-            return []
-        ids = [
-            str(m.get("id") or m.get("model_key") or m.get("path") or "")
-            for m in models
-            if isinstance(m, dict)
-        ]
+            ids = []
+        embed_ids = ids
+        if self._embed_base_url and not self.ai_disabled:
+            try:
+                embed_ids = _ids(await self._embed_models())
+            except Exception:
+                embed_ids = []
         notes = [
             describe_mismatch(self.model_id, ids, "chat"),
-            describe_mismatch(self.embed_id, ids, "embedding"),
+            describe_mismatch(self.embed_id, embed_ids, "embedding"),
         ]
         return [n for n in notes if n]
 
@@ -955,7 +1070,8 @@ class LMStudioBridge:
                 report["chat"] = cand
                 report["changed"] = True
         # Embedding model: prefer configured; else first id mentioning 'embed'.
-        if not _served(self.embed_id):
+        # (with a server of its own, this list says nothing about it)
+        if not self._embed_base_url and not _served(self.embed_id):
             cand = next((i for i in ids if "embed" in i.lower()), None)
             if cand:
                 log.warning(
@@ -972,10 +1088,11 @@ class LMStudioBridge:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         """Embed ``texts`` via OpenAI-compat ``/v1/embeddings`` (768-dim).
 
-        Returns one vector per input, in order. Returns ``[]`` when LM Studio
-        is unreachable so RAG ingest/retrieve degrade gracefully (spec §4).
+        Goes to ``llm.embedding_base_url`` when that is set, else to the chat
+        server. Returns one vector per input, in order. Returns ``[]`` when the
+        server is unreachable so RAG ingest/retrieve degrade gracefully (spec §4).
         """
-        if not texts or self.ai_disabled:  # no AI: mail text goes nowhere, search stays keyword
+        if not texts or self.ai_disabled or self._embed_refused:  # no AI: mail text goes nowhere, search stays keyword
             return []
         # LM Studio rejects very large multi-input requests even when every
         # individual chunk is within the model context window. Keep batches
@@ -987,19 +1104,14 @@ class LMStudioBridge:
             async with httpx.AsyncClient(timeout=self.timeout) as c:
                 async def _request_batch(batch: list[str]) -> list[list[float]]:
                     try:
-                        # ``priority: 3`` declares this as background work.
-                        # It is a hint only: a tier-scheduling backend may
-                        # forward it on /v1/embeddings without acting on it
-                        # (request tiers often cover chat completions only),
-                        # and plain LM Studio ignores it. To keep indexing
-                        # below chat and agent loads, give the embedding model
-                        # a standing background tier in the server's own
-                        # per-model settings.
-                        payload = {"model": self.embed_id, "input": batch, "priority": 3}
+                        # No ``priority`` here: StudioForge ignores it on
+                        # /v1/embeddings. How urgent an embedding model is, is
+                        # saved per model on that server.
+                        payload = {"model": self.embed_id, "input": batch}
                         r = await c.post(
-                            f"{self.base_url}/embeddings",
+                            f"{self.embed_url}/embeddings",
                             json=payload,
-                            headers={"X-SF-Client": "mailforge", **self._auth_headers()},
+                            headers={"X-SF-Client": "mailforge", **self._embed_headers()},
                         )
                         if r.status_code >= 400:
                             raise RuntimeError(
@@ -1035,5 +1147,5 @@ class LMStudioBridge:
                     vectors.extend(await _request_batch(batch))
             return _fit_dim(vectors, self.embed_id)
         except Exception as e:
-            log.warning("embed() failed (LM Studio down?): %s", _describe_exc(e))
+            log.warning("embed() at %s failed: %s", self.embed_url, _describe_exc(e))
             return []

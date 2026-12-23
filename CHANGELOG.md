@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## 0.14.0 — 2026-12-24
+
+- **The model that searches your reference documents can have its own server** (`embedding_base_url`, `embedding_key_env` under `[llm]`), for example a small one on this machine. Not set: as before, the chat server. Only this machine or your own network is accepted, and the chat server's key is not sent there. After a change, run `mailforge references-refresh --reindex` once.
+- **On a model server that other programs share, a translation or a rewrite you click goes ahead** of background work (priority 1). Arriving mail and automatic translation wait their turn (3; they were sent as 2).
+- **An automatic translation put off by a busy server is tried again later.** It counted as a failed try, and after three the mail stayed untranslated.
+- `mailforge llm-check` names the embedding server and says when it does not answer.
+
 ## 0.13.0 — 2026-12-23
 
 **Answering**

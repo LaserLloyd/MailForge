@@ -74,7 +74,7 @@ denominator across local inference servers. The value can be any
 OpenAI-compatible chat-completions endpoint; do not assume it runs LM Studio.
 
 `LMStudioBridge._post_chat` therefore sends an identity header
-(`X-SF-Client: mailforge`) and a scheduling hint (`priority: 2`) on every chat
+(`X-SF-Client: mailforge`) and a scheduling hint (`priority`: 1 when a person waits at the page, 3 otherwise) on every chat
 request. A plain LM Studio backend ignores both; a backend with request-tier
 scheduling uses them to tell its co-tenants apart.
 

@@ -115,8 +115,8 @@ def test_identity_and_priority_still_sent_alongside_the_key():
         asyncio.run(bridge.chat([{"role": "user", "content": "x"}]))
         asyncio.run(bridge.embed(["a"]))
     chat, emb = sf.requests
-    assert chat["headers"]["X-SF-Client"] == "mailforge" and chat["body"]["priority"] == 2
-    assert emb["headers"]["X-SF-Client"] == "mailforge" and emb["body"]["priority"] == 3
+    assert chat["headers"]["X-SF-Client"] == "mailforge" and chat["body"]["priority"] == 3
+    assert emb["headers"]["X-SF-Client"] == "mailforge" and "priority" not in emb["body"]
 
 
 def test_heavy_lift_endpoint_gets_only_its_own_key():
