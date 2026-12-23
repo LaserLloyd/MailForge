@@ -65,7 +65,7 @@ async def test_pay_filter_shows_only_bills(tmp_path):
 
 async def test_draft_ready_chip_opens_editor(tmp_path):
     store, ids = build_store(tmp_path / "d.db", MAILS + EN_JA)
-    draft = _with_draft(store, ids["ask_en"], "DRAFT")
+    _with_draft(store, ids["ask_en"], "DRAFT")
     settings = Settings(imap_accounts=[])
 
     def root():

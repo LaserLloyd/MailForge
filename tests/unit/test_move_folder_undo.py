@@ -210,7 +210,7 @@ def test_a_uid_clash_in_the_destination_never_leaves_the_move_claimed(tmp_path, 
 def test_an_unexpected_error_releases_the_claim_and_is_visible(tmp_path):
     s, store, srv, mid, key = _world(tmp_path)
     with store:
-        out = ok(store, s, key, "move", "sales", {"ids": [mid], "folder": "Projects"})
+        ok(store, s, key, "move", "sales", {"ids": [mid], "folder": "Projects"})
         def boom(_a):
             raise ValueError("odd failure")
         res = F.process_moves(store, s, opener=boom, now_iso=_later())

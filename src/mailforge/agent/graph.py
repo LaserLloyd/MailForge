@@ -90,13 +90,13 @@ class AgentGraph:
             return existing
         return None
 
-    def _spend(self) -> bool:
+    def _spend(self, *, leaves: bool = False) -> bool:
         """One model call for arriving mail, counted against ``arrival_daily_cap`` when the
         backend is hosted or platform (a local model is never counted or refused)."""
         from ..triage import needs_ai
 
         try:
-            return needs_ai.spend_arrival_call(self.store, self.settings)
+            return needs_ai.spend_arrival_call(self.store, self.settings, leaves=leaves)
         except Exception:  # noqa: BLE001 - a broken meter must not stop mail handling
             log.exception("Arrival call meter failed; allowing the call")
             return True
@@ -455,6 +455,11 @@ class AgentGraph:
             log.info("Context retrieval skipped: %s", e)
 
         # --- draft (quarantined worker → body; recipient bound) ---
+        # The heavy-lift endpoint is another machine: the same rule as a hosted model.
+        far = bool(getattr(self.bridge, "heavy_leaves_machine", False))
+        heavy = not far or hosted_may_read(self.settings, screening_status)
+        if far and heavy and not needs_ai.is_remote(self.settings) and not self._spend(leaves=True):
+            heavy = False  # the day's limit is used up: the chosen model writes it
         if not self._spend():
             return self._defer_for_cap(message_id, msg, thread_id, injection_risk)
         try:
@@ -469,9 +474,7 @@ class AgentGraph:
                 site_id=site_id,
                 site_rule=self.settings.site_guidance(site_id),
                 style_block=style_block,
-                # the heavy-lift endpoint is another machine: the same rule as a hosted model
-                heavy=not getattr(self.bridge, "heavy_leaves_machine", False)
-                or hosted_may_read(self.settings, screening_status),
+                heavy=heavy,
             )
             body = model_text = (proposed.body or "").strip()
             if body:

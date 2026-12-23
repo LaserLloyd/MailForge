@@ -259,7 +259,6 @@ def add_account(
 
     Mutates and saves ``settings``. Returns the created account.
     """
-    from .db.store import open_store
 
     fields = validate_new_account(
         settings,

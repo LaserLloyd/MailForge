@@ -58,7 +58,8 @@ bypassed, the worst case stays bounded — the only thing the model can do is
   It shows edits and deleted rows. It cannot stop somebody who can write the database
   file from rebuilding the whole chain: that person is already you, on your computer.
 - **Limits worth knowing.** Whether a sender passed SPF, DKIM or DMARC is read from the
-  topmost header your provider adds; if yours adds none, a sender can write one.
+  topmost header your provider adds; if yours adds none, a sender can write one. Pick your
+  provider's server under Settings, Mailboxes ("Your provider's checking server") and only its results count.
   Mail is quarantined from an injection score of 0.85; a milder attempt stays readable,
   and what holds then is that a model can only propose. Text copied from another
   conversation into a draft is checked only where thread history was indexed, which
@@ -88,8 +89,8 @@ The mark is decided before the message is stored; if the check fails, the messag
 mailbox domains are never treated as a visitor's. A visitor's mail that is already
 stored becomes private the moment the visitor is known, and so is every
 later mail in the same conversation. A rule added from a terminal holds for the running service's next mail; a rule with a `header` is applied to stored
-mail once, when it is added. What the owner writes to a visitor, and what the visitor answers, is
-private too. From a form mail the address on the
+mail once, when it is added. What the owner writes to a visitor, what the visitor answers, and a draft that
+forwards or quotes private mail are private too. From a form mail the address on the
 form's own "Email:" line and in Reply-To is learned; without such a line, every address in it, 20 at most. A
 visitor can still type somebody else's address there: `mailforge private forget <address>` undoes it. See `mailforge/privacy.py` for the two nets behind the rules. Limits: a name without the address, an
 address inside an image or a compressed file, one under several layers of encoding or oddly spaced, and anything an agent or model saw before the rule existed are not

@@ -37,6 +37,18 @@ def normalize_status(status: Any) -> str:
     return value or "UNSCREENED"
 
 
+_WORDS = re.compile(r"\w{3,}")
+
+
+def parts_differ(plain: str, html_text: str) -> bool:
+    """True when the formatted version of a mail says something its plain text does not: the
+    person reads one, the screening and the models the other. Compared on the first
+    20,000 characters; a footer or a few extra words are normal."""
+    shown = set(_WORDS.findall((html_text or "")[:20_000].lower()))
+    known = set(_WORDS.findall((plain or "")[:40_000].lower()))
+    return len(shown) >= 8 and len(shown - known) / len(shown) > 0.5
+
+
 def ai_may_read(status: Any) -> bool:
     """Fail-closed AI gate: True only for an explicitly AI-readable status."""
     return normalize_status(status) in AI_READABLE_STATUSES
@@ -788,6 +800,11 @@ def _category_result(rule: Any, exempt: bool, learned: tuple[str, str] | None) -
         rule=name,
         priority=int(_rule_value(rule, "priority", 1) or 0),
     )
+
+
+def account_claim(text: str) -> bool:
+    """An account, security or payment claim strong enough to want a look."""
+    return bool(_ISSUE_STRONG.search((text or "")[:_BODY_SCAN_CHARS]))
 
 
 def assess_inbound(

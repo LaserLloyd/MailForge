@@ -245,7 +245,7 @@ def _sub_page(ctx: Ctx, key: str, mod: ModuleType, sub: str, arg: str, query: di
     elif (key, sub) == ("privacy", "activity"):
         from .. import activity
 
-        activity.render(ctx.store)
+        activity.render(ctx.store, ctx.settings)
     elif not drafting.sub(ctx, sub, arg, query):
         kit.empty("There is no such settings page")
 

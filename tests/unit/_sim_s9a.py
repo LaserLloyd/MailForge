@@ -12,7 +12,6 @@ from nicegui.testing import UserInteraction, user_simulation
 from mailforge.agents import ops
 from mailforge.agents.ops import Ctx
 from mailforge.config import IMAPAccount, Settings, SMTPAccount
-from mailforge.ui import presend
 from mailforge.ui.pages import compose, detail
 from mailforge.ui.pages import mail as mail_page
 

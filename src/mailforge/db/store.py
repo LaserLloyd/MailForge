@@ -708,6 +708,13 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "AND server_deleted_at IS NULL "  # gone from the server: it must not claim a number there
             "ORDER BY (purged_at IS NOT NULL), trashed, uid DESC",
             (int(account_id), folder)).fetchall()
+        # Mail without a Message-ID is known by its sender and date, when that names one mail.
+        nameless: dict[tuple[str, str], list[int]] = {}
+        for uid in sorted(on_server):
+            if not ident(on_server[uid]) and (who or {}).get(uid):
+                nameless.setdefault((who or {})[uid], []).append(uid)
+        mine = Counter((str(r["from_addr"] or ""), str(r["received_at"] or "")) for r in rows
+                       if not ident(r["message_id"]))
         held = Counter(ident(r["message_id"]) for r in rows)
         copies = {k: len(uids) for k, uids in by_ident.items()}
         matched: set[int] = set()
@@ -723,13 +730,18 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 (self.GONE_UID_BASE, int(account_id), folder))
             for r in rows:
                 key = ident(r["message_id"])
-                free = by_ident.get(key)
+                me = (str(r["from_addr"] or ""), str(r["received_at"] or ""))
+                if not key:
+                    free = nameless.get(me, [])
+                    if len(free) != 1 or mine[me] != 1:
+                        continue
+                else:
+                    free = by_ident.get(key, [])
                 if not free:
                     continue
-                if copies[key] == held[key] == 1:
+                if not key or copies[key] == held[key] == 1:
                     uid = free.pop()
                 else:
-                    me = (str(r["from_addr"] or ""), str(r["received_at"] or ""))
                     same = [u for u in free if (who or {}).get(u) == me]
                     if same:
                         uid = same[-1]
@@ -923,7 +935,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             "a.site_id AS site_id, c.category, c.priority, c.rationale, "
             "c.injection_risk, d.id AS draft_id, d.state AS draft_state, "
             "m.triage_state, m.preview, m.found_in_trash, m.unsubscribe, "
-            "m.needs, m.needs_source, m.needs_conf, m.needs_reason, m.summary, m.remind_on, "
+            "m.needs, m.needs_source, m.needs_conf, m.needs_reason, m.summary, m.remind_on, m.answered_at, "
             "m.owner_private, m.private_rule "
             "FROM messages m LEFT JOIN accounts a ON a.id = m.account_id "
             "LEFT JOIN classifications c ON c.message_id = m.id "
@@ -1565,8 +1577,9 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         site = validate_site_id(site_id or default_site_id())
         cur = self.conn.execute(
             "INSERT INTO sent_messages(draft_id,authorization_id,site_id,origin,from_addr,"
-            "to_addrs,subject,body,outcome,imap_append,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,'UNKNOWN','PENDING',?)",
+            "to_addrs,subject,body,outcome,imap_append,created_at,about_message_id) "
+            "VALUES(?,?,?,?,?,?,?,?,'UNKNOWN','PENDING',?,"
+            "(SELECT COALESCE(about_message_id, message_id) FROM drafts WHERE id=?))",
             (
                 int(draft_id) if draft_id is not None else None,
                 int(authorization_id) if authorization_id is not None else None,
@@ -1577,6 +1590,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 str(subject or ""),
                 str(body or ""),
                 _now(),
+                int(draft_id) if draft_id is not None else None,
             ),
         )
         self.conn.commit()
@@ -1610,13 +1624,15 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
     #: No send takes this long: every step of it has a timeout.
     INTERRUPTED_SEND_S = 600
 
-    def release_interrupted_sends(self) -> list[int]:
+    def release_interrupted_sends(self, older_than_s: int | None = None) -> list[int]:
         """Drafts left APPROVED because MailForge stopped in the middle of their send.
         Back to PENDING, never sent from here; when the mail may have gone out, its
         ``UNKNOWN`` send record makes the next Send ask first. One whose send record says
         ``SENT`` was delivered before the stop: it becomes SENT and is not offered again.
-        Goes by age, so a send that another process is running right now is never touched."""
-        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=self.INTERRUPTED_SEND_S)).isoformat()
+        Goes by age, so a send that another process is running right now is never touched; a
+        service that is only just starting has none, and passes 0."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(
+            seconds=self.INTERRUPTED_SEND_S if older_than_s is None else older_than_s)).isoformat()
         ids = [int(r["id"]) for r in self.conn.execute(
             "SELECT id FROM drafts WHERE updated_at<? AND (state='APPROVED' OR (state='DRAFT' AND EXISTS "
             "(SELECT 1 FROM sent_messages s WHERE s.draft_id=drafts.id AND s.outcome='SENT'))) ORDER BY id",
@@ -2049,7 +2065,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             )
             cur = self.conn.execute(
                 "UPDATE messages SET purged_at=?,trashed=1,raw_html=NULL,sanitized_text=NULL,"
-                "to_addrs=NULL,cc_addrs=NULL,has_attachments=0,link_count=0 "
+                "to_addrs=NULL,cc_addrs=NULL,reply_to_addrs=NULL,has_attachments=0,link_count=0 "
                 f"WHERE id IN ({placeholders}) AND purged_at IS NULL",
                 (_now(), *ids),
             )
@@ -2251,6 +2267,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         guardrail_flags: dict | None = None,
         sender_addr: str | None = None,
         site_id: str | None = None,
+        about: int | None = None,
     ) -> int:
         if site_id is None and message_id is not None:
             account = self.get_account_for_message(message_id)
@@ -2260,8 +2277,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         now = _now()
         cur = self.conn.execute(
             "INSERT INTO drafts(message_id,thread_id,recipient,subject,body,sender_addr,"
-            "site_id,state,guardrail_flags,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "site_id,state,guardrail_flags,created_at,updated_at,about_message_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 message_id,
                 thread_id,
@@ -2274,6 +2291,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 json.dumps(guardrail_flags or {}),
                 now,
                 now,
+                about,
             ),
         )
         self.conn.commit()
@@ -2460,7 +2478,9 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         subject: str,
         body: str,
         site_id: str = DEFAULT_SITE_ID,
+        about: int | None = None,
     ) -> int:
+        """``about`` = the mail whose text it quotes or forwards; private like that mail."""
         import uuid
 
         return self.create_draft(
@@ -2472,6 +2492,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             state="DRAFT",
             sender_addr=from_addr.strip(),
             site_id=validate_site_id(site_id),
+            about=about,
         )
 
     def get_manual_draft(self, draft_id: int) -> sqlite3.Row | None:

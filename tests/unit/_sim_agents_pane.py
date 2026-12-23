@@ -56,7 +56,7 @@ async def test_grid_tick_saves_grant(tmp_path):
         # sales ticked for tag, support not; the grid has one column per mailbox
         assert ids["grid-bot-tag-c0"]._props["checked"] is True
         assert ids["grid-bot-tag-c1"]._props["checked"] is False
-        archive_sales, archive_support = ids["grid-bot-archive-c0"], ids["grid-bot-archive-c1"]
+        archive_sales, _archive_support = ids["grid-bot-archive-c0"], ids["grid-bot-archive-c1"]
         fire(archive_sales, "change", {"checked": True})
         assert astore.has_grant(store, "bot", "sales", astore.Capability.ARCHIVE)
         assert not astore.has_grant(store, "bot", "support", astore.Capability.ARCHIVE)  # per mailbox

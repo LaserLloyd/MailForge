@@ -634,10 +634,6 @@ def _message_reader(
     reply_to = str(_value(msg, "from_addr") or "")
     reply_subject = subject if subject.lower().startswith("re:") else f"Re: {subject}"
     try:
-        reply_account = store.account_username(_value(msg, "account_id")) or ""  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001
-        reply_account = ""
-    try:
         working = store.latest_draft_for_message(int(message_id))  # type: ignore[attr-defined]
     except Exception:
         working = None
@@ -1018,6 +1014,15 @@ def _message_reader(
                 style="font-size: 11.5px; color: var(--text-tertiary); overflow-wrap: anywhere",
             )
 
+        wants = str(_value(msg, "reply_to_addrs", "") or "")
+        if wants and not (quarantined or screening_withheld):
+            with ui.row().classes("items-center").style("gap: 6px").props("data-testid=reader-reply-to"):
+                ui.label(f"Asks for answers at {wants}, not at the sender's address.").style(
+                    "font-size: 12px; color: var(--warning-text); overflow-wrap: anywhere")
+                ui.button("Write there", icon="edit", on_click=lambda: ui.navigate.to(reply_compose_url(
+                    wants, reply_subject, account=store.account_username(_value(msg, "account_id")) or "",  # type: ignore[attr-defined]
+                    reply_to=message_id))).props("flat dense no-caps")
+
     from .. import triage_view as TV
 
     body_text = str(_value(msg, "sanitized_text", "") or "(no text content)")
@@ -1053,8 +1058,13 @@ def _message_reader(
     )
     editor_box = ui.column().classes("w-full").style("gap: 8px").props("data-testid=reader-editor")
 
+    bar: dict[str, Any] = {}
+
     def _show_editor() -> None:
         editor_box.clear()
+        bar["editing"] = True
+        if "reply_btn" in bar:  # the editor has its own Send: one Reply is enough
+            bar["reply_btn"].set_visibility(False)
         with editor_box:
             detail_page.render(
                 store, settings, int(_value(working, "id")), bridge,
@@ -1132,6 +1142,8 @@ def _message_reader(
         reply_btn = ui.button("Reply", icon="reply", on_click=_reply).props(
             "outline no-caps color=primary data-testid=reader-reply"
         ).mark("reader-reply")
+        bar["reply_btn"] = reply_btn
+        reply_btn.set_visibility("editing" not in bar)
         template_btn = ui.button(
             "Reply with template",
             icon="content_copy",
@@ -1149,6 +1161,17 @@ def _message_reader(
             ).style("font-size: 12px; color: var(--text-secondary); align-self: center").props(
                 "data-testid=reply-why"
             )
+        if not (quarantined or screening_withheld):
+            from .compose import everyone_on
+
+            box = store.account_username(_value(msg, "account_id")) or ""  # type: ignore[attr-defined]
+            all_of_them = everyone_on(msg, [box, *(a.username for a in getattr(settings, "imap_accounts", []) or [])])
+            if len(all_of_them) > 1:
+                ui.button("Reply all", icon="reply_all", on_click=lambda: ui.navigate.to(reply_compose_url(
+                    ", ".join(all_of_them), reply_subject, account=box, reply_to=message_id))).props(
+                    "flat no-caps data-testid=reader-reply-all")
+            ui.button("Forward", icon="forward", on_click=lambda: ui.navigate.to(
+                f"/compose?forward={int(message_id)}")).props("flat no-caps data-testid=reader-forward")
         if screening_status not in {"POTENTIAL_SPAM", "POTENTIAL_ISSUE"}:
             ui.button("Flag for review", icon="flag", on_click=review_dialog.open).props(
                 "flat no-caps"
@@ -2919,10 +2942,32 @@ def render_detail(
     *,
     open_draft: bool = False,
 ) -> None:
+    from ...triage import actions as A
+    from .. import triage_view as TV
+
     hooks: dict[str, Callable[[], None]] = {}
+
+    def _undo(action_id: int) -> None:
+        try:
+            n = A.undo(store, action_id)
+        except MoveInProgress:
+            undo_bar.show("The mail server is moving this mail right now. Try Undo again in a moment.",
+                          action_id)
+            return
+        except Exception as e:  # noqa: BLE001
+            ui.notify(f"Undo failed: {e}", type="negative")
+            return
+        ui.notify("Undone." if n else "This was undone already.", type="positive" if n else "info")
+        _refresh()
+
+    def _after_quick(_ids: list[int], res: Any) -> None:
+        undo_bar.show(res.message, res.action_id)
+        _refresh()
+
+    undo_bar = TV.UndoBar(_undo)
     _message_reader(
         store, settings, message_id, bridge, full_page=True, open_draft=open_draft,
-        hooks=hooks,
+        hooks=hooks, on_quick=_after_quick,
     )
 
     def _digest() -> Any:

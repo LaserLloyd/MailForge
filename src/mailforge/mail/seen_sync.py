@@ -14,6 +14,8 @@ no extra connection or credential read is made:
   Rows with an unpushed local change are skipped: the local change wins until
   it has landed. Server-unread never flips a local read (older local reads were
   never pushed, so that would silently un-read history).
+* **adopt answered** — ``UID SEARCH ANSWERED``: a reply written in another mail
+  program settles the mail here too (Done, which marks it read like any Done).
 """
 
 from __future__ import annotations
@@ -76,3 +78,13 @@ def adopt_seen(mailbox, store: Store, account_id: int, folder: str) -> int:
         log.debug("SEARCH SEEN failed on %s: %s", folder, e)
         return 0
     return store.adopt_server_seen(account_id, folder, uids) if uids else 0
+
+
+def adopt_answered(mailbox, store: Store, account_id: int, folder: str) -> int:
+    """Mail the person answered in another program (``\\Answered``) is Done here."""
+    try:
+        uids = [int(u) for u in mailbox.uids("ANSWERED")]
+    except IMAP_ERRORS as e:
+        log.debug("SEARCH ANSWERED failed on %s: %s", folder, e)
+        return 0
+    return store.adopt_answered(account_id, folder, uids)  # an empty answer counts as the first look too

@@ -150,6 +150,86 @@ def _agent_notes(store: object) -> None:
                         ).style("font-size: 11px; color: var(--text-tertiary)")
 
 
+#: How far back a change can be undone from here.
+CHANGES_DAYS = 7
+CHANGES_SHOWN = 40
+
+
+def recent_changes(store: object, limit: int = CHANGES_SHOWN) -> list[dict]:
+    """What was done to mail lately, by you or an agent, newest first."""
+    import json
+
+    from ...triage.actions import ACTIONS
+
+    out = []
+    for r in store.conn.execute(  # type: ignore[attr-defined]
+        "SELECT id, action, message_ids, created_at, undone_at, actor FROM ui_actions "
+        "WHERE datetime(created_at)>=datetime('now', ?) AND (after_json IS NOT NULL OR actor LIKE 'agent:%') "
+        "ORDER BY id DESC LIMIT ?",  # without after_json nobody can tell what was decided since
+        (f"-{CHANGES_DAYS} days", int(limit)),
+    ).fetchall():
+        ids = [int(i) for i in json.loads(r["message_ids"] or "[]")]
+        first = store.get_message(ids[0]) if ids else None  # type: ignore[attr-defined]
+        action = str(r["action"])
+        out.append({
+            "id": int(r["id"]), "undone": bool(r["undone_at"]), "actor": str(r["actor"] or "user"),
+            "what": ACTIONS[action][0] if action in ACTIONS else action.replace("_", " ").capitalize(),
+            "mail": theme.clean_subject(first["subject"]) if first is not None else "(erased)",
+            "more": max(0, len(ids) - 1), "when": str(r["created_at"] or "")})
+    return out
+
+
+def undo_change(store: object, settings: object, action_id: int, actor: str) -> int:
+    """Undo one of them: an agent's goes through the agents' own undo, so its log agrees."""
+    if not actor.startswith("agent:"):
+        from ...triage.actions import undo
+
+        return undo(store, action_id)
+    from ...agents.owner import owner_undo
+
+    row = store.conn.execute(  # type: ignore[attr-defined]
+        "SELECT id FROM agent_actions WHERE undo_ref=?", (f"ui_action:{int(action_id)}",)).fetchone()
+    if row is None:
+        raise LookupError("the agent's record of this is gone")
+    return int(owner_undo(store, settings, int(row["id"])).get("restored") or 0)
+
+
+def _changes(store: object, settings: object) -> None:
+    """Undo that outlives the 12-second bar."""
+    from datetime import datetime
+
+    @ui.refreshable
+    def listing() -> None:
+        rows = recent_changes(store)
+        with ui.expansion(f"Changes to your mail, last {CHANGES_DAYS} days ({len(rows)})", icon="undo",
+                          value=True).classes("w-full bb-card").props("data-testid=changes"):
+            if not rows:
+                ui.label("Nothing was changed.").style("color: var(--text-secondary)")
+            for r in rows:
+                with ui.row().classes("w-full items-center no-wrap bb-split").style("gap: 10px"):
+                    theme.badge(r["what"], "accent")
+                    ui.label(r["mail"] + (f" and {r['more']} more" if r["more"] else "")).classes("col").style(
+                        "font-size: 13px; min-width: 0; overflow-wrap: anywhere")
+                    who = {"user": "you", "mailforge": "MailForge"}.get(r["actor"], r["actor"].removeprefix("agent:"))
+                    when = datetime.fromisoformat(r["when"]).astimezone().strftime("%d %b %H:%M")
+                    ui.label(f"{who}, {when}").style("font-size: 12px; color: var(--text-tertiary)")
+                    if r["undone"]:
+                        ui.label("undone").style("font-size: 12px; color: var(--text-tertiary)")
+                    else:
+                        ui.button("Undo", on_click=lambda x=r: _undo(x)).props("flat dense no-caps")
+
+    def _undo(r: dict) -> None:
+        try:
+            undo_change(store, settings, r["id"], r["actor"])
+        except Exception as e:  # noqa: BLE001 - refused with a reason a person can read
+            ui.notify(f"Not undone: {e}", type="warning", timeout=8000)
+            return
+        ui.notify("Undone.", type="positive")
+        listing.refresh()
+
+    listing()
+
+
 def reset_stale_filters(actors: list[str], events: list[str]) -> None:
     """Fall back to "all" for a remembered filter no longer among the options."""
     if _view.get("actor") not in actors:
@@ -158,8 +238,9 @@ def reset_stale_filters(actors: list[str], events: list[str]) -> None:
         _view["event"] = "all"
 
 
-def render(store: object) -> None:
+def render(store: object, settings: object = None) -> None:
     """Render the activity page body."""
+    _changes(store, settings)
     _verify_banner(store)
     _agent_notes(store)
 

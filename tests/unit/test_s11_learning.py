@@ -20,7 +20,7 @@ from mailforge.bridge_cli import _compose_draft, _edit_draft, _reply_draft
 from mailforge.config import AiSettings, Settings
 from mailforge.db.store import open_store, register_sites
 from mailforge.drafting import learn, notes, offers
-from mailforge.ui.pages import compose, detail
+from mailforge.ui.pages import detail
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "mailforge"
 
@@ -291,7 +291,6 @@ def test_quarantined_or_held_mail_is_never_learned_from(store):
 
 
 def test_kind_of_mail_is_label_and_sender_class(store):
-    from test_needs import _with_draft
 
     acct = store.upsert_account("main", "imap", "imap.example", 993, "me@example.com", "main")
     mid = store.insert_message(

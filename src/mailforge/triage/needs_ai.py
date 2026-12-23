@@ -66,11 +66,12 @@ def is_remote(settings: Any) -> bool:
     return str(getattr(effective_ai(settings), "backend", "")) in ("hosted", "platform")
 
 
-def spend_arrival_call(store: Any, settings: Any) -> bool:
+def spend_arrival_call(store: Any, settings: Any, *, leaves: bool = False) -> bool:
     """Ask for one model call while handling arriving mail. A model server of your own is
     always allowed and never counted; a hosted or platform call is counted, and refused
-    once the day's ``arrival_daily_cap`` is used up."""
-    if not is_remote(settings):
+    once the day's ``arrival_daily_cap`` is used up. ``leaves`` = this one call goes to
+    another machine although the level is local (the heavy-lift endpoint)."""
+    if not leaves and not is_remote(settings):
         return True
     if cap_reached(store, settings, "arrival"):
         return False

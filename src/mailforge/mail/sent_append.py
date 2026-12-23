@@ -52,4 +52,6 @@ def append_to_sent(account: IMAPAccount, raw: bytes) -> tuple[str, str, str]:
             return ("OK", folder, "")
     except Exception as e:  # noqa: BLE001 - best effort by design
         log.warning("Sent-folder append failed for '%s': %s", account.name, e)
-        return ("FAILED", "", str(e)[:200])
+        from .problems import explain
+
+        return ("FAILED", "", explain(str(e)).what)

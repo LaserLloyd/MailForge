@@ -317,6 +317,18 @@ def test_another_machine_for_heavy_work_is_treated_like_a_hosted_model(store, mo
     assert any(r["model"] == "big" for r in model.requests)
 
 
+def test_the_daily_limit_counts_heavy_work_on_another_machine(store, model):
+    s = model_settings()
+    s.ai.features.auto_drafts, s.ai.features.arrival_daily_cap = True, 1
+    bridge = LMStudioBridge.from_settings(s)
+    bridge.heavy_base_url, bridge.heavy_model = "https://heavy.example/v1", "big"
+    for n in (1, 2):
+        asyncio.run(AgentGraph(store, s, bridge).process_message(_put(store, n, screening_status="CONTENT")))
+        assert store.latest_draft_for_message(n) is not None  # past the limit the model at home writes it
+    assert sum(r["model"] == "big" for r in model.requests) == 1
+    assert store.ai_calls_today("arrival") == 1
+
+
 def test_an_outage_of_the_service_does_not_give_up_on_the_mail(store, monkeypatch):
     from mailforge.agent import graph as G
     from mailforge.ai import health

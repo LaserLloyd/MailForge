@@ -555,7 +555,7 @@ def _sweep(store: Any, fresh: set[str]) -> set[int]:
     """Stored mail from, to or naming ``fresh``. SQL narrows it to mail that holds a word of the
     name AND one of the domain; each is then read once. Unusual spellings in old mail are left
     to :func:`scan_rest` (and until then to the two nets)."""
-    cols = ("from_addr", "from_name", "to_addrs", "cc_addrs", "subject", "sanitized_text", "raw_html")
+    cols = ("from_addr", "from_name", "to_addrs", "cc_addrs", "reply_to_addrs", "subject", "sanitized_text", "raw_html")
     maybe: set[int] = set()
     for addr in fresh:
         local, _at, domain = addr.partition("@")
@@ -658,7 +658,7 @@ def settle(store: Any, message_id: int, before: frozenset[str]) -> None:
     added a person between the decision and the INSERT."""
     now = people(store)
     if now - before:
-        r = store.conn.execute("SELECT from_addr, from_name, to_addrs, cc_addrs, subject, sanitized_text, raw_html "
+        r = store.conn.execute("SELECT from_addr, from_name, to_addrs, cc_addrs, reply_to_addrs, subject, sanitized_text, raw_html "
                                "FROM messages WHERE id=?", (int(message_id),)).fetchone()
         if r is not None and any(holds(_text(v), now) for v in tuple(r)):
             mark(store, message_id, "conversation")
@@ -698,13 +698,15 @@ def apply_rules(store: Any, settings: Any, *, added: Any = None) -> int:
         if rule is None:
             continue  # "check failed" without a matching rule stays private: only the owner can judge it
         mid = int(r["id"])
-        body = store.conn.execute("SELECT sanitized_text, raw_html FROM messages WHERE id=?", (mid,)).fetchone()
+        body = store.conn.execute("SELECT sanitized_text, raw_html, reply_to_addrs FROM messages WHERE id=?", (mid,)).fetchone()
         names = [str(a["filename"] or "") for a in store.conn.execute(
             "SELECT filename FROM attachments WHERE message_id=?", (mid,))]
-        found = addresses_in(r["from_addr"], r["from_name"], r["subject"], _text(body[0]), _text(body[1]), *names)
+        found = addresses_in(_text(body[2]), r["from_addr"], r["from_name"], r["subject"], _text(body[0]), _text(body[1]),
+                             *names)
         field = _field([_text(body[0]), _text(body[1])])
         mark(store, mid, rule.name)
-        remember(store, _strangers(found, own, domains, field, only=bool(field)), rule.name)
+        remember(store, _strangers(found, own, domains, [*addresses_in(_text(body[2])).order, *field],
+                                    only=bool(field)), rule.name)
     done = count() - before
     if done:
         log.info("%d stored message(s) are now private to the owner", done)
@@ -730,7 +732,7 @@ def scan_rest(store: Any, *, pause: float = 0.0, stop: Any = None) -> int:
     for mid in ids:
         if stop is not None and stop.is_set():
             return marked
-        r = store.conn.execute("SELECT from_addr, from_name, to_addrs, cc_addrs, subject, sanitized_text, raw_html "
+        r = store.conn.execute("SELECT from_addr, from_name, to_addrs, cc_addrs, reply_to_addrs, subject, sanitized_text, raw_html "
                                "FROM messages WHERE id=?", (mid,)).fetchone()
         if r is not None and any(holds(_text(v), known) for v in tuple(r)):
             mark(store, mid, "conversation")
@@ -754,7 +756,7 @@ def forget_person(store: Any, address: str) -> int:
     store.conn.commit()
     known = people(store)
     freed = 0
-    for r in store.conn.execute("SELECT id, thread_id, from_addr, from_name, to_addrs, cc_addrs, subject, "
+    for r in store.conn.execute("SELECT id, thread_id, from_addr, from_name, to_addrs, cc_addrs, reply_to_addrs, subject, "
                                 "sanitized_text, raw_html FROM messages WHERE private_rule='conversation'").fetchall():
         first = store.conn.execute("SELECT id, owner_private FROM messages WHERE thread_id=? ORDER BY id LIMIT 1",
                                    (r["thread_id"],)).fetchone()
@@ -781,6 +783,10 @@ def draft_private(store: Any, draft: Any, *, actor: str = "") -> bool:
         row = store.conn.execute("SELECT owner_private FROM messages WHERE id=?", (draft["message_id"],)).fetchone()
         if row is not None and is_private(row):
             return True
+    # Compose text with a private mail in it (a forward, a quoted answer), named or not.
+    if store.conn.execute("SELECT 1 FROM drafts d JOIN messages m ON m.id=d.about_message_id "
+                          "WHERE d.id=? AND m.owner_private!=0", (draft["id"],)).fetchone():
+        return True
     if own_words(store, draft, actor):
         return False
     known = people(store)

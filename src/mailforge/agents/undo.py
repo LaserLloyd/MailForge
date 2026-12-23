@@ -21,12 +21,17 @@ outcome ``error`` and nothing is reported as undone.
 from __future__ import annotations
 
 import json
+import logging
+import sqlite3
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..db.triage_store import MoveInProgress
 from . import store as astore
 from .capabilities import parse
 from .ops import IMPLICIT, OpConflict, OpInputError, _draft_snapshot
+
+log = logging.getLogger(__name__)
 
 #: Snapshot fields compared for "changed since" (``state_at`` and the like are not).
 _COMPARED = ("seen", "archived", "trashed", "trashed_at", "triage_state", "screening_status",
@@ -134,6 +139,27 @@ def _undo_note(store: Any, nid: int, action: Any) -> dict[str, Any]:
     store.conn.execute("DELETE FROM agent_notes WHERE id=?", (nid,))
     store.conn.commit()
     return {"note_id": nid, "deleted": True}
+
+
+#: How far back stopping an agent reaches: the delay of a move (20 s) and a slow worker.
+QUEUED_WITHIN_S = 60
+
+
+def cancel_queued(store: Any, agent_id: str, settings: Any = None) -> int:
+    """Undo what this agent filed in the last seconds and the mail server has not moved yet
+    (its key was revoked, or it was switched off). Mail changed since is left alone."""
+    n = 0
+    since = (datetime.now(timezone.utc) - timedelta(seconds=QUEUED_WITHIN_S)).isoformat()
+    for r in store.conn.execute(
+        "SELECT a.id FROM agent_actions a JOIN server_moves v ON a.undo_ref='ui_action:'||v.action_id "
+        "WHERE a.agent_id=? AND a.outcome='ok' AND a.undone_at IS NULL AND v.status='pending' "
+        "AND a.ts>=? GROUP BY a.id ORDER BY a.id DESC", (str(agent_id), since)).fetchall():
+        try:
+            undo_action(store, settings, int(r["id"]), by="owner")
+            n += 1
+        except (LookupError, OpConflict, OpInputError, UndoFailed, sqlite3.Error) as e:
+            log.info("queued move of agent %s kept: %s", agent_id, e)
+    return n
 
 
 def undo_action(store: Any, settings: Any, action_id: int, *, by: str,

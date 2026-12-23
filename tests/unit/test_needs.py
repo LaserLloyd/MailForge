@@ -4,7 +4,6 @@ row line, the daily caps, batching and the Draft ready chip. Fakes only."""
 from __future__ import annotations
 
 import asyncio
-import re
 import sqlite3
 import subprocess
 import sys
@@ -399,7 +398,7 @@ def test_draft_ready_target_and_counts(tmp_path):
     from mailforge.ui.pages import mail as mail_page
 
     store, ids = build_store(tmp_path / "d.db", MAILS + EN_JA)
-    d = _with_draft(store, ids["ask_en"], "DRAFT")
+    _with_draft(store, ids["ask_en"], "DRAFT")
     _with_draft(store, ids["ask_jp"], "SENT")
     _with_draft(store, ids["friend"], "BLOCKED")
     assert mail_page.draft_open_target(store, ids["ask_en"]) == f"/mail/{ids['ask_en']}?draft=open"

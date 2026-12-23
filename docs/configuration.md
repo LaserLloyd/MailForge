@@ -27,6 +27,7 @@ poll_interval_s = 30
 smtp_host = ""
 smtp_port = 587
 smtp_starttls = true
+auth_server = ""                 # your provider's name in Authentication-Results; set = only its checks count
 signature = ""                   # this mailbox's signature; empty = the [compose] one
 
 [smtp]                           # global relay used when an account has no override
@@ -145,7 +146,8 @@ fully functional on your local LLM server. When one is present:
   (`<config dir>/prompts/`, or `MAILFORGE_PROMPT_DIR`); they win over the
   packaged defaults with no restart. `openclaw.enabled = false` ignores them.
 - **Heavy lifting when online** — point `heavy_lift_base_url` at any
-  OpenAI-compatible endpoint; when set *and reachable* the draft step uses it,
+  OpenAI-compatible endpoint (`https`, or plain `http` on this machine or a private
+  network); when set *and reachable* the draft step uses it,
   and on any error it falls back to the local model.
 - **The bridge** — `mailforge bridge <action> --site <id>` speaks JSON on
   stdin/stdout, but it no longer opens the mail store: it calls the agent API

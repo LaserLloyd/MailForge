@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from nicegui import ui
 from nicegui.testing import user_simulation
 
 from mailforge.config import Settings

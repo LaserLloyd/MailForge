@@ -162,7 +162,7 @@ def _need_of(row: Any, tags: list[dict[str, Any]], facts: dict[str, Any], today:
         got = pay_reason(facts.get("due_date"), today)
         return Need(mid, "pay", got[0], got[1]) if got else None
     if label == "reply":
-        if str(row["draft_state"] or "") in {"SENT", "APPROVED"}:
+        if str(row["draft_state"] or "") in {"SENT", "APPROVED"} or row["answered_at"]:
             return None
         return Need(mid, "reply", reply_reason(row["received_at"], today))
     if label == "fyi" and not row["unsubscribe"] and any(
@@ -180,6 +180,10 @@ def _addresses(raw: Any) -> list[str]:
     from email.utils import getaddresses
 
     return [a.strip().lower() for _n, a in getaddresses([str(raw or "")]) if "@" in a]
+
+
+#: What Compose puts above the text of a mail that is passed on.
+FORWARD_MARK = "---------- Forwarded message ----------"
 
 
 def unanswered(store: Any, account: str | None = None, *, today: date | None = None) -> list[Waiting]:
@@ -209,7 +213,9 @@ def unanswered(store: Any, account: str | None = None, *, today: date | None = N
         days = days_since(sent_at, today)
         if not WAIT_MIN_DAYS <= days <= WAIT_MAX_DAYS:
             continue
-        if not asks_something(str(r["subject"] or ""), str(r["body"] or "")):
+        # A question in a mail passed on is not one of yours: only what stands above it counts.
+        own, forward, _rest = str(r["body"] or "").partition(FORWARD_MARK)
+        if not asks_something("" if forward else str(r["subject"] or ""), own):
             continue
         if _answered(store, to, sent_at):
             continue

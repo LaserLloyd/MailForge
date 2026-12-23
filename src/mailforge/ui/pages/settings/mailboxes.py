@@ -33,6 +33,20 @@ def _has_credential(account: Any) -> bool:
         return True  # unknown: do not cry wolf
 
 
+def auth_servers_seen(store: Any, account: str, last: int = 300) -> list[tuple[str, int]]:
+    """Server names in the sender checks of this mailbox's latest mail, most frequent first."""
+    from collections import Counter
+
+    from ....mail import header_facts
+
+    rows = store.conn.execute(
+        "SELECT m.header_meta FROM messages m JOIN accounts a ON a.id=m.account_id WHERE a.name=? "
+        "AND m.header_meta IS NOT NULL ORDER BY m.id DESC LIMIT ?", (account, int(last))).fetchall()
+    names = Counter(str(header_facts.loads(r["header_meta"]).get("auth_serv") or "") for r in rows)
+    names.pop("", None)
+    return names.most_common(5)
+
+
 def _site_options(settings: Any) -> dict[str, str]:
     return {sid: getattr(cfg, "name", sid) for sid, cfg in (getattr(settings, "sites", None) or {}).items()}
 
@@ -113,6 +127,16 @@ def _acct_rows(ctx: Ctx, acct: Any, key: str, sites: dict[str, str], default_sit
                    on_save=setter("port", int), restart=True, ctx=ctx)
     kit.text_row("Username", "What the server knows you as, usually the address.", id=f"{key}-user",
                  value=acct.username, on_save=setter("username", non_empty), restart=True, ctx=ctx)
+    seen = auth_servers_seen(ctx.store, acct.name)
+    if seen or acct.auth_server:
+        options = {"": "Not set: the topmost header is believed"}
+        options.update({name: f"{name} ({n} of your last mails)" for name, n in seen})
+        options.setdefault(acct.auth_server, acct.auth_server)
+        kit.select_row("Your provider's checking server",
+                       "Providers write their name in front of the sender checks (SPF, DKIM, DMARC). Pick the one "
+                       "that is on nearly all your mail; then nobody else can vouch for a sender.",
+                       id=f"{key}-authserv", options=options, value=acct.auth_server,
+                       on_save=setter("auth_server"), restart=True, ctx=ctx)
     if len(sites) > 1:
         kit.select_row("Site", "Which site this mailbox belongs to.", id=f"{key}-site", options=sites,
                        value=getattr(acct, "site_id", default_site), on_save=setter("site_id"),

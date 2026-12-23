@@ -203,7 +203,7 @@ def _mailbox(ctx: Ctx, state: dict[str, Any], go: Any) -> None:
                     form.text("smtp_port", "Outgoing port", "", value=str(prov.smtp_port), number=True)
                     form.switch("starttls", "Encrypt outgoing mail (STARTTLS)",
                                 "Leave on unless your provider says otherwise.", prov.smtp_starttls)
-            res_holder["res"] = res = kit.result(id="setup-result")
+            res_holder["res"] = kit.result(id="setup-result")
             with kit.actions():
                 kit.button("Test", "secondary", on_click=lambda: _run(False), id="setup-test")
                 kit.button("Add mailbox", "primary", on_click=lambda: _run(True), id="setup-add")

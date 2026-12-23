@@ -40,6 +40,7 @@ from ..config import IMAPAccount, SecuritySettings
 from ..db.store import Store
 from ..paths import data_dir
 from ..secrets import get_imap_secret, store_locked
+from ..security.inbound_screening import parts_differ
 from . import header_facts, normalize, sanitize, seen_sync
 from .problems import LOCKED, MISSING, explain
 from .safe_parse import SafeMessage, TolerantMailMessage, clean
@@ -70,6 +71,7 @@ FETCH_CHUNK = 200            # max UIDs per SEARCH/FETCH during catch-up — one
 MAX_INGEST_ATTEMPTS = 3      # a UID that fails this many times in a row is
 #                              stored as a stub held for review (logged at
 #                              ERROR) so it cannot pin the cursor forever.
+MAX_SCREENED_HTML = 500_000  # characters of a formatted part compared with the plain one
 MAX_SKIPPED_ROWS = 50        # attachments over the cap that still get a row each
 MAX_CLOCK_SKEW = timedelta(days=1)  # a Date further ahead than this is not believed
 SEEN_ADOPT_EVERY_S = 300     # how often the server's \\Seen flags are re-read.
@@ -490,6 +492,7 @@ class IMAPListener:
             if force_adopt or now - self._last_seen_adopt >= SEEN_ADOPT_EVERY_S:
                 self._last_seen_adopt = now
                 seen_sync.adopt_seen(mailbox, self.store, self._account_id, folder)
+                seen_sync.adopt_answered(mailbox, self.store, self._account_id, folder)
             self.sync.update(self.account.name, seen_sync_error=err)
         except Exception as e:  # noqa: BLE001 — never let flag sync break the loop
             log.warning("Read-state sync failed for '%s': %s", self.account.name, e)
@@ -593,6 +596,7 @@ class IMAPListener:
         self._refresh_requested.clear()
         self._wake.clear()
         self.sync.update(self.account.name, state="checking")
+        self._store_trouble = ""
         try:
             inserted = self._ingest_missing(mailbox, folder, initial=initial)
         except Exception as e:
@@ -603,6 +607,8 @@ class IMAPListener:
             # Keep the reset visible instead of letting a "successful" check
             # (which cannot see past the stale cursor) clear it.
             self.sync.note_check(self.account.name, error=alert)
+        elif self._store_trouble:  # mail is waiting on the server and cannot be stored: not "checked"
+            self.sync.note_check(self.account.name, error=self._store_trouble)
         else:
             self.sync.note_check(self.account.name, new_messages=inserted)
         return inserted
@@ -658,6 +664,8 @@ class IMAPListener:
                     # skipping (that would drop mail for good).
                     if not isinstance(e, (sqlite3.OperationalError, OSError)):
                         failures[key] = failures.get(key, 0) + 1
+                    elif "locked" not in str(e):  # a busy moment passes; a full disk has to be said
+                        self._store_trouble = str(e)
                     if failures.get(key, 0) >= MAX_INGEST_ATTEMPTS:
                         # A deterministic failure (bad MIME, a parser crash)
                         # would otherwise pin the cursor and refetch this
@@ -699,7 +707,7 @@ class IMAPListener:
         hdr = msg.headers  # lowercase keys, values are tuples
         message_id = msg.message_id
         try:
-            facts = header_facts.extract_header_facts(hdr)
+            facts = header_facts.extract_header_facts(hdr, getattr(self.account, "auth_server", "") or "")
         except Exception:  # noqa: BLE001 — facts only sharpen screening
             log.warning("Header fact extraction failed for UID %s", msg.uid, exc_info=True)
             facts = {}
@@ -717,6 +725,16 @@ class IMAPListener:
 
         received_at = _received_at(msg.date)
 
+        # The person reads the formatted part, everything else the plain one: when they say
+        # different things, both are screened.
+        shown = ""
+        if not is_html and msg.html.strip() and not msg.unparsed:
+            try:
+                text = normalize.normalize_email(msg.html[:MAX_SCREENED_HTML], is_html=True).text
+                shown = text if parts_differ(norm.text, text) else ""
+            except Exception as e:  # noqa: BLE001 — an extra look must not cost the mail
+                log.info("The formatted part of UID %s could not be compared (%s)", msg.uid, type(e).__name__)
+
         # Quarantine gate (prompt-injection containment): score at ingest so a
         # hostile message is contained BEFORE any LLM or bridge caller can see
         # it. Scoring failure falls back to 0.0 — containment is an extra
@@ -728,7 +746,7 @@ class IMAPListener:
 
                 # Subject and display name reach agents too (bridge metadata),
                 # so an injection payload there must be scored as well.
-                scored = "\n".join(p for p in (subject, msg.from_name, norm.text or "") if p)
+                scored = "\n".join(p for p in (subject, msg.from_name, norm.text or "", shown) if p)
                 risk = float(score_injection(normalize.squeeze(scored)))
                 if risk >= float(self.security.quarantine_threshold):
                     quarantined = 1
@@ -740,10 +758,12 @@ class IMAPListener:
         # It can use prior human examples but never calls a model or follows a
         # link. Questionable/spam messages are stored for the operator's safe local
         # review and withheld from every AI path downstream.
-        from ..security.inbound_screening import ScreeningResult, ai_may_read, assess_inbound
+        from ..security.inbound_screening import (
+            ScreeningResult, account_claim, ai_may_read, assess_inbound,
+        )
 
-        try:
-            screening = assess_inbound(
+        def _screen(text: str) -> ScreeningResult:
+            return assess_inbound(
                 mode=self.screening_mode,
                 from_addr=msg.from_,
                 from_name=msg.from_name,
@@ -754,7 +774,7 @@ class IMAPListener:
                 brand_domains=self.security.impersonated_brands,
                 reply_to_our_mail=self.store.thread_started_by_us(thread_id, msg.from_ or ""),
                 subject=subject,
-                text=norm.text or "",
+                text=text,
                 link_count=len(norm.links),
                 has_attachments=bool(msg.attachments),
                 learned_examples=self.store.screening_examples(self.account.site_id),
@@ -764,6 +784,18 @@ class IMAPListener:
                 site_terms=self.site_terms,
                 brand_terms=self.brand_terms,
             )
+
+        try:
+            screening = _screen(norm.text or "")
+            if shown and ai_may_read(screening.status):
+                formatted = _screen(shown)
+                if not ai_may_read(formatted.status):
+                    screening = formatted
+                elif screening.status != "CONTENT" and facts.get("dmarc") != "pass" and account_claim(shown) \
+                        and not account_claim(f"{subject}\n{norm.text or ''}"):
+                    screening = ScreeningResult(
+                        "POTENTIAL_ISSUE", "the formatted version makes an account or payment claim that the "
+                        "plain text does not show; verify by opening the provider site directly.")
         except Exception as e:  # noqa: BLE001 — fail closed, never lose mail
             log.exception("Inbound screening failed for UID %s", msg.uid)
             screening = ScreeningResult(
@@ -832,6 +864,13 @@ class IMAPListener:
             owner_private=1 if private_why else 0,
             private_rule=private_why or None,
         )
+        try:
+            if message_pk is not None and msg.reply_to:
+                self.store.conn.execute("UPDATE messages SET reply_to_addrs=? WHERE id=?",
+                                        (", ".join(msg.reply_to), message_pk))
+                self.store.conn.commit()
+        except Exception:  # noqa: BLE001 — a convenience; the mail is stored
+            log.exception("Reply-To of msg %d not kept", message_pk)
         if message_pk is not None and not private_why:
             privacy.settle(self.store, message_pk, known_before)
         if message_pk is not None and "\\Seen" in msg.flags:

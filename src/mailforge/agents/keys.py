@@ -98,6 +98,10 @@ def revoke_key(store: Any, agent_id: str, key_id: str | None = None) -> int:
         params.append(key_id)
     cur = store.conn.execute(sql, params)
     store.conn.commit()
+    if not any(key_working(k) for k in list_keys(store, agent_id)):
+        from .undo import cancel_queued
+
+        cancel_queued(store, agent_id)
     return int(cur.rowcount)
 
 

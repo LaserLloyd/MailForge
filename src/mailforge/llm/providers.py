@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -48,7 +49,7 @@ PRESETS: dict[str, Preset] = {
     "deepseek": Preset(
         "DeepSeek",
         "https://api.deepseek.com/v1",
-        "deepseek-v4-flash",
+        "deepseek-flash",
         {"thinking": {"type": "disabled"}},
         "https://platform.deepseek.com/",
     ),
@@ -82,6 +83,26 @@ def validate_base_url(url: str) -> str:
             pass
         if not private:
             raise ValueError("a hosted API must use https:// (the key would travel in clear)")
+    return url
+
+
+def validate_lan_url(url: str) -> str:
+    """The URL of a server of your own on another machine, or ``ValueError``: https anywhere;
+    plain http only where it cannot cross the open internet (loopback, a private or carrier-grade
+    address as overlay networks use, or a name without a public ending)."""
+    url = str(url or "").strip().rstrip("/")
+    parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
+        raise ValueError("the address must look like https://host/v1, without a password in it")
+    host = parts.hostname.lower()
+    try:
+        near = not ipaddress.ip_address(host).is_global
+    except ValueError:
+        # a bare number (also 0x...) is an address in disguise, not a name
+        near = ("." not in host and not re.fullmatch(r"\d+|0x[0-9a-f]*", host)) or host.endswith((".local", ".lan", ".internal", ".home.arpa", ".ts.net"))
+    if parts.scheme == "http" and not near:
+        raise ValueError(f"{host} is on the internet and the address says http: mail text and the key would "
+                         "travel in clear. Use https")
     return url
 
 

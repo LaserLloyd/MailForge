@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _agentkit import _registry_and_limits  # noqa: E402,F401  (autouse fixture)
 from _agentkit import agent, settings as agent_settings  # noqa: E402
 from _apikit import api_client, assert_error_shape, bearer  # noqa: E402
-from _fakeai import FakeAI, openai_answer  # noqa: E402
+from _fakeai import FakeAI  # noqa: E402
 
 from mailforge.ai.base import TestResult  # noqa: E402,F401
 from mailforge.ai.openai_compat import OpenAICompatBackend  # noqa: E402
@@ -185,7 +185,7 @@ def test_scope_key_comes_from_the_cited_pairs_never_from_the_model(store):
 
 def test_merge_dedupes_and_never_touches_owner_or_pinned_notes(store):
     s = _settings()
-    ids = _fill(store, s)
+    _fill(store, s)
     mine = store.style_note_insert(scope="global", scope_key="", rule="", sig="", text="Keeps replies short.",
                                    source="user", evidence=0, pair_ids=[], pinned=True)
     with FakeAI() as ai:

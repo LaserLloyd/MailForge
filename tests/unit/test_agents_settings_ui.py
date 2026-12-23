@@ -8,7 +8,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 from _agentkit import _registry_and_limits  # noqa: F401  (autouse fixture)
 from _agentkit import agent, settings
 from _apikit import api_client, bearer

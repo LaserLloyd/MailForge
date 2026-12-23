@@ -3,6 +3,36 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## 0.13.0 — 2026-12-23
+
+**Answering**
+
+- **Reply all and Forward** in the reader. Reply all goes to the address the mail asks for (else its sender) and everybody else on it, without your own mailboxes. Forward starts with nobody in To and carries the text only; files that stay behind are named. Both open Compose: you read the text, see the exact addresses and press Send, as for any mail. Held mail offers neither.
+- **A mail that wants its answer somewhere else says so** (its Reply-To differs from the sender), with a button to write there. Reply itself still goes to the sender. Agents do not see the address. Mail collected before this version does not show it.
+- **Mail you answered in another program moves to Done**, once, from the server's "answered" mark. It counts as one change with Undo. The first check after the update also settles older mail that was answered elsewhere, except what you put in New or Later yourself. A mail you put back, or put away until a day, stays where you put it.
+
+**Undo**
+
+- Settings > Privacy and data > Activity lists the changes to your mail of the last 7 days, yours (from this version on) and the agents', each with Undo. An Undo is refused when anything was decided about the mail since, such as a spam mark or a tag of yours; before, it could take that back too. The full-page view of a mail has the Undo bar too.
+- Revoking an agent's last key, or switching the agent off, also takes back the folder moves it queued in the last minute that the server has not done yet.
+
+**Safety**
+
+- **A forward or a quoted answer of mail private to you is private too**, also when no listed address is in it: no agent sees the draft or the sent copy. A rule added later also learns the address in Reply-To.
+- **A mail whose formatted part says something else than its plain text** is screened on both. Before, only the plain part was read by the screening while you saw the other one. More such mail may land in review.
+- **Your provider's checking server** can be picked for each mailbox (`auth_server`). Then only that server's SPF, DKIM and DMARC results are believed, also where a sender wrote some himself. Not set: as before.
+- The heavy-lift endpoint is refused over plain `http` on an internet address, and its calls for arriving mail count against the daily limit when it is on another machine.
+- A refused mailbox password is reported as that. Before, the sign-in went on to a second method without reading its answer.
+- A send cut off by a stop comes back as a draft at the next start, no longer ten minutes later. As before, nothing is resent and the next Send warns first.
+
+**Everything else**
+
+- After a mail server renumbered a folder, mail without a Message-ID is found again by sender and date.
+- When mail cannot be stored because the disk is full, the inbox and `mailforge health` say so. Before, the mailbox kept reading "checked" while mail waited on the server. Nothing is lost: it is collected once there is space.
+- A damaged mail database stops the start with one plain message that names the restore commands, not a traceback.
+- A copy that could not be stored in the Sent folder says why in plain words. The DeepSeek preset uses the current model name.
+- **Tests.** `tests/drive/` starts the real service against a mail server, a password store, a model and a disk that fail on demand, and checks what a person sees.
+
 ## 0.12.0 — 2026-12-23
 
 **Security: update from 0.11.0.**

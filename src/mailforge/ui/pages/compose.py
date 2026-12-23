@@ -71,6 +71,35 @@ def quoted_reply_body(sender: str, received_at: str | None, text: str, width: in
     return f"\n\n{head}\n{quoted}\n"
 
 
+def everyone_on(msg: Any, own: list[str]) -> list[str]:
+    """The addresses a Reply all goes to: where the mail asks for answers (else its sender),
+    then everybody else on it, without the owner's own mailboxes."""
+    from email.utils import getaddresses
+
+    mine = {a.strip().lower() for a in own}
+    first = _value(msg, "reply_to_addrs", "") or _value(msg, "from_addr", "")
+    raw = [str(first or ""), str(_value(msg, "to_addrs", "") or ""), str(_value(msg, "cc_addrs", "") or "")]
+    out: dict[str, str] = {}
+    for _name, addr in getaddresses(raw):
+        if "@" in addr and addr.lower() not in mine:
+            out.setdefault(addr.lower(), addr)
+    return list(out.values())
+
+
+def forwarded_body(msg: Any) -> str:
+    """Prefill for a forward: room for a word, then the mail's own text with who wrote it."""
+    when = str(_value(msg, "received_at", "") or "")[:16].replace("T", " ")
+    who = str(_value(msg, "from_name") or "").strip()
+    addr = str(_value(msg, "from_addr") or "")
+    from ...triage.today import FORWARD_MARK
+
+    head = [FORWARD_MARK, f"From: {who} <{addr}>" if who else f"From: {addr}",
+            f"Date: {when} UTC", f"Subject: {_value(msg, 'subject', '') or ''}",
+            f"To: {_value(msg, 'to_addrs', '') or ''}"]
+    text = str(_value(msg, "sanitized_text", "") or "").replace("\r", "").strip()
+    return "\n\n" + "\n".join(head) + "\n\n" + text + "\n"
+
+
 def _site_for_sender(settings: object, addr: str) -> str:
     sites = getattr(settings, "sites", None) or {}
     for account in getattr(settings, "imap_accounts", []) or []:
@@ -226,12 +255,13 @@ def save_for_send(
     to_addr: str,
     subject: str,
     body: str,
+    about: int | None = None,
 ) -> int:
     """Persist the text before transport so any SMTP failure leaves a retryable draft."""
     if draft_id is None:
         return int(
             store.create_manual_draft(  # type: ignore[attr-defined]
-                frm, to_addr, subject, body, site_id=_site_for_sender(settings, frm)
+                frm, to_addr, subject, body, site_id=_site_for_sender(settings, frm), about=about
             )
         )
     store.update_manual_draft(draft_id, frm, to_addr, subject, body)  # type: ignore[attr-defined]
@@ -341,6 +371,7 @@ def render(
     template_id: int | None = None,
     account: str = "",
     reply_to: int | None = None,
+    forward: int | None = None,
 ) -> None:
     """Render compose; Reply query values and saved drafts are safely reopened.
 
@@ -348,7 +379,8 @@ def render(
     must go out from the mailbox the mail arrived on, not the first one in
     config. ``reply_to`` is the local id of the message being answered: its
     Message-ID becomes In-Reply-To/References so the recipient's client
-    threads it, and its text is quoted under the cursor.
+    threads it, and its text is quoted under the cursor. ``forward`` is the
+    local id of a mail to pass on: text only, to nobody until an address is typed.
     """
     usernames = _account_usernames(settings)
     if not usernames:
@@ -367,6 +399,13 @@ def render(
             except Exception:  # noqa: BLE001
                 account = ""
     in_reply_to = str(_value(replied, "message_id", "") or "") or None
+    passed_on: Any = store.get_message(int(forward)) if forward is not None and draft_id is None else None  # type: ignore[attr-defined]
+    if passed_on is not None and (_value(passed_on, "purged_at") or bool(_value(passed_on, "quarantined", 0))
+                                  or not ai_may_read(_value(passed_on, "screening_status", ""))):
+        ui.notify("Held mail cannot be forwarded. Clear it first.", type="warning")
+        passed_on = None
+    if passed_on is not None and not account:
+        account = store.account_username(_value(passed_on, "account_id")) or ""  # type: ignore[attr-defined]
 
     saved = None
     if draft_id is not None:
@@ -431,8 +470,14 @@ def render(
                 _value(replied, "received_at"),
                 str(_value(replied, "sanitized_text", "") or ""),
             )
+    if passed_on is not None:
+        old = theme.clean_subject(_value(passed_on, "subject"))
+        subject = old if old.lower().startswith(("fwd:", "fw:")) else f"Fwd: {old}"
+        prefill_body = forwarded_body(passed_on)
+    source = passed_on if passed_on is not None else replied
     state: dict[str, Any] = {
         "id": int(_value(saved, "id")) if saved is not None else None,
+        "about": int(_value(source, "id")) if source is not None else None,
         "from": from_addr,
         "to": str(_value(saved, "recipient", to) or ""),
         "subject": str(_value(saved, "subject", subject or template_subject) or ""),
@@ -485,6 +530,12 @@ def render(
             elif not state["sig"] and not current.strip():
                 state["sig"] = new_sig
 
+        if passed_on is not None and _value(passed_on, "has_attachments", 0):
+            names = [str(a["filename"] or "") for a in store.list_attachments(int(_value(passed_on, "id")))]  # type: ignore[attr-defined]
+            ui.label("Only the text is forwarded. MailForge cannot send attachments: "
+                     + ", ".join(n for n in names if n)[:300]).style(
+                "font-size: 12.5px; color: var(--warning-text); overflow-wrap: anywhere").props(
+                "data-testid=forward-note")
         to_in = ui.input(
             "To",
             value=state["to"],
@@ -654,6 +705,7 @@ def render(
                             subject_v,
                             body_v,
                             site_id=_site_for_sender(settings, frm),
+                            about=state["about"],
                         )
                     )
                 else:
@@ -695,7 +747,8 @@ def render(
 
             async def _transmit(overridden: list[presend.Check]) -> int | None:
                 saved = await run.io_bound(
-                    save_for_send, store, settings, state["id"], frm, to_addr, subject_v, body_v
+                    save_for_send, store, settings, state["id"], frm, to_addr, subject_v, body_v,
+                    state["about"],
                 )
                 if saved is None:
                     raise RuntimeError("MailForge is stopping, so nothing was sent.")
@@ -711,6 +764,8 @@ def render(
                 state.update({"id": None, "to": "", "subject": "", "body": "",
                               "author": None, "loaded": "", "edited": True})
                 mark_manual_sent(store, int(sent_id))
+                if replied is not None:
+                    store.mark_replied(int(_value(replied, "id")))  # type: ignore[attr-defined]
                 from .detail import learn_from_send
 
                 learn_from_send(store, settings, int(sent_id), body_v)

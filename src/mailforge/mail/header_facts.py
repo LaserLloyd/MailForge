@@ -9,7 +9,9 @@ in ``messages.header_meta`` so rules can be measured later.
 
 Authentication-Results: only the FIRST (topmost) instance is trusted. It is
 prepended by the receiving provider; anything below it arrived with the
-message and may be forged by the sender.
+message and may be forged by the sender. A provider that adds none leaves a
+forged one on top, so a mailbox can name its provider's server
+(``auth_server``): then only that server's header counts.
 """
 
 from __future__ import annotations
@@ -96,11 +98,29 @@ def parse_authentication_results(value: str) -> dict[str, Any]:
     return facts
 
 
-def extract_header_facts(headers: Mapping[str, Any] | None) -> dict[str, Any]:
+def _trusted_results(headers: Mapping[str, Any], auth_server: str) -> dict[str, Any]:
+    """The verdicts of the mailbox's own server. With its name known (``auth_server``), only a
+    header that carries it counts: a provider that adds none leaves the sender's own forgery on
+    top. A sender can write the name too, but then below the real one, which is read first."""
+    want = _domain(auth_server)
+    if not want and str(auth_server or "").strip():
+        return {}  # set to something that is no server name: believe nobody
+    if not want:
+        return parse_authentication_results(_first(headers, "authentication-results"))
+    value = headers.get("authentication-results")
+    for one in value if isinstance(value, (list, tuple)) else (value,):
+        got = parse_authentication_results(" ".join(str(one or "").split()))
+        serv = str(got.get("auth_serv") or "")
+        if serv == want or serv.endswith("." + want):
+            return got
+    return {}
+
+
+def extract_header_facts(headers: Mapping[str, Any] | None, auth_server: str = "") -> dict[str, Any]:
     """Reduce lower-cased message headers to the allowlisted facts."""
     headers = headers or {}
     facts: dict[str, Any] = {}
-    facts.update(parse_authentication_results(_first(headers, "authentication-results")))
+    facts.update(_trusted_results(headers, auth_server))
     reply_to = _address_domain(_first(headers, "reply-to"))
     if reply_to:
         facts["reply_to_domain"] = reply_to

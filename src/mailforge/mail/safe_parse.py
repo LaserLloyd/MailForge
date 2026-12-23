@@ -157,6 +157,12 @@ class SafeMessage:
     def cc(self) -> tuple[str, ...]:
         return self._recipients("cc")
 
+    @cached_property
+    def reply_to(self) -> tuple[str, ...]:
+        """Where the mail asks for answers, when that is not simply its sender."""
+        found = [clean(a.email)[:MAX_NAME_CHARS] for a in self._addresses("reply-to")[:10]]
+        return tuple(a for a in dict.fromkeys(found) if a.lower() != self.from_.lower())
+
     def _parts(self, content_type: str) -> Iterator[str]:
         """Bodies of one type, skipping only the parts that cannot be read."""
         if self._obj is None:

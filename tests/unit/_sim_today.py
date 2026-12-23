@@ -145,3 +145,55 @@ async def test_a_mailbox_in_trouble_is_said_above_the_list_in_words(tmp_path):
             assert said and "cannot be reached" in said[0] and "ssl" not in said[0]
     finally:
         registry.unregister("work")
+
+
+# ------------------------------------------------------------------ reply all, forward
+def _own():
+    return Settings(imap_accounts=[{"name": "main", "host": "imap.example", "username": "me@example.com"}])
+
+
+def _values(user):
+    return {e._props.get("label"): e.value for e in user.client.elements.values() if isinstance(e, ui.input)}
+
+
+async def test_the_reader_offers_reply_all_and_forward_and_neither_for_held_mail(tmp_path):
+    store, ids = build_store(tmp_path / "a.db")
+    store.conn.execute("UPDATE messages SET cc_addrs='bo@x.example' WHERE id=?", (ids["friend"],))
+    store.conn.execute("UPDATE messages SET screening_status='POTENTIAL_ISSUE' WHERE id=?", (ids["invoice"],))
+    store.conn.commit()
+
+    def marks(user):
+        return {e._props.get("data-testid") for e in user.client.elements.values()}
+
+    for key, there in (("friend", True), ("invoice", False)):
+        async with user_simulation(lambda k=key: mail_page.render_detail(store, _own(), ids[k])) as user:
+            await user.open("/")
+            assert ("reader-forward" in marks(user), "reader-reply-all" in marks(user)) == (there, there)
+
+
+async def test_a_forward_starts_with_nobody_in_to_and_names_what_stays_behind(tmp_path):
+    from mailforge.ui.pages import compose
+
+    store, ids = build_store(tmp_path / "a.db")
+    async with user_simulation(lambda: compose.render(store, _own(), forward=ids["invoice"])) as user:
+        await user.open("/")
+        assert _values(user)["To"] == "" and _values(user)["Subject"] == "Fwd: Invoice INV-9"
+        assert any("Only the text is forwarded" in t and "INV-9.pdf" in t for t in _texts(user))
+        body = next(e.value for e in user.client.elements.values() if isinstance(e, ui.textarea))
+        assert "Forwarded message" in body and "Amount due: $300.00" in body
+    store.conn.execute("UPDATE messages SET screening_status='POTENTIAL_ISSUE' WHERE id=?", (ids["invoice"],))
+    store.conn.commit()
+    async with user_simulation(lambda: compose.render(store, _own(), forward=ids["invoice"])) as user:
+        await user.open("/")
+        assert _values(user)["Subject"] == ""
+
+
+async def test_with_the_editor_open_there_is_one_way_to_answer(tmp_path):
+    store, ids = build_store(tmp_path / "a.db")
+    for draft in (False, True):
+        if draft:
+            assert mail_page.start_reply_draft(store, _own(), store.get_message(ids["friend"]))
+        async with user_simulation(lambda: mail_page.render_detail(store, _own(), ids["friend"])) as user:
+            await user.open("/")
+            reply = next(e for e in user.client.elements.values() if e._props.get("data-testid") == "reader-reply")
+            assert reply.visible is not draft

@@ -2,14 +2,21 @@
 
 Email triage that runs on your own machine: it screens and sorts incoming mail, drafts replies with a model you choose, and sends nothing until you approve it.
 
+<img src="docs/screenshots/readme/today.png" alt="MailForge on a desktop, dark theme: the Today list with overdue and upcoming bills and people waiting for an answer, and an open message with its actions">
+
+<sub><b>Today.</b> What needs you now, each with its reason: a bill and its date, a person and how long they have waited. The rest is one tab away.</sub>
+
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/readme/dashboard.png" alt="MailForge dashboard on the Glacier theme: counts of new, unread, quarantined and filtered mail, one card per inbox, and what needs your action"><br><sub><b>Dashboard.</b> Every mailbox at a glance: what is new, what needs a reply, what was quarantined or filtered.</sub></td>
-    <td width="50%"><img src="docs/screenshots/readme/draft-approval.png" alt="MailForge draft approval screen: the incoming message, provenance and guardrail checks, a new-external-recipient notice and the Approve and Send button"><br><sub><b>Approval.</b> Nothing sends without you: edit the draft, read the pre-send checks, then Approve &amp; Send.</sub></td>
+    <td width="62%"><img src="docs/screenshots/readme/send-confirm.png" alt="The send confirmation: from, to, subject, the text that will go out and the checks that ran, with a Send button"><br><sub><b>Nothing sends without you.</b> The confirm shows the exact addresses and text, and what the checks found.</sub></td>
+    <td width="38%" rowspan="2"><img src="docs/screenshots/readme/phone-today.png" alt="The Today list on a phone"><br><sub><b>On a phone.</b> The same list; install it as an app from the browser.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/readme/reader-light.png" alt="The inbox with an open message in the light Paper theme"><br><sub><b>Light, dark and high-contrast themes.</b> Shown: Paper.</sub></td>
   </tr>
 </table>
 
-<sub>Captured in <code>mailforge demo</code>: fictional mail, no mailbox connected, and a stand-in local model server.</sub>
+<sub>All pictures: a scratch instance with invented people and mail.</sub>
 
 ## Why MailForge
 
@@ -29,6 +36,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 **Additionally:**
 - Mail is screened before any model sees it: cleaned, scored for prompt injection, quarantined when too risky, links inert until you confirm ([How a message flows](docs/how-it-works.md#how-a-message-flows))
 - A first screen that says what needs you today (bills by due date, people waiting, reminders, questions of yours nobody answered), then New / Later / Done, local full-text search, automatic tags for receipts, payments, tax and compliance mail, one-tap actions with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
+- Reply, Reply all and Forward (text only); mail you answered in another program moves to Done by itself
 - One label per mail saying what it needs from you (Reply, Pay, File, FYI, Junk), with a one-line reason
 - Several IMAP mailboxes, a phone-friendly UI you can install as an app, drafts in your own style ([Configuration](docs/configuration.md))
 - Automatic translation of non-English mail, shown under the original
@@ -37,7 +45,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - Sign-in by PIN or password, with recovery that needs only access to the machine ([Accounts](docs/accounts.md))
 - Runs as a background service or in Docker on Linux, Windows and macOS; demo mode with fictional mail ([Install](docs/install.md), [Commands](docs/commands.md#demo-mode))
 
-Current version: 0.12.0, see the [changelog](CHANGELOG.md).
+Current version: 0.13.0, see the [changelog](CHANGELOG.md).
 
 ## Quick start
 
@@ -59,6 +67,20 @@ To use your own mail, run `mailforge setup-wizard`, then `mailforge llm-check`, 
 - An IMAP/SMTP mailbox
 - Optional: a model, either a local OpenAI-compatible server or a hosted API key (MailForge works without one)
 - Linux, Windows or macOS
+
+## Keys, backups and trouble
+
+| You want to | Do this |
+|---|---|
+| Set, replace or test a password or key | Settings > Keys, or `mailforge keys` (`set`, `test`, `remove`). They live in the system password store; no value is ever shown again. |
+| Back up | Nothing: a checked snapshot is made daily and before each new version. `mailforge backup` makes one now. Include the data folder in your own backup. |
+| Restore | Stop the service, `mailforge backup --list`, `mailforge restore <snapshot>`, start it. [Details](docs/install.md#upgrade-and-uninstall) |
+| Know why no mail arrives | The inbox says which mailbox, since when and why. `mailforge health` says it in a terminal. |
+| Undo something from yesterday | Settings > Privacy and data > Activity: 7 days of changes, each with Undo. |
+
+<img src="docs/screenshots/readme/keys.png" alt="Settings, Keys: each password and key by name with its status, and buttons to replace, test and remove it">
+
+What it cannot do: send attachments, fill in Cc, or work without an IMAP mailbox. More under [known limits](docs/known-limits.md).
 
 ## Documentation
 
@@ -96,3 +118,11 @@ Inbox Zero is the better pick if you use Gmail or Outlook and want a hosted, pol
 
 MIT No Attribution ([MIT-0](LICENSE)); third-party notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Published by Laser Lloyd, https://www.laserlloyd.com
+
+## Recent updates
+
+- **2026-12-23 (0.13.0):** Reply all and Forward. Mail you answered in another program is Done here too, and changes to your mail can be undone for 7 days. A full disk or a damaged mail database is now said in plain words, with the way back.
+- **2026-12-23 (0.12.0):** Security update: mail goes to exactly the addresses the Send confirm shows, and a send that was cut off is never repeated without a warning.
+- **2026-12-23 (0.11.0):** A Today screen with what needs you and why, one page for every password and key, and daily backups with a restore command.
+
+Older versions are in the [changelog](CHANGELOG.md).

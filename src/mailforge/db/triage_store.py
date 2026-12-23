@@ -89,6 +89,10 @@ TRIAGE_COLUMNS = {
     # Private to the owner (privacy.py): no agent and no model sees who wrote it.
     "owner_private": "INTEGER NOT NULL DEFAULT 0",
     "private_rule": "TEXT",
+    # When a reply was seen: the server's \\Answered flag, or one written in Compose here.
+    "answered_at": "TEXT",
+    # Reply-To, when it is not the sender: shown to the owner only, never used by itself.
+    "reply_to_addrs": "TEXT",
 }
 
 #: Draft states that count as "a draft is ready for you" on a list row.
@@ -138,6 +142,8 @@ class TriageStoreMixin:
         if "followup_off" not in sent:  # 1 = the owner stopped waiting for an answer
             self.conn.execute(
                 "ALTER TABLE sent_messages ADD COLUMN followup_off INTEGER NOT NULL DEFAULT 0")
+        if "about_message_id" not in sent:  # the mail it answers, quotes or forwards; outlives the draft
+            self.conn.execute("ALTER TABLE sent_messages ADD COLUMN about_message_id INTEGER")
         self._init_fts()
         if self.triage_meta("states_migrated") is None:
             self.migrate_states()
@@ -210,6 +216,50 @@ class TriageStoreMixin:
         )
         c.commit()
         return self.state_counts(include_hidden=True)
+
+    def mark_replied(self, message_id: int) -> None:
+        """A reply to this mail went out through Compose (Reply all, another address)."""
+        self.mark_reply_source_seen(int(message_id))
+        self.conn.execute("UPDATE messages SET answered_at=COALESCE(answered_at,?) WHERE id=?",
+                          (_now(), int(message_id)))
+        self.conn.commit()
+
+    def adopt_answered(self, account_id: int, folder: str, uids: Iterable[int]) -> int:
+        """Mail answered in another program is dealt with: Done, once, as one change with
+        Undo. A mail put back afterwards, or put away until a day, stays where the person put it.
+        The first look at a folder finds old answers: there a mail the person put in New or Later
+        stays too, because nobody knows which came first."""
+        first = f"answered_seen:{int(account_id)}:{folder}"
+        started = self.triage_meta(first) is not None
+        ids = [int(r["id"]) for r in self.conn.execute(
+            "SELECT id FROM messages WHERE account_id=? AND folder=? AND answered_at IS NULL "
+            "AND uid IN (SELECT value FROM json_each(?))",
+            (int(account_id), folder, json.dumps([int(u) for u in uids])))]
+        if not ids:
+            if not started:
+                self.set_triage_meta(first, _now())
+            return 0
+        open_ids = [int(r["id"]) for r in self.conn.execute(
+            "SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?)) AND remind_on IS NULL "
+            "AND triage_state!='done' AND trashed=0 AND purged_at IS NULL", (json.dumps(ids),))]
+        if not started:
+            put = {int(r["id"]) for r in self.conn.execute(
+                "SELECT DISTINCT j.value AS id FROM ui_actions u, json_each(u.message_ids) j "
+                "WHERE u.undone_at IS NULL AND u.action IN ('new','later')")}
+            open_ids = [i for i in open_ids if i not in put]  # they are open now, so that still holds
+        before = self.snapshot(open_ids)
+        self.conn.execute(
+            "UPDATE messages SET answered_at=? WHERE id IN (SELECT value FROM json_each(?))",
+            (_now(), json.dumps(ids)))
+        for i in range(0, len(open_ids), 500):
+            self.set_triage_state(open_ids[i:i + 500], "done", commit=False)
+        self.conn.commit()
+        if open_ids:
+            self.finish_action(self.record_action("answered_elsewhere", open_ids, before, actor="mailforge"), open_ids)
+            log.info("%d mail(s) answered in another program are Done", len(open_ids))
+        if not started:
+            self.set_triage_meta(first, _now())
+        return len(open_ids)
 
     # ------------------------------------------------------------------ states
     def set_triage_state(
@@ -636,7 +686,6 @@ class TriageStoreMixin:
 
     def ready_draft_for(self, message_id: int) -> Any | None:
         """The newest draft of a mail when it is ready for the person to open."""
-        ph = ",".join("?" for _ in DRAFT_READY_STATES)
         row = self.conn.execute(
             "SELECT d.* FROM drafts d JOIN messages m ON m.id=d.message_id WHERE d.message_id=? "
             "AND m.trashed=0 AND m.purged_at IS NULL ORDER BY d.id DESC LIMIT 1", (int(message_id),)
@@ -790,6 +839,31 @@ class TriageStoreMixin:
         self.conn.commit()
         return int(cur.lastrowid or 0)
 
+    def finish_action(self, action_id: int, message_ids: Iterable[int]) -> None:
+        """Remember how the action left the mail, so an Undo days later can tell whether
+        anything was decided about it since."""
+        self.conn.execute("UPDATE ui_actions SET after_json=? WHERE id=?",
+                          (json.dumps(self.snapshot(message_ids)), int(action_id)))
+        self.conn.commit()
+
+    @staticmethod
+    def _decided(snap: dict[str, Any]) -> tuple[Any, ...]:
+        """What a person or an agent decided about a mail (not what a sync or a rule adds)."""
+        return (snap["trashed"], snap["archived"], snap["screening_status"], snap["screening_source"], snap.get("remind_on"),
+                int(snap.get("feedback_max", 0)),
+                sorted((t["tag"], int(t["removed"])) for t in snap.get("tags", []) if t["source"] == "user"))
+
+    def _changed_since(self, after: list[dict[str, Any]]) -> bool:
+        now = {int(s["id"]): s for s in self.snapshot([int(s["id"]) for s in after])}
+        for then in after:
+            cur = now.get(int(then["id"]))
+            if cur is None or self._decided(cur) != self._decided(then):
+                return True
+            if cur["triage_state"] != then["triage_state"] and (then["triage_state"], cur["triage_state"]) != (
+                    "new", "later"):  # opening a new mail puts it in Later: no decision
+                return True
+        return False
+
     #: Test seam: called between the "is a move running" check and the cancel.
     _undo_gap_hook: Callable[[], None] | None = None
 
@@ -820,7 +894,7 @@ class TriageStoreMixin:
         """Refuse an undo that would roll back newer work. Returns the finished server
         moves to reverse: ``(message id, folder it came from)``."""
         row = self.conn.execute(
-            "SELECT message_ids FROM ui_actions WHERE id=? AND undone_at IS NULL "
+            "SELECT message_ids, after_json FROM ui_actions WHERE id=? AND undone_at IS NULL "
             "AND actor NOT LIKE 'agent:%'", (action_id,)
         ).fetchone()
         if row is None:
@@ -830,6 +904,8 @@ class TriageStoreMixin:
             "AND u.undone_at IS NULL AND j.value IN (SELECT value FROM json_each(?)) LIMIT 1",
             (action_id, row["message_ids"]),
         ).fetchone():
+            raise UndoRefused("the mail was changed again after this, so nothing was put back")
+        if row["after_json"] and self._changed_since(json.loads(row["after_json"])):
             raise UndoRefused("the mail was changed again after this, so nothing was put back")
         if self.conn.execute(
             "SELECT 1 FROM messages WHERE purged_at IS NOT NULL "
@@ -864,6 +940,7 @@ class TriageStoreMixin:
         if self._undo_gap_hook is not None:
             self._undo_gap_hook()
         before = json.loads(row["before_json"])
+        after = {int(s["id"]): s.get("tags", []) for s in json.loads(row["after_json"] or "[]")}
         try:
             for snap in before:
                 mid = int(snap["id"])
@@ -879,8 +956,10 @@ class TriageStoreMixin:
                      snap.get("found_in_trash", 0), snap.get("server_deleted_at"),
                      snap.get("spam_actor"), snap.get("trashed_by"), snap.get("remind_on"), mid),
                 )
-                self.conn.execute("DELETE FROM message_tags WHERE message_id=?", (mid,))
-                for t in snap.get("tags", []):
+                kept = after.get(mid) == snap.get("tags", [])  # the action touched no tag: leave newer ones
+                if not kept:
+                    self.conn.execute("DELETE FROM message_tags WHERE message_id=?", (mid,))
+                for t in [] if kept else snap.get("tags", []):
                     self.conn.execute(
                         "INSERT INTO message_tags(message_id,tag,confidence,source,reason,removed,"
                         "created_at) VALUES(?,?,?,?,?,?,?)",

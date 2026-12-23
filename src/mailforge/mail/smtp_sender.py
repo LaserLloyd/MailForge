@@ -205,9 +205,15 @@ def send_email(
             server.ehlo()
         try:
             server.login(smtp_cfg.username, token)
-        except smtplib.SMTPAuthenticationError:
-            # Fall back to XOAUTH2 (token is an OAuth2 access token).
-            server.docmd("AUTH", "XOAUTH2 " + _xoauth2_string(smtp_cfg.username, token))
+        except smtplib.SMTPAuthenticationError as refused_login:
+            # Fall back to XOAUTH2 (token is an OAuth2 access token), where the server knows it.
+            if "XOAUTH2" not in str(server.esmtp_features.get("auth", "")).upper():
+                raise
+            code, _reply = server.docmd("AUTH", "XOAUTH2 " + _xoauth2_string(smtp_cfg.username, token))
+            if code == 334:  # the server explains itself first; an empty line ends the exchange
+                code, _reply = server.docmd("")
+            if code != 235:
+                raise refused_login
         refused = server.send_message(msg)
     finally:
         # The mail is delivered once send_message returns; an odd reply to QUIT

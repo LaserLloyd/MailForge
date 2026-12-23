@@ -463,7 +463,7 @@ class LMStudioBridge:
         plus the optional OpenClaw heavy-lift link."""
         import os
 
-        from .providers import resolve_api_key
+        from .providers import resolve_api_key, validate_lan_url
 
         llm = settings.llm
         # [agents] (named [openclaw] before 0.10; test doubles may still use the old name)
@@ -472,6 +472,11 @@ class LMStudioBridge:
         if oc is not None and getattr(oc, "enabled", False):
             heavy_base = oc.heavy_lift_base_url or ""
             heavy_model = oc.heavy_lift_model or ""
+            try:
+                heavy_base = validate_lan_url(heavy_base) if heavy_base else ""
+            except ValueError as exc:
+                log.error("The heavy-lift endpoint is not used: %s", exc)
+                heavy_base = heavy_model = ""
             if heavy_base and oc.heavy_lift_key_env:
                 heavy_key = os.environ.get(oc.heavy_lift_key_env, "") or ""
         kw: dict[str, Any] = dict(

@@ -21,7 +21,10 @@ import logging
 import os
 import queue
 import random
+import sqlite3
 import threading
+from pathlib import Path
+from typing import Any
 
 from .agent.graph import AgentGraph
 from .ai import health
@@ -112,6 +115,25 @@ def ensure_listeners(settings) -> None:
             log.exception("could not start the listener for %s", getattr(acct, "name", "?"))
 
 
+_service_lock: Any = None
+
+
+def _only_service(db_path: Path) -> bool:
+    """Take the lock that says "this service works on this database" and keep it until the
+    process ends. False when another one has it. SQLite's own file lock works everywhere."""
+    global _service_lock
+    lock = None
+    try:
+        lock = sqlite3.connect(f"{db_path}.service-lock", timeout=0, isolation_level=None, check_same_thread=False)
+        lock.execute("BEGIN EXCLUSIVE")
+    except sqlite3.Error:
+        if lock is not None:
+            lock.close()
+        return False
+    _service_lock = lock
+    return True
+
+
 def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
     settings = load_settings()
     settings.assert_invariants()
@@ -150,8 +172,24 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
     from . import __version__, backup
 
     backup.before_upgrade(db_path, __version__)  # before this version changes the schema
-    store = open_store(db_path)  # graph/UI connection
-    store.set_triage_meta("app_version", __version__)
+    try:
+        store = open_store(db_path)  # graph/UI connection
+        store.set_triage_meta("app_version", __version__)
+    except (sqlite3.OperationalError, sqlite3.IntegrityError, sqlite3.ProgrammingError):
+        raise  # busy, full, no permission, a fault of ours: not damage
+    except sqlite3.DatabaseError as e:
+        log.error("The mail database is damaged: %s", e)
+        raise SystemExit(
+            f"MailForge will not start: the mail database is damaged ({e}).\n"
+            "Go back to a snapshot: `mailforge backup --list`, then `mailforge restore <snapshot>`, then start again. "
+            "The damaged file is set aside, and mail since the snapshot is collected again.") from None
+    # The UI is the only sender, and it is not up yet: whatever was being sent was cut off. Not when
+    # another MailForge runs on the same database; then only the check by age applies.
+    if start_ui and _only_service(db_path):
+        cut_off = store.release_interrupted_sends(0)
+        if cut_off:
+            log.warning("%d draft(s) were being sent when MailForge stopped; they wait for you again and "
+                        "nothing was resent", len(cut_off))
     from . import privacy
 
     privacy.apply_rules(store, settings)  # before the API or a model can read anything

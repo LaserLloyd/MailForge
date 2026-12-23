@@ -102,6 +102,9 @@ class IMAPAccount(BaseModel):
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_starttls: bool = True
+    # The name this mailbox's provider writes first in its Authentication-Results header
+    # (e.g. "mx.example.com"). Set: only that server's sender checks are believed.
+    auth_server: str = ""
     # Optional signature for this mailbox; empty => the global one is used.
     signature: str = ""
 

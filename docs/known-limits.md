@@ -1,12 +1,15 @@
 # Known limits
 
-- **After a UIDVALIDITY reset, mail without a Message-ID may appear twice.** The
-  folder is matched again by Message-ID; the rare mail that has none cannot be.
+- **After a UIDVALIDITY reset, a few mails may appear twice.** The folder is matched
+  again by Message-ID, and mail without one by sender and date; two such mails from
+  one sender in the same second cannot be told apart.
 - **"No answer yet" knows only mail sent from MailForge**, not mail you wrote in
   another program, and any later mail from the same company counts as an answer.
 - **Only the first configured folder is watched** per account (`folders[0]`).
-- **Reply-all, forward and Cc are not implemented** — replies go to the sender
-  through the receiving mailbox.
+- **There is no Cc field**: Reply all puts everybody in To. **Attachments cannot be
+  sent**, so Forward passes on the text only and names the files left behind.
+- **Mail answered in another program is noticed only when that program marks it
+  answered on the server** (most do), in the watched folder.
 - **Agents cannot send.** The bridge has no send action; every email is sent by
   a person in the web UI.
 - Attachments are stored and downloadable but are never read by any model.

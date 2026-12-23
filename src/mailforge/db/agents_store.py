@@ -71,6 +71,7 @@ AGENT_COLUMNS = {
         "author": "TEXT",
         "human_opened_at": "TEXT",
         "human_edited": "INTEGER NOT NULL DEFAULT 0",
+        "about_message_id": "INTEGER",  # Compose text that quotes or forwards this mail
     },
     "messages": {
         "spam_actor": "TEXT",
@@ -82,6 +83,7 @@ AGENT_COLUMNS = {
     },
     "ui_actions": {
         "actor": "TEXT NOT NULL DEFAULT 'user'",
+        "after_json": "TEXT",  # the same mail just after the action: a later Undo compares
     },
 }
 

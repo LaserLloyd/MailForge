@@ -74,7 +74,6 @@ def apply(store: Any, action: str, message_ids: Iterable[int], *, role: str = ""
     before = store.snapshot(ids)
     action_id = store.record_action(action, ids, before)
     n = len(ids)
-    label = ACTIONS[action][0]
     if action in {"later", "done", "new"}:
         store.set_triage_state(ids, action)
         msg = {"later": f"{n} moved to Later", "done": f"{n} marked Done",
@@ -135,7 +134,7 @@ def apply(store: Any, action: str, message_ids: Iterable[int], *, role: str = ""
         store.conn.commit()
         msg = f"{n} left in Trash"
     store.conn.commit()
-    _ = label
+    store.finish_action(action_id, ids)
     return ActionResult(action_id, n, msg)
 
 
@@ -150,6 +149,7 @@ def remind(store: Any, message_ids: Iterable[int], day: str) -> ActionResult:
     before = store.snapshot(ids)
     n = store.set_reminder(ids, when.isoformat())  # raises when the mail cannot be put away
     action_id = store.record_action("remind", ids, before)
+    store.finish_action(action_id, ids)
     return ActionResult(action_id, n, f"{n} back on {when.strftime('%a')} {when.day} {when.strftime('%b')}")
 
 

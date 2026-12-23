@@ -100,6 +100,10 @@ def set_disabled(store: Any, agent_id: str, disabled: bool) -> None:
         (now_iso() if disabled else None, str(agent_id)),
     )
     store.conn.commit()
+    if disabled:
+        from .undo import cancel_queued
+
+        cancel_queued(store, agent_id)
 
 
 def agent_limits(store: Any, agent_id: str) -> dict[str, int]:

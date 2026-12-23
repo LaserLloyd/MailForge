@@ -11,7 +11,6 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 from typing import Any, Callable
-from urllib.parse import urlencode
 
 from nicegui import ui
 

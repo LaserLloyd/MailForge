@@ -46,7 +46,9 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   and attachment names (local full-text index; `"phrase"`, `from:`, `tag:`,
   `has:attachment`, `before:`/`after:`, `is:`/`in:`; mail in Trash is left out unless you add `in:trash`). Messages show the sender's
   own layout in a sandboxed frame (no scripts, forms or remote images until you
-  allow them) or as plain text.
+  allow them) or as plain text. Under a message: Reply, Reply all (when there is
+  anybody else on it) and Forward (text only). A mail that asks for answers at another
+  address says so. Mail you answered in another program moves to Done by itself.
 - **Taxes** — one year's receipts, payments, tax and statement mail by month or
   vendor, totals per currency (read from the mail text, unverified), and CSV or
   zip export (CSV + rebuilt .eml + PDF attachments).

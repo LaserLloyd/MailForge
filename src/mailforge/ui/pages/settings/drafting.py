@@ -159,7 +159,7 @@ def _learned(ctx: Ctx) -> None:
                     kit.button("Add a note", "secondary", on_click=lambda: _add_note_dialog(ctx, listing.refresh))
                 with kit.row("Forget everything",
                              f"Deletes {_n(counts['notes'], 'note')} and {_n(counts['pairs'], 'stored edit')}. "
-                             "Nothing else changes.", id="drafting-learned-forget") as p:
+                             "Nothing else changes.", id="drafting-learned-forget"):
                     kit.button("Forget everything", "danger", on_click=lambda: _confirm(
                         "Forget everything drafting has learned?",
                         "All notes and the stored edits are deleted from this computer. This cannot be undone.",
