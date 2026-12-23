@@ -896,6 +896,7 @@ def references_refresh(
         typer.secho("The embedding server does not answer (see 'mailforge llm-check'): nothing was changed.",
                     fg="red")
         raise typer.Exit(code=1)
+    stopped = False
     with open_store(settings.resolved_db_path()) as store:
         try:
             report = asyncio.run(
@@ -909,6 +910,7 @@ def references_refresh(
             if not reindex:
                 raise
             report = {}
+            stopped = True
             typer.secho(f"Handbook refresh stopped: {e}", fg="yellow")
         failed = _reindex_all(store, bridge, None if requested == "all" else requested) if reindex else 0
     for site_id, site_report in report.items():
@@ -922,8 +924,9 @@ def references_refresh(
         typer.secho(f"{site_id}: {statuses}", fg="green")
     if reindex:
         typer.echo("If MailForge is running, restart it: until then it searches with the model it started with.")
-    if failed:
-        typer.secho(f"{failed} document(s) not indexed; run the command again.", fg="red")
+    if failed or stopped:
+        typer.secho(f"{failed} document(s) not indexed; run the command again."
+                    if failed else "Not every handbook was refreshed; run the command again.", fg="red")
         raise typer.Exit(code=1)
 
 

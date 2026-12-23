@@ -161,13 +161,13 @@ def test_reindex_replaces_every_vector_and_says_so(monkeypatch, tmp_path):
 
 
 # ----------------------------------------------------------------- how urgent
-def _mail(store):
+def _mail(store, uid=1, text="請問什麼時候可以送到東京,謝謝你們的幫忙。" * 3):
     account = store.upsert_account("sales", "imap", "imap.example", 993, "s@example.test", "main")
     return store.insert_message(
-        account_id=account, folder="INBOX", uid=1, message_id="<m1@x>", thread_id="t1",
+        account_id=account, folder="INBOX", uid=uid, message_id=f"<m{uid}@x>", thread_id=f"t{uid}",
         from_addr="a@example.test", from_name="A", to_addrs="s@example.test", cc_addrs="",
-        subject="你好你好你好", received_at="2026-12-24T00:00:00+00:00", raw_html=b"",
-        sanitized_text="請問什麼時候可以送到東京,謝謝你們的幫忙。" * 3, has_attachments=0,
+        subject="Papers" if uid > 1 else "你好你好你好", received_at="2026-12-24T00:00:00+00:00", raw_html=b"",
+        sanitized_text=text, has_attachments=0,
         link_count=0, quarantined=0, screening_status="CONTENT")
 
 
@@ -213,7 +213,9 @@ def test_a_busy_server_is_left_alone_for_a_while(tmp_path, monkeypatch, caplog):
         bridge = LMStudioBridge.from_settings(settings)
         _mail(store)
         chat.route("POST", "/v1/chat/completions", 503, HELD)
-        for _ in range(3 * 60 * 7):                    # seven hours of passes, 20 s apart
+        for i in range(3 * 60 * 7):                    # seven hours of passes, 20 s apart
+            if i % 180 == 5:                           # English mail needs no model: says nothing
+                _mail(store, uid=100 + i, text="Hello, here are the papers you asked for. " * 3)
             asyncio.run(translate.run_pass(store, bridge, settings))
             clock[0] += timedelta(seconds=20)
         knocks = len([r for r in chat.requests if r["body"]])

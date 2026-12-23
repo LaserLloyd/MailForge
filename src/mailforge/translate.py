@@ -300,7 +300,8 @@ async def run_pass(store: Any, bridge: Any, settings: Any, *, limit: int = 10) -
         if status == "busy":
             _wait_for_a_free_server(bridge, now)
             break
-        bridge.translate_busy_since = None
+        if status in ("done", "failed"):  # the model answered ("english" may be our own guess)
+            bridge.translate_busy_since, bridge.translate_busy_told = None, False
         if status == "done":
             log.info("Translated message %s", row["id"])
         handled += 1
