@@ -2786,6 +2786,7 @@ def _translation_card(
         messages = {
             "unavailable": ("The AI model is not reachable right now — try again later.",
                             "warning"),
+            "busy": ("The AI model is busy with other work — try again in a few minutes.", "warning"),
             "english": ("The model says this message is already in English.", "info"),
             "failed": ("Translation failed — the model gave no usable answer.", "negative"),
             "skipped": ("This message cannot be translated.", "warning"),

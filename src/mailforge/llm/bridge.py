@@ -324,6 +324,8 @@ def embedding_url(url: Any) -> str:
         except ValueError:
             raise ValueError("embeddings stay on this machine or your own network") from None
     url = validate_lan_url(url)
+    if urlsplit(url).query or urlsplit(url).fragment:
+        raise ValueError("the address must end in /v1, with nothing after it")
     return url if urlsplit(url).path else url + "/v1"
 
 
@@ -369,7 +371,7 @@ class LMStudioBridge:
         self.host = _normalize_host(host)
         self._scheme = _scheme_of(host)
         self.model_id = model_id
-        self.embed_id = embed_id
+        self.embed_id = self._embed_configured = embed_id
         self.configure_embeddings(embed_base_url, embed_key)
         self.ttl_seconds = ttl_seconds
         self.context_length = context_length
@@ -415,6 +417,11 @@ class LMStudioBridge:
     def embed_url(self) -> str:
         """The ``/v1`` base URL embeddings go to."""
         return self._embed_base_url or self.base_url
+
+    @property
+    def embed_refused(self) -> bool:
+        """The configured embedding address is not allowed: embeddings are off."""
+        return self._embed_refused
 
     @property
     def has_own_embed_server(self) -> bool:
@@ -484,6 +491,8 @@ class LMStudioBridge:
         uses the new server, the new model and the new level without a restart."""
         self._api_key = resolve_llm_api_key(settings.llm)
         self.configure_embeddings(*_embedding_server(settings.llm))
+        if settings.llm.embedding_model != self._embed_configured:  # (not what was adapted to)
+            self.embed_id = self._embed_configured = settings.llm.embedding_model
         ai = getattr(settings, "ai", None)
         if ai is None:
             return
@@ -787,6 +796,8 @@ class LMStudioBridge:
             health.note_ok()
         else:
             health.note_failure("local", service=_service_failed.get() and hosted_failed)
+            # A hosted model that answered, only not usably, is no "come back later".
+            _held.set(_held.get() and hosted_failed)
         return out
 
     async def _post_chat(

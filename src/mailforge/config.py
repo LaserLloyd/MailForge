@@ -160,7 +160,7 @@ class LLMSettings(BaseModel):
     # "local" = the server above does all chat work. "api" = a hosted
     # OpenAI-compatible model does it (triage, drafts, revisions, translation),
     # with the local server as fallback when ``fallback_to_local`` is on.
-    # Embeddings always use the local server. The API key lives in the OS
+    # Embeddings never go there (see ``embedding_base_url``). The API key lives in the OS
     # keyring (Settings → AI model); ``cloud_key_env`` may override it.
     primary: Literal["local", "api"] = "local"
     api_preset: str = ""

@@ -248,10 +248,11 @@ async def _async_action(action: str, site: str, data: dict[str, Any], store: Any
         if not texts:
             # An empty list must not read as "the references say nothing":
             # say when the search could not run at all (additive fields).
-            status = await asyncio.to_thread(_model_status, bridge)
             reason: list[str] = []
-            if not status["up"]:
-                reason = status["notes"] or ["The LLM server is unavailable."]
+            if not await asyncio.to_thread(bridge.embed_up):
+                reason = [] if bridge.has_own_embed_server else (
+                    await asyncio.to_thread(_model_status, bridge))["notes"]
+                reason = reason or ["The embedding server is unavailable."]
             elif not await bridge.embed([query]):
                 reason = [
                     f"The embedding model {bridge.embed_id!r} did not answer "

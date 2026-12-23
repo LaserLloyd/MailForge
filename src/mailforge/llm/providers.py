@@ -2,8 +2,8 @@
 
 MailForge runs on a local model server by default. ``[llm] primary = "api"``
 switches chat work (triage, drafts, revisions, translation) to a hosted model
-instead, with the local server as an optional fallback. Embeddings always stay
-on the local server.
+instead, with the local server as an optional fallback. Embeddings never go
+there: they stay on this machine or your own network.
 
 The key is entered once in Settings and kept in the OS keyring (the same store
 as the mailbox passwords); an environment variable can override it for

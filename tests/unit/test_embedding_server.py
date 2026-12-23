@@ -94,8 +94,11 @@ def test_its_own_key_comes_from_its_own_variable(monkeypatch):
 def test_a_saved_setting_counts_without_a_restart():
     with Server("chat") as chat, Server("small-embedder") as own:
         bridge = LMStudioBridge.from_settings(_settings(chat))
-        bridge.apply_settings(_settings(chat, own))
+        new = _settings(chat, own)
+        new.llm.embedding_model = "other-embedder"
+        bridge.apply_settings(new)
         asyncio.run(bridge.embed(["a"]))
+        assert own.requests[-1]["body"]["model"] == "other-embedder"
     assert own.paths() == ["/v1/embeddings"]
 
 
@@ -113,7 +116,7 @@ def test_document_search_does_not_need_the_chat_server(tmp_path):
 @pytest.mark.parametrize("url, used", [
     ("", ""), ("http://127.0.0.1:81/v1/", "http://127.0.0.1:81/v1"),
     ("http://127.0.0.1:81", "http://127.0.0.1:81/v1"), ("https://box.lan/v1", "https://box.lan/v1"),
-    ("https://api.example.com/v1", None), ("http://api.example.com/v1", None), ("box:81", None)])
+    ("http://127.0.0.1:81?x=1", None), ("https://api.example.com/v1", None), ("http://api.example.com/v1", None), ("box:81", None)])
 def test_only_this_machine_or_the_own_network(url, used):
     if used is None:
         with pytest.raises(ValueError):
@@ -188,11 +191,74 @@ def test_a_translation_that_was_held_back_is_not_a_failed_try(tmp_path, status):
         chat.route("POST", "/v1/chat/completions", status, HELD)
         for _ in range(4):
             assert asyncio.run(translate.translate_message(store, bridge, settings, mid)) \
-                == "unavailable"
+                == "busy"
         assert store.get_translation(mid) is None
         assert len([r for r in chat.requests if r["body"]]) == 4, "one knock a pass"
         chat.route("POST", "/v1/chat/completions", 200, {"choices": [{"message": {"content": "??"}}]})
         assert asyncio.run(translate.translate_message(store, bridge, settings, mid)) == "failed"
+
+
+def test_a_busy_server_is_left_alone_for_a_while(tmp_path, monkeypatch, caplog):
+    from datetime import datetime, timedelta, timezone
+    clock = [datetime(2026, 12, 24, 1, tzinfo=timezone.utc)]
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+    monkeypatch.setattr(translate, "datetime", Now)
+    with Server("chat") as chat, open_store(tmp_path / "a.db") as store:
+        settings = _settings(chat)
+        settings.translation.enabled = True
+        bridge = LMStudioBridge.from_settings(settings)
+        _mail(store)
+        chat.route("POST", "/v1/chat/completions", 503, HELD)
+        for _ in range(3 * 60 * 7):                    # seven hours of passes, 20 s apart
+            asyncio.run(translate.run_pass(store, bridge, settings))
+            clock[0] += timedelta(seconds=20)
+        knocks = len([r for r in chat.requests if r["body"]])
+        assert knocks == 42 and caplog.text.count("too busy to translate") == 1
+        chat.route("POST", "/v1/chat/completions", 200, {"choices": [{"message": {"content": TRANSLATED}}]})
+        clock[0] += timedelta(minutes=10)
+        assert asyncio.run(translate.run_pass(store, bridge, settings)) == 1
+
+
+@pytest.mark.parametrize("hosted_status, outcome, stored", [(400, "failed", True), (402, "busy", False)])
+def test_a_busy_fallback_counts_only_when_the_hosted_model_is_out_too(
+        tmp_path, hosted_status, outcome, stored):
+    """A hosted model that refuses the first answer format is asked in the second one."""
+    with Server("chat") as chat, Server("hosted") as hosted, open_store(tmp_path / "a.db") as store:
+        settings = _settings(chat)
+        bridge = LMStudioBridge.from_settings(settings)
+        bridge.configure_cloud(base_url=hosted.url + "/v1", model="h", key="hk", extra_body={},
+                               primary="api", fallback_to_local=True)
+        hosted.route("POST", "/v1/chat/completions", hosted_status, {})
+        chat.route("POST", "/v1/chat/completions", 503, HELD)
+        mid = _mail(store)
+        assert asyncio.run(translate.translate_message(store, bridge, settings, mid)) == outcome
+        assert (store.get_translation(mid) is not None) is stored
+    assert len(hosted.requests) == (2 if stored else 1)
+
+
+def test_the_check_command_names_a_refused_address(monkeypatch):
+    with Server("chat") as chat:
+        settings = _settings(chat, embedding_base_url="https://api.example.com/v1")
+        settings.llm.embedding_model = "chat"
+        monkeypatch.setattr(config, "load_settings", lambda *a, **k: settings)
+        run = CliRunner().invoke(cli.app, ["llm-check"])
+        assert run.exit_code == 1 and "Embeddings are off" in run.output
+        run = CliRunner().invoke(cli.app, ["references-refresh", "--reindex"])
+        assert run.exit_code == 1 and "nothing was changed" in run.output
+
+
+def test_the_references_page_asks_the_embedding_server(tmp_path):
+    from mailforge.ui.pages.references import _index_document
+    (tmp_path / "one.md").write_text("Opening hours are nine to five.", encoding="utf-8")
+    with Server("chat", up=500) as chat, Server("small-embedder") as own, \
+            open_store(tmp_path / "a.db", init=True) as store:
+        doc = store.create_reference_document("main", "one.md", str(tmp_path / "one.md"), "text/markdown", 1)
+        asyncio.run(_index_document(store, LMStudioBridge.from_settings(_settings(chat, own)), doc))
+        assert store.get_reference_document(doc)["status"] == "READY"
 
 
 def test_the_hold_of_one_call_does_not_stick():

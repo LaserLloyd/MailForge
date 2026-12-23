@@ -44,6 +44,9 @@ AUTO_STATUSES = frozenset({"UNSCREENED", "CONTENT"})
 HELD_STATUSES = frozenset({"POTENTIAL_SPAM", "POTENTIAL_ISSUE"})
 MAX_ATTEMPTS = 3
 RETRY_AFTER = timedelta(minutes=15)
+#: A server busy with more urgent work: asked again after this long, said in the log after BUSY_WARN.
+BUSY_PAUSE = timedelta(minutes=10)
+BUSY_WARN = timedelta(hours=6)
 POLL_INTERVAL_S = 20
 
 OPEN = "<<<EMAIL_TO_TRANSLATE>>>"
@@ -197,7 +200,7 @@ async def translate_message(
     on_request: bool = False,
 ) -> str:
     """Translate one message and store the result. Returns the stored status
-    (``done`` / ``english`` / ``failed``), or ``skipped`` / ``unavailable``
+    (``done`` / ``english`` / ``failed``), or ``skipped`` / ``unavailable`` / ``busy``
     when nothing was stored."""
     msg = store.get_message(int(message_id))
     if not may_translate(msg, settings, on_request=on_request, remote=leaves_machine(bridge, settings)):
@@ -230,7 +233,8 @@ async def translate_message(
         priority=PRIORITY_PERSON if on_request else PRIORITY_BACKGROUND,
     )
     if not result and held_back():
-        return "unavailable"  # busy with more urgent work: not a failed try
+        _audit(store, message_id, _model_name(bridge), len(body), False)
+        return "busy"  # with more urgent work: not a failed try, nothing stored
     model = _model_name(bridge)
     _audit(store, message_id, model, len(body), bool(result))
     if not result:
@@ -279,6 +283,8 @@ async def run_pass(store: Any, bridge: Any, settings: Any, *, limit: int = 10) -
     if cfg is None or not getattr(cfg, "enabled", False):
         return 0
     now = datetime.now(timezone.utc)
+    if now < getattr(bridge, "translate_not_before", now):
+        return 0  # the server was busy a moment ago
     rows = store.translation_candidates(
         statuses=hosted_statuses(settings) if leaves_machine(bridge, settings) else allowed_statuses(settings),
         since_iso=(now - timedelta(days=int(cfg.backfill_days))).isoformat(),
@@ -291,10 +297,25 @@ async def run_pass(store: Any, bridge: Any, settings: Any, *, limit: int = 10) -
         status = await translate_message(store, bridge, settings, int(row["id"]))
         if status == "unavailable":
             break  # the model is down; try the whole batch again next pass
+        if status == "busy":
+            _wait_for_a_free_server(bridge, now)
+            break
+        bridge.translate_busy_since = None
         if status == "done":
             log.info("Translated message %s", row["id"])
         handled += 1
     return handled
+
+
+def _wait_for_a_free_server(bridge: Any, now: datetime) -> None:
+    """Leave a busy server alone for a while, and say so once when it stays busy."""
+    since = getattr(bridge, "translate_busy_since", None) or now
+    if now - since >= BUSY_WARN and not getattr(bridge, "translate_busy_told", False):
+        bridge.translate_busy_told = True
+        log.warning("The model server has been too busy to translate mail for %d hours",
+                    (now - since).total_seconds() // 3600)
+    bridge.translate_busy_since = since
+    bridge.translate_not_before = now + BUSY_PAUSE
 
 
 async def run_forever(store: Any, bridge: Any, settings: Any, stop_event: Any) -> None:

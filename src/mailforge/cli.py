@@ -850,16 +850,12 @@ def ingest(
 
 
 def _reindex_all(store: Any, bridge: Any, site: str | None) -> int:
-    """Index every reference document again. Returns how many failed; those keep
-    their old entries and are marked, so the next refresh tries them."""
+    """Index every reference document again. Returns how many failed (marked, and
+    with their old entries until the command is run again)."""
     import asyncio
 
     from .rag.embedder import ingest_reference_document
 
-    if not bridge.embed_up():
-        typer.secho(f"The embedding server at {bridge.embed_url} does not answer: nothing was changed.",
-                    fg="red")
-        raise typer.Exit(code=1)
     failed = 0
     for doc in store.list_reference_documents(site):
         try:
@@ -896,14 +892,24 @@ def references_refresh(
         typer.secho(f"Site must be 'all' or one of: {', '.join(site_ids)}.", fg="red")
         raise typer.Exit(code=2)
     bridge = _make_bridge(settings)
+    if reindex and (bridge is None or not bridge.embed_up()):
+        typer.secho("The embedding server does not answer (see 'mailforge llm-check'): nothing was changed.",
+                    fg="red")
+        raise typer.Exit(code=1)
     with open_store(settings.resolved_db_path()) as store:
-        report = asyncio.run(
-            refresh_managed_knowledge(
-                store,
-                bridge,
-                sites=site_ids if requested == "all" else (requested,),
+        try:
+            report = asyncio.run(
+                refresh_managed_knowledge(
+                    store,
+                    bridge,
+                    sites=site_ids if requested == "all" else (requested,),
+                )
             )
-        )
+        except Exception as e:  # noqa: BLE001 - with --reindex the document is tried again below
+            if not reindex:
+                raise
+            report = {}
+            typer.secho(f"Handbook refresh stopped: {e}", fg="yellow")
         failed = _reindex_all(store, bridge, None if requested == "all" else requested) if reindex else 0
     for site_id, site_report in report.items():
         if "documents" not in site_report:
@@ -914,6 +920,8 @@ def references_refresh(
             for kind, doc in site_report["documents"].items()
         )
         typer.secho(f"{site_id}: {statuses}", fg="green")
+    if reindex:
+        typer.echo("If MailForge is running, restart it: until then it searches with the model it started with.")
     if failed:
         typer.secho(f"{failed} document(s) not indexed; run the command again.", fg="red")
         raise typer.Exit(code=1)
@@ -1294,8 +1302,11 @@ def llm_check_command(
     typer.echo(f"Chat model: {bridge.model_id}")
     own = bridge.has_own_embed_server
     typer.echo(f"Embeddings: {bridge.embed_id}" + (f" at {bridge.embed_url}" if own else ""))
-    embed_ok = not own or bridge.embed_up()
-    if not embed_ok:
+    embed_ok = not bridge.embed_refused and (not own or bridge.embed_up())
+    if bridge.embed_refused:
+        typer.secho("REFUSED: llm.embedding_base_url must be an address on this machine or your own "
+                    "network that ends in /v1. Embeddings are off.", fg="red")
+    elif not embed_ok:
         typer.secho(f"UNREACHABLE: the embedding server at {bridge.embed_url} does not answer", fg="red")
     try:
         resp = httpx.get(f"{bridge.base_url}/models", headers=bridge._auth_headers(), timeout=timeout)

@@ -57,7 +57,9 @@ def _size_label(value: Any) -> str:
 
 
 async def _index_document(store: object, bridge: object | None, document_id: int) -> None:
-    if bridge is None or not bool(getattr(bridge, "local_up", bridge.is_up)()):  # type: ignore[attr-defined]
+    from ...rag.retriever import _is_up
+
+    if bridge is None or not await _is_up(bridge):
         store.update_reference_document_status(  # type: ignore[attr-defined]
             document_id,
             "ERROR",

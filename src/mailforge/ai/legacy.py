@@ -36,7 +36,7 @@ LLM_DEFAULTS: dict[str, Any] = {
     "cloud_key_env": "MAILFORGE_CLOUD_API_KEY",
     "fallback_to_local": True,
 }
-#: [llm] keys that stay where they are: embeddings always use the local server
+#: [llm] keys that stay where they are: embeddings never go to a hosted model
 #: and the other callers still read them until each one moves to ``mailforge.ai``.
 LLM_KEPT = ("embedding_model", "embedding_base_url", "embedding_key_env", "ttl_seconds", "context_length")
 LLM_KNOWN = set(LLM_DEFAULTS) | set(LLM_KEPT)
@@ -124,7 +124,7 @@ def map_legacy(
 
     for key in LLM_KEPT:
         if key in raw:
-            notes.append(Note(f"llm.{key}", "kept", "stays in [llm] (embeddings are always local)"))
+            notes.append(Note(f"llm.{key}", "kept", "stays in [llm] (embeddings never go to a hosted model)"))
     for key in sorted(set(raw) - LLM_KNOWN):
         notes.append(Note(f"llm.{key}", "kept", "unknown key, left untouched and not copied"))
 
