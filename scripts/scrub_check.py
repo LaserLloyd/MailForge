@@ -236,14 +236,15 @@ class Hit(NamedTuple):
 #: update, so it cannot carry pragmas). It names two of the shared themes by
 #: their brand slug, which is a local identifier here; that one category is
 #: exempt inside the folder. Every other rule (secrets, hosts, paths, ...)
-#: still scans it. Owner decision 2026-09-24. Since ForgeUI 1.2 the folder is written by
-#: ``python -m forgeui vendor`` (forgeui.json at the repository root) and carries a
-#: ``files.json`` table of sha256 digests: those 64-hex digests are checksums, not secrets,
-#: so the ``secret-blob`` category is exempt for that one file (VENDORED_CHECKSUMS) and
-#: nowhere else, and only for a match that IS a sha256 digest (64 lowercase hex): any
-#: other blob in that file (a pasted token, base64) is still reported.
+#: still scans it. Owner decision 2026-09-24. The folder is written by
+#: ThemeForge's refresh command (docs/UI.md) and carries a ``files.json`` table of sha256
+#: digests; ``forgeui.lock.json`` at the repository root has the same for every copied file.
+#: Those 64-hex digests are checksums, not secrets, so the ``secret-blob`` category is exempt
+#: for those two files (VENDORED_CHECKSUMS) and nowhere else, and only for a match that IS a
+#: sha256 digest (64 lowercase hex): any other blob there (a pasted token, base64) is still
+#: reported.
 VENDORED_THEME = "src/mailforge/ui/static/ui-theme/"
-VENDORED_CHECKSUMS = VENDORED_THEME + "files.json"
+VENDORED_CHECKSUMS = (VENDORED_THEME + "files.json", "forgeui.lock.json")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 #: A pip VCS requirement pinned to a full commit sha, e.g.

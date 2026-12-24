@@ -26,7 +26,7 @@ Published by Laser Lloyd — https://www.laserlloyd.com
 
 - Every page starts at the same left edge. Buttons, badges and headings are in sentence case. Buttons on a phone are at least 44 px high.
 - **Release, Allow and Spam on held mail can be read in the light themes.** Their text was 1.5:1 on Paper; all text on 20 pages in six themes is now at least 4.5:1.
-- The ThemeForge bundle is updated (still 2.1.0): it adds the settings page the app now uses.
+- **The shared look is ThemeForge 2.2.0, updated by one command.** Switches show a tick or a cross, so on and off are clear without colour. The copy in this repository holds only the files MailForge uses, `scripts/themeforge/check.py` checks it offline, and `docs/UI.md` says how to change the interface, update the copy and undo it.
 
 ## 0.14.0 — 2026-12-24
 

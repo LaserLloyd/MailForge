@@ -1,8 +1,7 @@
 """Shared UI theme + app shell — see docs/STYLE-GUIDE.md (the canonical guide).
 
-Colours come from the shared theme folder static/ui-theme/ (the ForgeUI
-bundle: every theme the picker offers; generated files, re-vendored whole by
-`python -m forgeui vendor` — never edited here). This module writes only layout
+Colours come from the shared theme folder static/ui-theme/ (a copy of
+ThemeForge, written by its refresh command — never edited here; docs/UI.md). This module writes only layout
 and component styles, and those read contract tokens alone, so they follow
 whichever theme is picked. A labeled
 navigation drawer (with the theme picker at its foot), flat cards with 1px
@@ -52,10 +51,9 @@ ACTIVE_ALIASES: dict[str, str] = {
     "drafts": "inbox", "compose": "inbox", "outbox": "sent",
 }
 
-# The themes come from the shared drop-in folder static/ui-theme/: the ForgeUI
-# (ThemeForge) bundle, written whole by `python -m forgeui vendor` and never
-# edited here (docs/STYLE-GUIDE.md "Themes"). It is served at THEME_URL with
-# no-cache, so a re-vendored folder is live on the next page load. MailForge's
+# The themes come from the shared folder static/ui-theme/: a copy of ThemeForge,
+# written by its refresh command and never edited here (docs/UI.md). It is
+# served at THEME_URL with no-cache, so a refreshed folder is live on the next page load. MailForge's
 # own settings for it (the picker's themes, the default, the storage key) live
 # in ONE place, the forgeui.json manifest: THEME_SETTINGS reads them and writes
 # them onto the runtime's <script> tag; a theme added there needs a restart.

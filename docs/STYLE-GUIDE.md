@@ -44,30 +44,13 @@ If code and this guide disagree, fix whichever one is wrong.
 
 ## 2. Themes and design tokens
 
-MailForge does not define colours. They come from the **shared theme
-folder** `src/mailforge/ui/static/ui-theme/`, the **ForgeUI** (ThemeForge) drop-in
-bundle every app uses: the theme runtime, the tokens for every theme, the
-NiceGUI/Quasar adapter, the component layer, and `VERSION` (`ThemeForge <version>
-<digest>`) plus `files.json` (a sha256 for every file). **Never edit a file in that
-folder.** The folder is written whole by `python -m forgeui vendor`, driven by the
-manifest `forgeui.json` at the repository root (it names the folder, the accepted
-version `2.1`, the adapter `quasar`, and the app's theme settings). Nothing else
-changes: the folder is served at `/mf-theme/` with `no-cache`, so a new copy is live on
-the next page load.
-
-To update the bundle (no private registry, no copy-paste):
-
-```bash
-uv pip install "forgeui @ git+https://github.com/LaserLloyd/ThemeForge@v2.1.0"   # the release forgeui.json accepts (not PyPI)  # scrub-check: allow (public repo URL)
-python -m forgeui vendor            # replace the folder, verified against files.json, VERSION last
-python -m forgeui vendor --check    # exit 1 on drift (CI and tests/unit/test_forgeui_vendor.py run this)
-# offline: python -m forgeui vendor --source <ThemeForge checkout, ui-theme folder, zip or wheel>
-```
-
-`forgeui` is a development tool, not a dependency of MailForge. A hand-edited bundle file
-is refused unless you pass `--force`; MailForge's own CSS belongs in `theme.py`, not in the
-bundle (an app-owned overlay file would go under `extra_files` in `forgeui.json`, never
-appended into a bundle file).
+MailForge does not define colours. They come from the **shared theme folder**
+`src/mailforge/ui/static/ui-theme/`, a copy of **ThemeForge**: the theme runtime, the tokens
+for every theme, the NiceGUI/Quasar adapter and the component styles. **Never edit a file in
+that folder.** ThemeForge's refresh command writes it, driven by the manifest `forgeui.json` at
+the repository root. [UI.md](UI.md) says what is in it, how to update it and how to undo an
+update. It is served at `/mf-theme/` with `no-cache`, so a new copy is live on the next page
+load. MailForge's own CSS belongs in `theme.py` and `static/mf-settings.css`.
 
 MailForge's own settings are in **one place**, `forgeui.json` `settings`: the picker's
 themes and order (the six original core themes, the new Slate, High Contrast and High
@@ -100,8 +83,8 @@ tokens only**, never a literal colour:
 | `--font-sans` / `--font-mono` | UI text / code blocks, `.bb-mono`, `<code>`/`<pre>`. |
 
 The settings and setup pages also load the bundle's component layer (`ui-components.css`):
-`.ui-settings-page`, `.ui-setting` rows, `.ui-savebar`. The bundle's `ui-components.js` is not
-loaded: NiceGUI owns the DOM, so `settings_kit.py` writes the same markup and does the
+`.ui-settings-page`, `.ui-setting` rows, `.ui-savebar`. ThemeForge's `ui-components.js` is not
+in the copy: NiceGUI owns the DOM, so `settings_kit.py` writes the same markup and does the
 behaviour in Python.
 
 An outlined or text button uses `color=positive|negative|warning` as usual; `theme.py` gives

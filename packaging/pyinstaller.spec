@@ -25,7 +25,7 @@ SRC = REPO / "src" / "mailforge"
 # Bundle non-Python package assets the runtime reads via importlib.resources:
 #  - db/schema.sql            (§7 schema)
 #  - llm/prompts/*            (versioned spotlight prompt templates)
-#  - ui/static/               (the vendored ForgeUI theme bundle, served at /mf-theme)
+#  - ui/static/               (the copy of ThemeForge, served at /mf-theme)
 #  - ui/forgeui.json          (theme settings; mailforge.ui.theme reads it at import,
 #                              so without it the UI cannot even be imported)
 datas = []

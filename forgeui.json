@@ -1,7 +1,10 @@
 {
   "dest": "src/mailforge/ui/static/ui-theme",
-  "version": "2.1",
+  "version": "2.2",
   "adapters": ["quasar"],
+  "files": ["ui-theme.js", "ui-theme-base.css", "ui-components.css", "ui-theme.css", "themes.json", "adapters/quasar.js", "adapters/quasar.css"],
+  "parts": [],
+  "test": ["uv run --frozen --extra dev pytest -q tests/unit/test_forgeui_vendor.py tests/unit/test_package_data.py tests/unit/test_settings_standard.py tests/unit/test_ui_features.py tests/unit/test_ui_crash_guards.py tests/unit/test_s9b_nav.py"],
   "extra_files": {},
   "settings": {
     "themes": [
