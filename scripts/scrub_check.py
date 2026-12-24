@@ -71,6 +71,9 @@ ALLOWLIST = (
     "https://www.laserlloyd.com",
     # pyproject authorship — the same attribution, package-metadata form.
     'authors = [{ name = "Laser Lloyd" }]',
+    # The public home of the shared interface parts, linked from the README block
+    # that ThemeForge's refresh writes (no pragma can go inside that block).
+    "https://github.com/LaserLloyd/ThemeForge",
 )
 
 #: The one place a personal name is published ON PURPOSE. The LICENSE (MIT-0)

@@ -298,6 +298,17 @@ def test_git_commit_pin_in_a_vcs_requirement_is_not_a_secret():
     assert {h.category for h in other} == {"private-ip"}
 
 
+def test_the_shared_parts_public_address_is_allowed(tmp_path):
+    probe = tmp_path / "rules.local.txt"
+    probe.write_text("themeforge\nzorblat\n", encoding="utf-8")
+    rules = scrub.load_local_rules(probe)
+    address = "https://github.com/LaserLloyd/ThemeForge"
+    link = f"[ThemeForge]({address}) and are committed here"
+    assert scrub.scan_text(link, rules=rules) == []
+    other = f"[x]({address.rsplit('/', 1)[0]}/zorblat-notes)"
+    assert [h.match for h in scrub.scan_text(other, rules=rules)] == ["zorblat"]
+
+
 def test_no_unrecognised_allow_pragma_in_the_tree():
     """Only ``scrub-check: allow`` exempts a line. A look-alike such as
     ``scrub-ok`` is silently ignored by the gate, so the line it was meant to
