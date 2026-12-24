@@ -20,3 +20,22 @@ looks and words; read it before a visible change.
 
 Try it: `python scripts/scratch-instance.py` starts a throwaway copy with made-up mail. Test it:
 `uv run pytest -q tests/unit/test_settings_standard.py tests/unit/test_ui_features.py`.
+
+<!-- themeforge:start 2.2.0, generated: change ThemeForge, not this -->
+## Shared parts in this repository
+
+Copied from ThemeForge 2.2.0 into `src/mailforge/ui/static/ui-theme/`. **Never edit files there.**
+
+| Part | Use it for | Directions |
+|---|---|---|
+| core | themes, buttons, fields, lists, dialogs, menus, toasts, settings | `src/mailforge/ui/static/ui-theme/parts/core.md` |
+
+This app carries only these files of core: `ui-theme.js`, `ui-theme-base.css`, `ui-components.css`, `ui-theme.css`, `themes.json`, `adapters/quasar.js`, `adapters/quasar.css`.
+
+- Read the one page above that you need, never the scripts and stylesheets themselves.
+- Something else needed? `src/mailforge/ui/static/ui-theme/parts/index.md` lists every part; add its name to `parts` in `forgeui.json`.
+- Colours, sizes and order on the page: only the `var(--...)` names in `core.md`.
+- Wrong in a shared part? Fix it in ThemeForge, then refresh. Needed only here? This app's own files.
+- `python scripts/themeforge/check.py`: finds a copied file that was edited, is missing or is out of date.
+- Update: `python -m forgeui refresh <this folder>` from a ThemeForge checkout. Undo: revert that one commit. `forgeui.lock.json` says what is here.
+<!-- themeforge:end -->

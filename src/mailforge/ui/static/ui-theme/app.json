@@ -1,0 +1,39 @@
+{
+  "themeforge": "2.2.0",
+  "parts": [
+    "core"
+  ],
+  "adapters": [
+    "quasar"
+  ],
+  "files": [
+    "VERSION",
+    "adapters/quasar.css",
+    "adapters/quasar.js",
+    "files.json",
+    "parts/core.md",
+    "parts/index.md",
+    "themes.json",
+    "ui-components.css",
+    "ui-theme-base.css",
+    "ui-theme.css",
+    "ui-theme.js"
+  ],
+  "extra_files": [],
+  "settings": {
+    "themes": [
+      "midnight-gold",
+      "glacier",
+      "forest",
+      "purple",
+      "paper",
+      "daylight",
+      "slate",
+      "high-contrast",
+      "high-contrast-light",
+      "night-red"
+    ],
+    "default": "midnight-gold",
+    "storage_key": "mailforge.theme"
+  }
+}

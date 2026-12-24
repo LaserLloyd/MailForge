@@ -115,6 +115,12 @@ As of December 2026, from each product's own documentation. "Not stated" means t
 
 Inbox Zero is the better pick if you use Gmail or Outlook and want a hosted, polished service. Gmail's own AI is the better pick if you live in Gmail and want no setup. Copilot in Outlook is the better pick if your mail is in Outlook on a work or school account that has a Microsoft 365 Copilot licence. Proton Scribe is the better pick if your mailbox is Proton Mail.
 
+<!-- themeforge:start -->
+## Interface
+
+The look, the controls and some of the scripts come from [ThemeForge](https://github.com/LaserLloyd/ThemeForge) and are committed here, so nothing has to be downloaded. How the interface works and how to change it: [docs/UI.md](docs/UI.md).
+<!-- themeforge:end -->
+
 ## License and contact
 
 MIT No Attribution ([MIT-0](LICENSE)); third-party notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

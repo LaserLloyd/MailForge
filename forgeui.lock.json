@@ -1,0 +1,33 @@
+{
+  "note": "Written by python -m forgeui refresh. Do not edit.",
+  "version": "2.2.0",
+  "commit": "a30071392175",
+  "kind": "dev",
+  "date": "2026-12-24T20:44:44+09:00",
+  "hash": "b26846baee3d",
+  "parts": [
+    "core"
+  ],
+  "project": [
+    "check"
+  ],
+  "files": {
+    "scripts/themeforge/check.py": "5536b315469a105c3dbb9a29ecd89a016f71b49d7e70f4fce50bdc242a02a081",
+    "src/mailforge/ui/static/ui-theme/VERSION": "cc1a794b2d21c2ceb09224a02ad5ca1e9f9014e944e3f73180b61426857491ac",
+    "src/mailforge/ui/static/ui-theme/adapters/quasar.css": "9f5a785237a00319cddecfdf6c9c26efb29e9c084d5c34766d0fbcf61d454e09",
+    "src/mailforge/ui/static/ui-theme/adapters/quasar.js": "8d19dbd870d0feeca4ea66aca78095712040c449e72491a0f7630259e60bed4c",
+    "src/mailforge/ui/static/ui-theme/app.json": "c5abd3fea7bad3e91d64a247362d11484aa77570c54f84d8cc51179f3237f338",
+    "src/mailforge/ui/static/ui-theme/files.json": "4037b6592ec7e5737965daf438ee63d9e2a36a8bcc153c1731f044cf60ad17fe",
+    "src/mailforge/ui/static/ui-theme/parts/core.md": "349fa70466533d6a4ed670b7c17fbc3f44b1d5c404b2500a08b2e513f90ce6b6",
+    "src/mailforge/ui/static/ui-theme/parts/index.md": "a8ef98ce9c4efb100145079e479c00ffe354f8b6b543a781d19f3c9495568dc4",
+    "src/mailforge/ui/static/ui-theme/themes.json": "9c34c9a26e583d68e1de02e4e8b6adf29f9b955ec70a09e3bc0eb456eb7e500f",
+    "src/mailforge/ui/static/ui-theme/ui-components.css": "11b55f6b3b9900852c738f397dce93612fbc449e3ca6701366b137a54bbb306f",
+    "src/mailforge/ui/static/ui-theme/ui-theme-base.css": "90e99bac57d0c76f7f6eed0c07da45201a4054d11228b3e0c8ce1ea6ba9d988e",
+    "src/mailforge/ui/static/ui-theme/ui-theme.css": "c5f5ea2d0df7d61ac48619aedae1054b27df0a37eb0ffbd4323313a847ebf972",
+    "src/mailforge/ui/static/ui-theme/ui-theme.js": "1256135afbfb8fef8d483df4a4cefac38055026c2e67a7aee0af26cb6dfdc106"
+  },
+  "sections": {
+    "README.md": "89dcb878cfcf9b2f03077020209052548a342b0194c244f6b80d14c0e539e15c",
+    "docs/UI.md": "d552aeb3b74c2f2a18de6b326985db2b5a8187c4f211a2b636fd9c206d3448d5"
+  }
+}
