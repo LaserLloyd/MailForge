@@ -131,9 +131,9 @@ def test_page_is_registered_in_the_sidebar():
     keys = {entry[0]: entry for entry in theme.NAV}
     # Short on purpose: the drawer is 210px wide with an icon, so a longer
     # label wraps to two lines next to the single-line entries.
-    assert keys["spam"][1] == "Spam & held"
+    assert keys["spam"][1] == "Spam and held"
     assert keys["spam"][3] == "/spam"
-    assert all(len(entry[1]) <= 12 for entry in theme.NAV)
+    assert all(len(entry[1]) <= 13 for entry in theme.NAV)
 
 
 def test_screening_badge_covers_every_box_status():

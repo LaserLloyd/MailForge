@@ -1,6 +1,6 @@
 """Every credential MailForge needs, by name and status; never a value.
 
-One list for Settings > Keys and ``mailforge keys``. A credential lives in one of two places:
+One list for Settings > Passwords and keys and ``mailforge keys``. A credential lives in one of two places:
 
 * the system keyring (mailbox passwords and the model keys: hosted, platform, local server):
   set, replaced, tested and removed here;
@@ -8,7 +8,7 @@ One list for Settings > Keys and ``mailforge keys``. A credential lives in one o
   keyring): shown, tested, but changed where that variable is set.
 
 Agent keys are the other way round (MailForge issues them and stores only a hash), so they are
-listed with their state and managed under Agents and permissions.
+listed with their state and managed under Settings > Agents.
 
 Statuses: ``present``, ``missing``, ``refused`` (the server said no, and nothing newer worked),
 ``locked`` (the password store does not answer), ``off`` (not needed as things are set up).

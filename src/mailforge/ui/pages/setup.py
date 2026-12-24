@@ -116,7 +116,7 @@ def render(store: object, settings: Any, bridge: object | None, *, draft: dict[s
     ctx = Ctx(store=store, settings=settings, bridge=bridge)
     state: dict[str, Any] = {"step": "mailbox", "draft": dict(draft or {}), "account": None, "sel": "none",
                              "gate": ch.Gate(), "prefill": None, "probe": None}
-    outer = ui.element("div").style("width: 100%; max-width: 680px; margin: 0 auto; padding: 24px 16px")
+    outer = ui.element("div").style("width: 100%; max-width: 780px; margin: 0 auto; padding: 24px 16px")
     kit.props(outer, id="setup")
     with outer:
         with ui.row().classes("items-center no-wrap").style("gap: 10px"):
@@ -127,7 +127,7 @@ def render(store: object, settings: Any, bridge: object | None, *, draft: dict[s
         kit.props(wrap, id="mf-settings")
         wrap.style("display: block")  # the Settings window is a nav column + pane grid; the wizard has no nav
         with wrap:
-            body = ui.element("div").classes("mf-pane")
+            body = ui.element("div").classes("mf-pane ui-settings-pane")
 
     def go(step: str) -> None:
         state["step"] = step
@@ -160,8 +160,9 @@ def _start_collecting(state: dict[str, Any]) -> None:
 def _frame(ctx: Ctx, state: dict[str, Any], go: Any) -> None:
     step = state["step"]
     n = STEPS.index(step) + 1
-    kit.tag(f"Step {n} of {len(STEPS)}", "p", "dev-group-hint", id="setup-step").style("margin: var(--space-3) var(--space-4) 0")
-    kit.heading(STEP_TITLES[step])
+    with ui.element("header").classes("mf-stephead"):
+        kit.tag(f"Step {n} of {len(STEPS)}", "p", "set-note", id="setup-step")
+        kit.heading(STEP_TITLES[step])
     {"mailbox": _mailbox, "ai": _ai, "pin": _pin, "done": _done}[step](ctx, state, go)
 
 
@@ -208,7 +209,7 @@ def _mailbox(ctx: Ctx, state: dict[str, Any], go: Any) -> None:
                 kit.button("Test", "secondary", on_click=lambda: _run(False), id="setup-test")
                 kit.button("Add mailbox", "primary", on_click=lambda: _run(True), id="setup-add")
         kit.tag("Rather look around first? Run  mailforge demo  in a terminal for fictional mail.",
-                "p", "dev-group-hint", id="setup-demo-hint").style("margin-top: var(--space-3)")
+                "p", "set-note", id="setup-demo-hint")
 
     def _fields(v: dict[str, Any]) -> dict[str, Any]:
         def num(key: str, default: int) -> int:

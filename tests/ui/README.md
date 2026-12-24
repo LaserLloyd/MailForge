@@ -4,7 +4,7 @@
 390x844, 768x1024, 912x1000, 1180x820 and 1920x1080, on every page, and fails on: horizontal page
 scroll, text squeezed into a sliver (narrow box that breaks words), buttons overlapping text or each
 other, and (under 1100 px) buttons shorter than 40 px. The sticky action bar is measured in flow
-position (it floats over scrolled content by design). Not part of the default unit suite.
+position (it floats over scrolled content by design). Text inside a closed fold is not measured. Not part of the default unit suite.
 
 ```sh
 # scratch home: never the live ~/.local/share/mailforge

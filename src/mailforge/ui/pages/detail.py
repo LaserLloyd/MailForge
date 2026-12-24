@@ -246,7 +246,7 @@ def _do_send(
 
 
 def _bubble_meta(text: str) -> Any:
-    return ui.label(text).style("font-size: 11.5px; color: var(--text-tertiary)")
+    return ui.label(text).classes("mf-legend")
 
 
 def _restore_retryable_after_send_failure(
@@ -405,7 +405,7 @@ def _learned_notes_line(store: object, settings: object, draft: Any, recipient: 
         if n:
             ui.link(
                 f"Using {n} note{'s' if n != 1 else ''} for this recipient", "/settings/drafting#drafting-learned"
-            ).style("font-size: 11.5px").props("data-testid=learned-notes")
+            ).style("font-size: 12px").props("data-testid=learned-notes")
     except Exception:  # noqa: BLE001
         log.debug("could not count learned notes", exc_info=True)
 
@@ -623,92 +623,97 @@ def render(
     except Exception:
         flags = {"_raw": flags_raw}
     fired = _any_guard_fired(flags)
-    title = "Guardrail flags" + (": needs attention" if fired else ": all clear")
-    with ui.expansion(title, icon="shield", value=fired).classes("w-full bb-card"):
-        if flags:
-            ui.code(json.dumps(flags, indent=2, default=str)).classes("w-full")
-        else:
-            ui.label("No guardrail flags recorded.").style("color: var(--text-secondary)")
 
-    # --- recipient binding (§0.4) ----------------------------------------------
-    with ui.element("div").classes("bb-card w-full q-pa-md"):
-        with ui.row().classes("items-center").style("gap: 8px; margin-bottom: 8px"):
-            ui.icon("outbox", size="20px").style("color: var(--text-secondary)")
-            ui.label("Send as:").style("color: var(--text-secondary)")
-            theme.copyable_address(
-                source_identity,
-                style="font-weight: 700; color: var(--danger-text)"
-                if source_identity == "unresolved"
-                else "font-weight: 700",
-            )
-            theme.badge(
-                source_site or "unassigned",
-                "accent"
-                if source_site in (getattr(settings, "sites", None) or {})
-                else "error",
-            )
-        with ui.row().classes("items-center").style("gap: 8px"):
-            ui.icon("person", size="20px").style("color: var(--text-secondary)")
-            ui.label("Reply goes to:").style("color: var(--text-secondary)")
-            theme.copyable_address(
-                recipient,
-                style="color: var(--danger-text); font-weight: 700"
-                if is_external
-                else "font-weight: 600",
-            )
-            if is_external:
-                theme.badge("NEW EXTERNAL", "error")
+    def _checks_panel() -> None:
+        title = "Checks on this text" + (": needs attention" if fired else ": all clear")
+        with ui.expansion(title, icon="shield", value=fired).classes(
+            "w-full " + ("bb-card" if fired else "mf-inset")
+        ).props("data-testid=editor-checks"):
+            if flags:
+                ui.code(json.dumps(flags, indent=2, default=str)).classes("w-full")
             else:
-                theme.badge("known recipient", "success")
-        if presend.first_time_recipients(store, [recipient], _thread_people()):
-            ui.label(
-                "You haven't emailed this address before. You'll be asked to check "
-                "it before sending."
-            ).style("font-size: 12px; color: var(--danger-text); margin-top: 4px")
+                ui.label("No check has run on it yet. They run when you save and before a send.").classes("mf-note")
 
-    # --- drafted reply (outbound bubble, editable) -------------------------------
-    with ui.row().classes("w-full no-wrap justify-end").style("gap: 10px"):
-        with ui.column().classes("col items-end").style("gap: 4px; min-width: 0"):
-            _bubble_meta("drafted reply: edit freely; edits are checked again")
-            if author_name:
-                _bubble_meta(
-                    f"Written by {author_name}"
-                    + ("" if not state["orig_edited"] else ", edited by you")
-                ).props("data-testid=editor-author")
-            _learned_notes_line(store, settings, draft, recipient)
-            with ui.element("div").classes("bb-bubble bb-bubble--user w-full"):
-                with ui.tabs(value="write").props("dense no-caps") as draft_tabs:
-                    ui.tab("write", label="Write")
-                    ui.tab("preview", label="Preview")
-                with ui.tab_panels(draft_tabs, value="write").classes(
-                    "w-full bg-transparent"
-                ):
-                    with ui.tab_panel("write").classes("q-pa-none"):
-                        body_area = (
-                            ui.textarea(value=state["body"])
-                            .classes("w-full")
-                            .props("autogrow borderless")
-                        )
-                        body_area.on(
-                            "update:model-value",
-                            lambda e: (
-                                state.update(body=e.args or ""),
-                                _sync_buttons(),
-                                _draft_preview.refresh(),
-                            ),
-                        )
-                    with ui.tab_panel("preview").classes("q-pa-sm"):
-                        @ui.refreshable
-                        def _draft_preview() -> None:
-                            markdown_ui.safe_markdown(
-                                str(body_area.value or state["body"] or "")
-                            )
+    if fired:  # what a check found comes before the text; "all clear" waits under it
+        _checks_panel()
 
-                        _draft_preview()
+    # --- the reply: who it goes to, the text, what can be done with it ----------
+    editor = ui.element("div").classes("bb-card w-full mf-editor")
+    with editor:
+        with ui.column().classes("mf-editor__head"):
+            with ui.row().classes("w-full items-center").style("gap: 4px 12px"):
+                ui.label("Your reply").classes("mf-h")
+                if author_name:
+                    _bubble_meta(
+                        f"Written by {author_name}"
+                        + ("" if not state["orig_edited"] else ", edited by you")
+                    ).props("data-testid=editor-author")
+                _learned_notes_line(store, settings, draft, recipient)
+            # --- recipient binding (§0.4) ----------------------------------------
+            with ui.row().classes("items-center mf-editor__line"):
+                ui.label("To")
+                theme.copyable_address(
+                    recipient,
+                    style="color: var(--danger-text); font-weight: 700"
+                    if is_external
+                    else "color: var(--text-primary); font-weight: 600",
+                )
+                if is_external:
+                    theme.badge("New address", "error")
+                else:
+                    theme.badge("Known address", "success")
+            with ui.row().classes("items-center mf-editor__line"):
+                ui.label("From")
+                theme.copyable_address(
+                    source_identity,
+                    style="font-weight: 700; color: var(--danger-text)"
+                    if source_identity == "unresolved"
+                    else "color: var(--text-primary); font-weight: 600",
+                )
+                theme.badge(
+                    source_site or "unassigned",
+                    ""
+                    if source_site in (getattr(settings, "sites", None) or {})
+                    else "error",
+                )
+            if presend.first_time_recipients(store, [recipient], _thread_people()):
+                ui.label(
+                    "You haven't emailed this address before. You'll be asked to check "
+                    "it before sending."
+                ).style("font-size: 13px; color: var(--danger-text)")
+
+        # --- the text (editable) ----------------------------------------------------
+        with ui.column().classes("mf-editor__text").style("gap: 0"):
+            with ui.tabs(value="write").props("dense no-caps align=left").classes("self-start") as draft_tabs:
+                ui.tab("write", label="Write")
+                ui.tab("preview", label="Preview")
+            with ui.tab_panels(draft_tabs, value="write").classes("w-full bg-transparent"):
+                with ui.tab_panel("write").classes("q-pa-none"):
+                    body_area = (
+                        ui.textarea(value=state["body"])
+                        .classes("w-full")
+                        .props('autogrow borderless aria-label="The text of your reply"')
+                    )
+                    body_area.on(
+                        "update:model-value",
+                        lambda e: (
+                            state.update(body=e.args or ""),
+                            _sync_buttons(),
+                            _draft_preview.refresh(),
+                        ),
+                    )
+                with ui.tab_panel("preview").classes("q-pa-sm"):
+                    @ui.refreshable
+                    def _draft_preview() -> None:
+                        markdown_ui.safe_markdown(
+                            str(body_area.value or state["body"] or "")
+                        )
+
+                    _draft_preview()
+            _bubble_meta("Edit freely. Every edit is checked again before it can go out.")
             guard_box = ui.column().classes("w-full")
-        ui.icon("edit_note", size="26px").style(
-            "color: var(--text-link); margin-top: 6px"
-        )
+        if not fired:
+            _checks_panel()
 
     def _apply_ai_body(body: str, _draft_id: int) -> None:
         body = append_signature(body, reply_sig)
@@ -961,19 +966,20 @@ def render(
 
     # --- action bar -----------------------------------------------------------------
     if state["draft_state"] == "DEFERRED_NO_LLM":
-        ui.label(
-            "AI drafting was deferred and this body is empty. Use Redraft or write and save "
-            "the draft first; an empty draft can never send."
-        ).style("font-size: 12px; color: var(--warning-text)")
+        with editor:
+            ui.label(
+                "The AI was not reachable, so this reply is empty. Use Redraft, or write it "
+                "yourself and save; an empty reply can never send."
+            ).style("font-size: 13px; color: var(--warning-text); padding: 0 16px 12px")
 
-    with ui.row().classes(
-        "w-full justify-end q-mt-sm bb-toolbar" + ("" if embedded else " bb-sticky-actions")
-    ).style("gap: 10px"):
+    with editor, ui.row().classes(
+        "items-center justify-end mf-editor__foot" + ("" if embedded else " bb-sticky-actions")
+    ):
         if ai_drawer is not None:
             ui.button("Redraft", icon="auto_awesome", on_click=ai_drawer.show).props(
                 "outline no-caps color=primary"
             )
-        reject_btn = ui.button("Discard draft", icon="close", on_click=lambda: ask_first(
+        reject_btn = ui.button("Discard draft", icon="delete_outline", on_click=lambda: ask_first(
             "Discard this draft?",
             "Its text is thrown away and cannot be brought back here. The mail it answers "
             "stays where it is.",
@@ -981,11 +987,11 @@ def render(
         )).props(
             "outline no-caps color=negative data-testid=editor-discard"
         )
-        save_btn = ui.button("Save draft", icon="shield", on_click=_save_changes).props(
+        save_btn = ui.button("Save draft", icon="save", on_click=_save_changes).props(
             "outline no-caps color=primary data-testid=editor-save"
         )
         approve_btn = ui.button(
-            "Send...", icon="send", on_click=_approve_and_send
-        ).props("unelevated no-caps color=positive data-testid=editor-send")
+            "Send…", icon="send", on_click=_approve_and_send
+        ).props("unelevated no-caps color=primary data-testid=editor-send")
 
     _sync_buttons()

@@ -35,13 +35,14 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 
 **Additionally:**
 - Mail is screened before any model sees it: cleaned, scored for prompt injection, quarantined when too risky, links inert until you confirm ([How a message flows](docs/how-it-works.md#how-a-message-flows))
-- A first screen that says what needs you today (bills by due date, people waiting, reminders, questions of yours nobody answered), then New / Later / Done, local full-text search, automatic tags for receipts, payments, tax and compliance mail, one-tap actions with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
+- A first screen that says what needs you today (bills by due date, people waiting, reminders, questions of yours nobody answered), then New / Later / Done, local full-text search, automatic tags for receipts, payments, tax and compliance mail, one-tap actions and keyboard shortcuts with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
 - Reply, Reply all and Forward (text only); mail you answered in another program moves to Done by itself
 - One label per mail saying what it needs from you (Reply, Pay, File, FYI, Junk), with a one-line reason
 - Several IMAP mailboxes, a phone-friendly UI you can install as an app, drafts in your own style ([Configuration](docs/configuration.md))
 - Automatic translation of non-English mail, shown under the original
 - Tamper-evident audit log of every model call, approval, send and agent change (`mailforge audit-verify`)
 - Daily checked snapshots of the mail database, and one place that lists every password and key by status
+- Settings with a search, where a refused value says why and nothing you typed is lost
 - Sign-in by PIN or password, with recovery that needs only access to the machine ([Accounts](docs/accounts.md))
 - Runs as a background service or in Docker on Linux, Windows and macOS; demo mode with fictional mail ([Install](docs/install.md), [Commands](docs/commands.md#demo-mode))
 
@@ -72,13 +73,13 @@ To use your own mail, run `mailforge setup-wizard`, then `mailforge llm-check`, 
 
 | You want to | Do this |
 |---|---|
-| Set, replace or test a password or key | Settings > Keys, or `mailforge keys` (`set`, `test`, `remove`). They live in the system password store; no value is ever shown again. |
+| Set, replace or test a password or key | Settings > Passwords and keys, or `mailforge keys` (`set`, `test`, `remove`). They live in the system password store; no value is ever shown again. |
 | Back up | Nothing: a checked snapshot is made daily and before each new version. `mailforge backup` makes one now. Include the data folder in your own backup. |
 | Restore | Stop the service, `mailforge backup --list`, `mailforge restore <snapshot>`, start it. [Details](docs/install.md#upgrade-and-uninstall) |
 | Know why no mail arrives | The inbox says which mailbox, since when and why. `mailforge health` says it in a terminal. |
-| Undo something from yesterday | Settings > Privacy and data > Activity: 7 days of changes, each with Undo. |
+| Undo something from yesterday | Settings > Privacy and safety > Activity log: 7 days of changes, each with Undo. |
 
-<img src="docs/screenshots/readme/keys.png" alt="Settings, Keys: each password and key by name with its status, and buttons to replace, test and remove it">
+<img src="docs/screenshots/readme/keys.png" alt="Settings, Passwords and keys: each password and key by name with its status, and buttons to replace, test and remove it">
 
 What it cannot do: send attachments, fill in Cc, or work without an IMAP mailbox. More under [known limits](docs/known-limits.md).
 
@@ -121,6 +122,7 @@ Published by Laser Lloyd, https://www.laserlloyd.com
 
 ## Recent updates
 
+- **Next version:** A clearer web UI. An open mail has its text high on the screen with Reply, Done and Until in one row; the list has one row of tabs and one Filter; Settings has nine sections with a search, tests a mail server before saving it, and keeps what you typed when a value is refused.
 - **2026-12-24 (0.14.0):** A translation or rewrite you click goes ahead of background work on a shared model server, and an automatic translation that met a busy server is tried again instead of being given up. The model that searches your reference documents can run on its own small server.
 - **2026-12-23 (0.13.0):** Reply all and Forward. Mail you answered in another program is Done here too, and changes to your mail can be undone for 7 days. A full disk or a damaged mail database is now said in plain words, with the way back.
 - **2026-12-23 (0.12.0):** Security update: mail goes to exactly the addresses the Send confirm shows, and a send that was cut off is never repeated without a warning.

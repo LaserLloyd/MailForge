@@ -49,12 +49,19 @@ def _pane(user):
 
 
 def _buttons(container) -> list:
-    return [e for e in container.descendants() if isinstance(e, ui.button)]
+    """Buttons, and the entries of the menus inside ``container`` (the reader's More menu)."""
+    return [e for e in container.descendants() if isinstance(e, ui.button | ui.menu_item)]
+
+
+def _name(b) -> str:
+    """What the person reads on a button or a menu entry."""
+    words = [e.text for e in b.descendants() if isinstance(e, ui.label) and "mf-legend" not in e.classes]
+    return getattr(b, "text", "") or (words[0] if words else "")
 
 
 def _button(container, text: str):
-    found = [b for b in _buttons(container) if b.text == text]
-    assert found, f"no {text!r} button; have {[b.text for b in _buttons(container)]}"
+    found = [b for b in _buttons(container) if _name(b) == text]
+    assert found, f"no {text!r} button; have {[_name(b) for b in _buttons(container)]}"
     return found[0]
 
 
@@ -192,7 +199,7 @@ async def test_done_in_all_view_redraws_row_and_reader(tmp_path):
         await user.open("/")
         await _click(user, _button(_pane(user), "Done"))
         assert mid in _rows(user)
-        texts = [b.text for b in _buttons(_pane(user))]
+        texts = [_name(b) for b in _buttons(_pane(user))]
         assert "Later" in texts and "Done" not in texts
         assert _tab_counts(user)["Done"] == "1"
         assert "mf-dot--off" in next(
@@ -218,7 +225,7 @@ async def test_delete_in_search_shows_in_trash_and_offers_restore(tmp_path):
         assert not any('data-place="In Trash"' in h for h in _html(user))
         await _click(user, _button(_pane(user), "Delete"))
         assert any('data-place="In Trash"' in h for h in _html(user))
-        texts = [b.text for b in _buttons(_pane(user))]
+        texts = [_name(b) for b in _buttons(_pane(user))]
         assert "Restore" in texts and "Delete" not in texts
         await _click(user, _button(_pane(user), "Restore"))
     assert int(store.get_message(mid)["trashed"]) == 0
@@ -242,7 +249,7 @@ async def test_needs_change_in_reader_leaves_filtered_view_and_keeps_reading(tmp
                    if e._props.get("data-reader-needs") == "1")
         await _click(user, _button(bar, "Reply"))
         assert mid not in _rows(user)  # no longer a bill: not in the Pay filter
-        assert any(b.text == "Delete" for b in _buttons(_pane(user)))  # still reading it
+        assert any(_name(b) == "Delete" for b in _buttons(_pane(user)))  # still reading it
     store.close()
 
 
@@ -260,10 +267,10 @@ async def test_tag_removed_in_reader_leaves_tag_view(tmp_path):
         chip = next(e for e in _pane(user).descendants()
                     if "mf-chip" in e.classes and any(
                         isinstance(c, ui.label) and c.text == "Receipt" for c in e.descendants()))
-        close = next(c for c in chip.descendants() if isinstance(c, ui.icon))
+        close = next(c for c in chip.descendants() if isinstance(c, ui.button))
         await _click(user, close)
         assert mid not in _rows(user)
-        assert any(b.text == "Delete" for b in _buttons(_pane(user)))  # still reading it
+        assert any(_name(b) == "Delete" for b in _buttons(_pane(user)))  # still reading it
     store.close()
 
 
@@ -399,9 +406,9 @@ async def test_full_page_reader_follows_a_delete_made_elsewhere(tmp_path):
     async with user_simulation(root) as user:
         await user.open("/")
         actions = next(e for e in user.client.elements.values() if "mf-actions" in e.classes)
-        assert "Delete" in [b.text for b in _buttons(actions)]
+        assert "Delete" in [_name(b) for b in _buttons(actions)]
         A.apply(store, "delete", [mid])
         await _return(user)
         actions = next(e for e in user.client.elements.values() if "mf-actions" in e.classes)
-        assert "Restore" in [b.text for b in _buttons(actions)]
+        assert "Restore" in [_name(b) for b in _buttons(actions)]
     store.close()

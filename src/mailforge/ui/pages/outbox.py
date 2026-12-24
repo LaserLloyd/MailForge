@@ -12,12 +12,12 @@ Every row carries exactly one status chip and there is no ambiguous state:
   ============================  =======  =====================================
   chip                          colour   meaning
   ============================  =======  =====================================
-  NOT SENT — awaiting approval  amber    staged, token live, nothing sent
-  EXPIRED — never sent          grey     staged, token lapsed; it cannot send
-  SENDING — result not recorded red      transmission opened, never completed
-  UNKNOWN — token used…         red      token consumed, no transmission row
-  SENT <local time>             green    left the SMTP relay
-  FAILED — <reason>             red      SMTP refused it
+  Not sent, awaiting approval   amber    staged, token live, nothing sent
+  Expired, never sent           grey     staged, token lapsed; it cannot send
+  Sending, result not recorded  red      transmission opened, never completed
+  Unknown: token used…          red      token consumed, no transmission row
+  Sent <local time>             green    left the SMTP relay
+  Failed: <reason>              red      SMTP refused it
   ============================  =======  =====================================
 
 The two red states are the point of this page: a message whose fate is unknown
@@ -37,6 +37,7 @@ from urllib.parse import urlencode
 from nicegui import ui
 
 from .. import theme
+from .. import triage_view as TV
 from .mail import _value
 
 log = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ VIEWS: list[tuple[str, str]] = [
     ("all", "Everything"),
     ("pending", "Needs attention"),
     ("sent", "Sent"),
-    ("problems", "Failed & unknown"),
+    ("problems", "Problems"),
 ]
 
 
@@ -73,22 +74,22 @@ def status_of(row: Any, kind: str) -> tuple[str, str, str]:
     if kind == "staged":
         status = str(_value(row, "status", "") or "").upper()
         if status == "EXPIRED":
-            return ("EXPIRED", "EXPIRED — never sent", "")
+            return ("EXPIRED", "Expired, never sent", "")
         if status == "UNKNOWN":
             return (
                 "UNKNOWN",
-                "UNKNOWN — token used, no transmission recorded",
+                "Unknown: token used, no transmission recorded",
                 "error",
             )
-        return ("STAGED", "NOT SENT — awaiting approval", "warning")
+        return ("STAGED", "Not sent, awaiting approval", "warning")
 
     outcome = str(_value(row, "outcome", "") or "").upper()
     if outcome == "SENT":
-        return ("SENT", f"SENT {_local(_value(row, 'completed_at'))}".strip(), "success")
+        return ("SENT", f"Sent {_local(_value(row, 'completed_at'))}".strip(), "success")
     if outcome == "FAILED":
         reason = " ".join(str(_value(row, "error_text", "") or "").split())[:60]
-        return ("FAILED", f"FAILED — {reason or 'SMTP refused it'}", "error")
-    return ("IN_FLIGHT", "SENDING — result not recorded", "error")
+        return ("FAILED", f"Failed: {reason or 'SMTP refused it'}", "error")
+    return ("IN_FLIGHT", "Sending, result not recorded", "error")
 
 
 def _sort_key(entry: tuple[str, Any]) -> str:
@@ -205,33 +206,18 @@ def render(store: object, settings: object, *, view: str = "all", page: int = 0)
         current.update(changes)
         ui.navigate.to(_list_url(**current))
 
-    with ui.row().classes("w-full items-center bb-toolbar"):
-        ui.select(
-            dict(VIEWS),
-            label="View",
-            value=view,
-            on_change=lambda e: _go(view=str(e.value)),
-        ).props("dense outlined options-dense").classes("w-52 bb-toolbar-grow")
-        ui.space()
-        for label, key, colour in (
-            ("Awaiting approval", "staged", "var(--warning-text)"),
-            ("Unresolved", "unknown", "var(--danger-text)"),
-            ("Sent", "sent", "var(--success-text)"),
-            ("Failed", "failed", "var(--danger-text)"),
-        ):
-            n = int(counts.get(key, 0) or 0)
-            if key == "unknown":
-                n += int(counts.get("in_flight", 0) or 0)
-            with ui.element("div").classes("bb-stat"):
-                ui.label(str(n)).classes("bb-stat-n").style(
-                    f"color: {colour}" if n else "color: var(--text-tertiary)"
-                )
-                ui.label(label).classes("bb-stat-l")
+    with ui.element("div").classes("mf-bar"):
+        TV.tab_row("Views", VIEWS, view, lambda key: _list_url(view=key))
+        with ui.element("div").classes("mf-counts").props("data-testid=outbox-counts"):
+            for label, n, tone in (
+                ("awaiting approval", int(counts.get("staged", 0) or 0), "warning"),
+                ("unresolved", int(counts.get("unknown", 0) or 0) + int(counts.get("in_flight", 0) or 0), "error"),
+                ("sent", int(counts.get("sent", 0) or 0), "success"),
+                ("failed", int(counts.get("failed", 0) or 0), "error"),
+            ):
+                ui.label(f"{n} {label}").style(f"color: {theme.tone_text(tone)}; font-weight: 600" if n else "")
 
-    ui.label(
-        "Nothing on this page can send a message. Staged messages are approved "
-        "on their draft screen, exactly as they are today."
-    ).style("font-size: 12px; color: var(--text-secondary)")
+    theme.note("Nothing on this page can send a message. A message waiting for approval is approved on its own draft.")
 
     def _open_relative(step: int) -> None:
         if keys:
@@ -252,18 +238,14 @@ def render(store: object, settings: object, *, view: str = "all", page: int = 0)
     ui.keyboard(on_key=_on_key)
 
     if not window:
-        with ui.column().classes("w-full items-center q-pa-xl"):
-            ui.icon("outbox", size="52px").style("color: var(--text-tertiary)")
-            ui.label("Nothing here yet").style("font-size: 17px; font-weight: 700")
-            ui.label(
-                "Messages appear the moment an agent stages one for approval, "
-                "and stay after they are sent."
-            ).style("color: var(--text-secondary)")
+        theme.empty("outbox", "Nothing here yet",
+                    "Messages appear the moment an agent asks for approval, and stay after they are sent.")
         return
 
     with ui.column().classes("w-full").style("gap: 8px"):
-        for kind, row in window:
-            _render_row(kind, row)
+        with ui.element("div").classes("bb-card mf-list"):
+            for kind, row in window:
+                _render_row(kind, row)
         if len(entries) > PAGE_SIZE or page:
             with ui.row().classes("w-full items-center justify-between").style(
                 "padding: 4px 2px"
@@ -274,7 +256,7 @@ def render(store: object, settings: object, *, view: str = "all", page: int = 0)
                 if not page:
                     newer.props("disable")
                 ui.label(f"Page {page + 1} · {len(window)} of {len(entries)}").style(
-                    "font-size: 11.5px; color: var(--text-tertiary)"
+                    "font-size: 12.5px; color: var(--text-tertiary)"
                 )
                 older = ui.button(
                     "Older", icon="chevron_right", on_click=lambda: _go(page=str(page + 1))
@@ -293,7 +275,7 @@ def _render_row(kind: str, row: Any) -> None:
             with ui.column().classes("col").style("gap: 3px; min-width: 0"):
                 theme.subject_label(_value(row, "subject", ""), style="font-weight: 700")
                 with ui.row().classes("items-center no-wrap").style("gap: 4px; min-width: 0"):
-                    small = "font-size: 11.5px; color: var(--text-tertiary)"
+                    small = "font-size: 12.5px; color: var(--text-tertiary)"
                     ui.label("To:").style(small)
                     if _recipients(kind, row):
                         theme.copyable_addresses(_recipients(kind, row), style=small)
@@ -305,7 +287,7 @@ def _render_row(kind: str, row: Any) -> None:
                     )
                 ui.label(
                     f"{_origin_label(kind, row)} · {_local(_value(row, 'created_at'))}"
-                ).style("font-size: 11px; color: var(--text-tertiary)")
+                ).style("font-size: 12.5px; color: var(--text-tertiary)")
             with ui.column().classes("items-end").style("gap: 4px"):
                 theme.badge(label, badge_kind)
                 if kind == "sent":
@@ -354,7 +336,7 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
         ):
             with ui.row().classes("w-full no-wrap bb-kv").style("gap: 8px"):
                 ui.label(caption).style(
-                    "font-size: 11.5px; color: var(--text-tertiary); min-width: 168px"
+                    "font-size: 12.5px; color: var(--text-tertiary); min-width: 168px"
                 )
                 ui.label(str(value)).style("font-size: 12.5px; overflow-wrap: anywhere")
 
@@ -366,7 +348,7 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
             ):
                 with ui.row().classes("w-full no-wrap bb-kv").style("gap: 8px"):
                     ui.label(caption).style(
-                        "font-size: 11.5px; color: var(--text-tertiary); min-width: 168px"
+                        "font-size: 12.5px; color: var(--text-tertiary); min-width: 168px"
                     )
                     ui.label(str(value)).classes("bb-mono").style(
                         "font-size: 12px; overflow-wrap: anywhere"
@@ -393,13 +375,13 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
             expires = _local(_value(row, "expires_at"))
             with ui.row().classes("w-full no-wrap bb-kv").style("gap: 8px"):
                 ui.label("Authorisation expires").style(
-                    "font-size: 11.5px; color: var(--text-tertiary); min-width: 168px"
+                    "font-size: 12.5px; color: var(--text-tertiary); min-width: 168px"
                 )
                 ui.label(expires or "—").style("font-size: 12.5px")
             if state == "STAGED":
                 ui.label(
                     "Nothing has been transmitted. To send it, open the draft and use "
-                    "Send... there: the same confirm you use today."
+                    "Send there: you see the whole mail and confirm it first."
                 ).style("font-size: 12.5px; color: var(--warning-text)")
                 draft_id = _value(row, "draft_id")
                 if draft_id is not None:
@@ -425,8 +407,8 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
             "Content, verbatim" if kind == "sent" else "Content as staged, verbatim"
         ).style("font-weight: 700")
         ui.label(
-            "Shown exactly as recorded — never re-rendered or re-generated."
-        ).style("font-size: 11.5px; color: var(--text-tertiary)")
+            "Shown exactly as recorded, never written again."
+        ).style("font-size: 12.5px; color: var(--text-tertiary)")
         ui.label(_body(kind, row) or "(empty)").style(
             "white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); "
             "font-size: 12.5px; background: var(--surface-1); border: 1px solid var(--border); "

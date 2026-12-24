@@ -148,7 +148,7 @@ def wrong_key(settings: Any, ai: AiSettings, typed: str = "") -> str:
         names = (ai.local.key_env, SHARED_API_KEY_ENV)
         if any((os.environ.get(n) or "").strip() for n in names if n) or credential_state("llm", "local") == "missing":
             return ""
-        return f"the saved key belongs to {before}: with the password store unlocked, remove it under Settings, Keys first, then change the address"
+        return f"the saved key belongs to {before}: with the password store unlocked, remove it under Settings, Passwords and keys first, then change the address"
     env = ai.hosted.key_env if ai.backend == "hosted" else ai.platform.key_env
     if env and (os.environ.get(env) or "").strip():
         return (f"the key in the environment variable {env} belongs to {before} and would be used for {now}: "

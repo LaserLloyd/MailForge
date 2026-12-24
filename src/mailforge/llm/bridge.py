@@ -69,7 +69,7 @@ def resolve_llm_api_key(llm: Any) -> str:
     """The bearer key for ``llm.lm_studio_host``, or ``""`` when none is set.
 
     The environment first (config.toml names the variable, it never holds the key), then the
-    system keyring (Settings > Keys). The value is never logged or echoed anywhere.
+    system keyring (Settings > Passwords and keys). The value is never logged or echoed anywhere.
     """
     from .providers import resolve_local_key
 
@@ -142,7 +142,7 @@ def _inline_refs(schema: dict[str, Any]) -> dict[str, Any]:
     return resolve(schema, frozenset())
 
 
-LOCAL_KEY_HINT = "Settings > Keys, or llm.api_key_env (default MAILFORGE_LLM_API_KEY) or STUDIOFORGE_API_KEY"
+LOCAL_KEY_HINT = "Settings > Passwords and keys, or llm.api_key_env (default MAILFORGE_LLM_API_KEY) or STUDIOFORGE_API_KEY"
 HEAVY_KEY_HINT = "agents.heavy_lift_key_env (default MAILFORGE_HEAVY_KEY)"
 
 

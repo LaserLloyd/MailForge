@@ -55,15 +55,15 @@ async def test_send_requires_confirm_dialog(tmp_path, monkeypatch):
 
     async with user_simulation(root) as user:
         await user.open("/")
-        await user.should_see("Send...")
-        user.find(kind=ui.button, content="Send...").click()
+        await user.should_see("Send…")
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("Back to editing")
         await user.should_see("Send now")
-        assert sent == []  # pressing Send... alone sends nothing
+        assert sent == []  # pressing Send… alone sends nothing
         user.find(kind=ui.button, content="Back to editing").click()
         await asyncio.sleep(0.3)
         assert sent == [] and store.get_draft(did)["state"] == "DRAFT"
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("Send now")
         user.find(kind=ui.button, content="Send now").click()
         for _ in range(40):
@@ -84,7 +84,7 @@ async def test_send_confirm_marks_new_recipient(tmp_path, monkeypatch):
 
     async with user_simulation(root) as user:
         await user.open("/")
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("first time")
         await user.should_see("To: stranger@new.example")
     store.close()
@@ -100,7 +100,7 @@ async def test_known_recipient_is_not_marked_first_time(tmp_path, monkeypatch):
 
     async with user_simulation(root) as user:
         await user.open("/")
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("Back to editing")
         assert not any(l == "first time" for l in
                        [getattr(e, "text", "") for e in user.client.elements.values()])
@@ -117,7 +117,7 @@ async def test_send_confirm_agent_draft_banner(tmp_path, monkeypatch):
 
     async with user_simulation(root) as user:
         await user.open("/")
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("Written by mailreader")
         await user.should_see("Not edited by you.")
     store.close()
@@ -133,7 +133,7 @@ async def test_agent_draft_first_time_needs_tick(tmp_path, monkeypatch):
 
     async with user_simulation(root) as user:
         await user.open("/")
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("I have read this draft")
         btn = user.find(kind=ui.button, content="Send now").elements.pop()
         # the ordinary warnings tick alone does not enable it
@@ -157,7 +157,7 @@ async def test_known_recipient_agent_draft_needs_no_extra_tick(tmp_path, monkeyp
 
     async with user_simulation(root) as user:
         await user.open("/")
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("Send now")
         btn = user.find(kind=ui.button, content="Send now").elements.pop()
         await asyncio.sleep(0.2)
@@ -186,7 +186,7 @@ async def test_discard_removes_the_draft(tmp_path, monkeypatch):
     # the reader no longer offers it
     async with user_simulation(root) as user2:
         await user2.open("/")
-        await user2.should_not_see("Send...")
+        await user2.should_not_see("Send…")
     store.close()
 
 
@@ -205,7 +205,7 @@ async def test_opening_agent_draft_stops_agent_edits(tmp_path, monkeypatch):
         assert store.update_draft_state(did, "DRAFT", expect_states=["DRAFT"], expect_unopened=True,
                                         body="agent v2")
         user.find(kind=ui.button, content="Open draft").click()
-        await user.should_see("Send...")
+        await user.should_see("Send…")
         assert store.get_draft(did)["human_opened_at"] is not None
         # an agent write guarded by expect_unopened is now refused
         assert not store.update_draft_state(did, "DRAFT", expect_states=["DRAFT"], expect_unopened=True,
@@ -258,7 +258,7 @@ class _Spy:
 
 
 async def test_agent_compose_draft_confirm_end_to_end(tmp_path, monkeypatch):
-    """Agent compose -> the owner's /compose review -> Send... names the agent and
+    """Agent compose -> the owner's /compose review -> Send… names the agent and
     needs the read tick for a first-time address; nothing goes out before both ticks
     and Send now."""
     store, _ = build_store(tmp_path / "c.db", MAILS + EN_JA)
@@ -276,7 +276,7 @@ async def test_agent_compose_draft_confirm_end_to_end(tmp_path, monkeypatch):
     async with user_simulation(root) as user:
         await user.open("/")
         await user.should_see("Written by mailreader")
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("Written by mailreader")
         await user.should_see("Not edited by you.")
         await user.should_see("I have read this draft")
@@ -307,7 +307,7 @@ async def test_owner_opening_marks_before_reading_the_text(tmp_path, monkeypatch
 
     async with user_simulation(root) as user:
         await user.open("/")
-        await user.should_see("Send...")
+        await user.should_see("Send…")
     first_get = log.index("get_draft") if "get_draft" in log else 10**6
     assert "mark_draft_human_opened" in log
     assert log.index("mark_draft_human_opened") < first_get
@@ -354,7 +354,7 @@ async def test_approved_draft_shows_a_line_and_reply_does_not_start_another(tmp_
 
     async with user_simulation(root) as user:
         await user.open("/")
-        await user.should_see("Sending, or not confirmed yet: see Outbox.")
+        await user.should_see("Sending, or not confirmed yet: see Sent.")
         user.find(marker="reader-reply").click()
         await asyncio.sleep(0.4)
         assert store.conn.execute("SELECT COUNT(*) FROM drafts WHERE message_id=?", (mid,)).fetchone()[0] == 1
@@ -370,7 +370,7 @@ async def test_first_contact_note_only_when_the_check_will_fire(tmp_path):
 
     async with user_simulation(root) as user:
         await user.open("/")
-        await user.should_see("Send...")
+        await user.should_see("Send…")
         assert not any("haven't emailed this address" in t for t in _labels(user))
     store.close()
 
@@ -384,7 +384,7 @@ async def test_first_contact_note_shown_for_a_stranger(tmp_path):
 
     async with user_simulation(root) as user:
         await user.open("/")
-        await user.should_see("Send...")
+        await user.should_see("Send…")
         assert any("haven't emailed this address" in t for t in _labels(user))
     store.close()
 
@@ -429,7 +429,7 @@ async def test_next_new_mail_after_an_agent_send_is_the_owners_own(tmp_path, mon
 
     async with user_simulation(root) as user:
         await user.open("/")
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("I have read this draft")
         user.find(kind=ui.checkbox, content="I've read these warnings").click()
         user.find(kind=ui.checkbox, content="I have read this draft").click()
@@ -445,7 +445,7 @@ async def test_next_new_mail_after_an_agent_send_is_the_owners_own(tmp_path, mon
         user.find(kind=ui.input, content="Subject").type("Mine")
         user.find(kind=ui.textarea).type("My own words to a stranger.")
         await asyncio.sleep(0.3)
-        user.find(kind=ui.button, content="Send...").click()
+        user.find(kind=ui.button, content="Send…").click()
         await user.should_see("Send now")
         await user.should_not_see("Written by mailreader")
         await user.should_not_see("I have read this draft")

@@ -6,7 +6,7 @@ import re
 
 import pytest
 from nicegui import ui
-from nicegui.testing import user_simulation
+from nicegui.testing import UserInteraction, user_simulation
 
 from mailforge.config import Settings
 from mailforge.ui.pages import mail as mail_page
@@ -91,7 +91,8 @@ async def test_reader_lets_the_person_change_the_label(tmp_path):
 
     async with user_simulation(root) as user:
         await user.open("/")
-        user.find(kind=ui.button, content="Pay").click()
+        pick = next(e for e in user.client.elements.values() if e._props.get("data-needs-pick") == "pay")
+        UserInteraction(user, {pick}, None).click()
         row = store.conn.execute("SELECT needs, needs_source FROM messages WHERE id=?", (mid,)).fetchone()
         assert (row["needs"], row["needs_source"]) == ("pay", "user")
     store.close()

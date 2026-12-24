@@ -3,6 +3,31 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## Unreleased
+
+**A clearer look for the whole web UI.** Nothing was taken away: every setting saves the same key with the same value, and every action is still there.
+
+**Mail**
+
+- **An open mail shows its text high on the screen.** Reply, AI draft, Done, Until and a More menu are one row, and what the mail needs and its tags are one quiet line. On a phone the buttons are a bar at the bottom that never covers the text. Spam and Delete of an open mail are under More; their keys `!` and `#` work as before.
+- **The list has one row of controls**: New mail, the tabs, one Filter button and search. Mailbox, tag, "needs", changed by agents and Trash are in Filter, and what is picked shows as a chip you can close. On a phone each row has Done and More.
+- **The reply is one card**: the address with what is known about it, the text, the checks, and Send… at the end. When a check finds something it stands above the text.
+- The Send confirm words a failed check as the problem it found, not by the name of the check.
+
+**Settings**
+
+- **Nine sections with icons, a hint each and a search** (`/`, arrows, Enter, Escape). Triage and Filing are one section, Inbox; the old addresses still work.
+- **A value that is refused stays in its field**, with the reason under it and a button to put the saved one back. Before, what you typed was gone.
+- **A mail server is saved as one group**: Test connection, Discard changes, Save changes. Before, each field saved alone, so a half-changed server was in use between two fields.
+- A mailbox's password is changed on the mailbox itself. Add mailbox and Add agent open behind their buttons. A deleted style note can be put back with Undo.
+- Facts are shown as facts, not as switched-off fields, and a command to run has a Copy button.
+
+**Everywhere**
+
+- Every page starts at the same left edge. Buttons, badges and headings are in sentence case. Buttons on a phone are at least 44 px high.
+- **Release, Allow and Spam on held mail can be read in the light themes.** Their text was 1.5:1 on Paper; all text on 20 pages in six themes is now at least 4.5:1.
+- The ThemeForge bundle is updated (still 2.1.0): it adds the settings page the app now uses.
+
 ## 0.14.0 — 2026-12-24
 
 - **The model that searches your reference documents can have its own server** (`embedding_base_url`, `embedding_key_env` under `[llm]`), for example a small one on this machine. Not set: as before, the chat server. Only this machine or your own network is accepted, and the chat server's key is not sent there. After a change, stop MailForge, run `mailforge references-refresh --reindex` once and start it again.

@@ -1,14 +1,21 @@
-"""Builders for the shared Settings standard (same names and markup as the web-app builders it is ported from).
+"""Builders for the settings pages.
 
 Every settings pane is made of these and nothing else, so a switch, a row, a card and a
-button look and behave the same everywhere. The looks live in ``static/mf-settings.css``
-(scoped to ``#mf-settings``); this module only produces the markup.
+button look and behave the same everywhere. The looks come from the vendored theme's own
+settings page (``ui-components.css``: ``.ui-settings-page``, ``.ui-setting``, ``.ui-savebar``);
+``static/mf-settings.css`` (scoped to ``#mf-settings``) adds only what that lacks. This module
+produces the same markup as the theme's sample page and does the behaviour in Python, because
+the theme's own script would fight the page updates NiceGUI makes.
 
 How a value is saved (rule 6 of the standard):
 
 * a row saves by itself: a switch or select on change, a text field on Enter or leaving it.
-  The edit is applied to the live settings, written to the config file, and rolled back
-  with a reason beside the row if either step fails (:func:`persist`);
+  The edit is applied to the live settings, written to the config file, and rolled back if
+  either step fails (:func:`persist`). A refused switch or select goes back to what is stored;
+  a refused text keeps what was typed, with the reason under the field and a button that puts
+  the stored value back;
+* values that only work together (one mail server) save as one group (:class:`SaveGroup`):
+  Test connection, and a bar with Discard and Save while something is not saved;
 * a form card (add a mailbox, the AI backend) saves with its ONE primary button and reads
   its fields at that moment (:class:`Form`), so half-typed text is never saved;
 * a secret never comes back to the page: the field is always empty and says
@@ -33,7 +40,7 @@ SECRET_STORED = "Saved. Type a new one to replace it."
 SECRET_EMPTY = "Paste it here"
 
 _PILL = {"ok": "success", "warn": "warning", "bad": "danger", "idle": "idle", "info": "info"}
-_MORE = {"sub": "settings-sub", "adv": "settings-adv", "notes": "settings-notices", "more": "set-more"}
+_STATE = {True: "saved", False: "error"}
 
 
 class SaveError(Exception):
@@ -122,14 +129,15 @@ class RowParts:
 # --------------------------------------------------------------------------- structure
 @contextmanager
 def section(title: str, hint: str = "", *, id: str | None = None) -> Iterator[Any]:
-    """Titled section: small upper-case title, a hint of at most two sentences, one body."""
-    sec = ui.element("section").classes("dev-group")
+    """A titled group: a title, a hint of at most two sentences, one body."""
+    sec = ui.element("section").classes("dev-group ui-settings-group")
     if id:
-        _props(sec, id=id, aria_labelledby=f"{id}-h")
+        _props(sec, id=id, aria_labelledby=f"{id}-h" if title else None)
     with sec:
-        _tag(title, "h3", "dev-group-title", id=f"{id}-h" if id else None)
+        if title:
+            _tag(title, "h3", "dev-group-title", "ui-settings-group__title", id=f"{id}-h" if id else None)
         if hint:
-            _tag(hint, "p", "dev-group-hint")
+            _tag(hint, "p", "dev-group-hint", "ui-settings-group__desc")
         yield sec
 
 
@@ -142,7 +150,7 @@ def card() -> Iterator[Any]:
 
 def intro(text: str) -> Any:
     """The one intro sentence of a pane."""
-    return _tag(text, "p", "set-intro")
+    return _tag(text, "p", "set-intro", "ui-settings-pane__desc")
 
 
 def pill(state: str, text: str) -> Any:
@@ -173,16 +181,17 @@ def empty(title: str, text: str = "", action: Any = None) -> Any:
 
 
 @contextmanager
-def more(kind: str, title: str, hint: str = "", *, open: bool = False, id: str | None = None) -> Iterator[Any]:
-    """A drop-down (sub, adv, notes, more): a real details element, never the bare triangle."""
-    d = ui.element("details").classes(_MORE.get(kind, _MORE["more"]))
-    _props(d, id=id, open=open)
+def more(kind: str, title: str, names: str = "", *, open: bool = False, id: str | None = None) -> Iterator[Any]:
+    """Rows that are rarely needed, folded away. ``names`` says what is inside, so nobody has to
+    open it to find out. ``kind``: "adv" (rarely changed) or "sub" (a named part of the page)."""
+    d = ui.element("details").classes("ui-details ui-settings-more")
+    _props(d, id=id, open=open, data_kind=kind)
     with d:
         with ui.element("summary"):
             _tag(title, "span")
-            if hint:
-                _tag(hint, "span", "settings-sub-hint")
-        with ui.element("div").classes("settings-sub-body" if kind == "sub" else "settings-body") as body:
+            if names:
+                _tag(names, "span", "ui-settings-more__names")
+        with ui.element("div").classes("mf-more-body") as body:
             yield body
 
 
@@ -194,13 +203,13 @@ def row(
     *,
     id: str,
     badges: tuple[tuple[str, str], ...] = (),
-    restart: bool = False,
     block: bool = False,
 ) -> Iterator[RowParts]:
     """One setting row: label (a real <label for>), hint, badges, then the control at the end.
 
     ``id`` is the row's anchor (the settings search jumps to it); the control inside gets
-    ``<id>-c`` so the label is tied to it. ``restart`` adds the "Needs a restart" badge.
+    ``<id>-c`` so the label is tied to it.
+    What happened to the last change is said beside the control (``result``).
     """
     r = ui.element("div").classes("ui-setting")
     _props(r, id=id, data_kind="block" if block else None)
@@ -210,13 +219,44 @@ def row(
                 _tag(label, "label", **{"for": f"{id}-c"})
                 for state, text in badges:
                     pill(state, text)
-                if restart:
-                    pill("warn", "Needs a restart")
             if hint:
                 _tag(hint, "p", "ui-setting__desc", id=f"{id}-desc")
-            res = result(id=f"{id}-result")
         with ui.element("div").classes("ui-setting__control") as ctl:
+            res = result(id=f"{id}-result").classes("ui-setting__status")
             yield RowParts(r, ctl, res)
+
+
+def fact(label: str, value: str, *, id: str, hint: str = "") -> Any:
+    """Something to know, not something to set: a name and its value on one quiet line."""
+    with ui.element("div").classes("mf-fact") as f:
+        _props(f, id=id)
+        _tag(label, "span", "mf-fact__name")
+        _tag(value, "span", "mf-fact__value")
+        if hint:
+            _tag(hint, "p", "mf-fact__hint")
+    return f
+
+
+@contextmanager
+def facts() -> Iterator[Any]:
+    """A plain list of facts (no card, no controls), so nobody tries to change them."""
+    with ui.element("div").classes("mf-facts") as f:
+        yield f
+
+
+def command(text: str, *, id: str) -> Any:
+    """A command to run in a terminal, with a button that copies it."""
+    with ui.element("div").classes("mf-command") as c:
+        _tag(text, "code", id=id)
+        res = result(id=f"{id}-result")
+
+        def copy() -> None:
+            ui.run_javascript(f"navigator.clipboard && navigator.clipboard.writeText({json.dumps(text)})")
+            say(res, "Copied", True, clear_after=2.5)
+
+        b = button("Copy", "ghost", on_click=copy)
+        _props(b, aria_label=f"Copy the command {text}")
+    return c
 
 
 def result(*, id: str | None = None) -> Any:
@@ -230,10 +270,11 @@ def say(res: Any, text: str, ok: bool | None = None, *, clear_after: float | Non
     if ok is None:
         res._props.pop("data-state", None)
     else:
-        res._props["data-state"] = "ok" if ok else "bad"
+        res._props["data-state"] = _STATE[bool(ok)]
     res.update()
     if clear_after and text:
-        ui.timer(clear_after, lambda: say(res, ""), once=True)
+        # only what this call said: a later message is not wiped by an earlier timer
+        ui.timer(clear_after, lambda: say(res, "") if res.text == text else None, once=True)
 
 
 # --------------------------------------------------------------------------- controls
@@ -242,10 +283,11 @@ def _field(tag: str, control_id: str, *, type_: str | None = None, value: Any = 
            **extra: Any) -> Any:
     el = ui.element(tag).classes(classes)
     _props(el, id=control_id, type=type_, placeholder=placeholder, aria_label=label or None, **extra)
-    # An empty value is left out of the props on purpose: the browser re-applies a bound value on
-    # every re-render, which would wipe what a person has typed into an empty field.
+    # The starting value goes into ``defaultValue``, never ``value``: the browser side re-applies a
+    # bound ``value`` on every page update (a "Saved" elsewhere, a live count), which would wipe
+    # what a person is typing. A default only shows until the field is touched.
     if value is not None and value != "":
-        el._props["value"] = value
+        el._props["defaultValue"] = value
         el.update()
     return el
 
@@ -266,7 +308,7 @@ def _prefill(control_id: str, value: Any) -> None:
 
 def switch(control_id: str, *, label: str, value: bool, disabled: bool = False,
            described_by: str | None = None) -> Any:
-    el = ui.element("input")
+    el = ui.element("input").classes("ui-switch")
     _props(el, id=control_id, type="checkbox", role="switch", aria_label=label,
            aria_describedby=described_by, disabled=disabled)
     el._props["checked"] = bool(value)
@@ -283,91 +325,133 @@ def _on_commit(el: Any, handler: Callable[[dict], None]) -> None:
 
 def _run_save(res: Any, control_id: str, prop: str, old: Any, do: Callable[[], None],
               after_ok: Callable[[], None] | None = None) -> bool:
-    """Run one row save; flash 'Saved.' or revert the control and show the reason."""
+    """Run one save of a switch, tick or menu; say 'Saved.' or put the control back with the reason."""
     try:
         do()
     except SaveError as err:
-        set_dom(control_id, prop, old)
-        say(res, f"Not saved: {err}", False)
-        return False
+        why = str(err)
     except Exception as exc:  # noqa: BLE001
         log.exception("row save failed")
-        set_dom(control_id, prop, old)
-        say(res, f"Not saved: {reason_of(exc)}", False)
-        return False
-    say(res, SAVED_WORDS, True, clear_after=3.0)
-    if after_ok:
-        after_ok()
-    return True
+        why = reason_of(exc)
+    else:
+        say(res, SAVED_WORDS, True, clear_after=3.0)
+        if after_ok:
+            after_ok()
+        return True
+    set_dom(control_id, prop, old)
+    say(res, f"Not saved: {why}", False)
+    return False
 
 
-def switch_row(label: str, hint: str, *, id: str, value: bool, on_change: Callable[[bool], None],
-               restart: bool = False, ctx: Any = None, badges: tuple = (), disabled: bool = False) -> RowParts:
+class _Typed:
+    """A field that saves when you leave it. A refused text stays in the field, marked, with the
+    reason and what to do under it; a button puts the stored value back."""
+
+    def __init__(self, parts: RowParts, el: Any, control_id: str, stored: str) -> None:
+        self.res, self.el, self.cid, self.stored = parts.result, el, control_id, stored
+        with parts.control:
+            self.back = button("Put back the saved value", "ghost", on_click=self.put_back, id=f"{control_id}-back")
+        self.back.classes("ui-btn--sm mf-putback")
+        self.back.set_visibility(False)
+
+    def _mark(self, bad: bool) -> None:
+        _props(self.el, aria_invalid="true" if bad else None)
+        self.back.set_visibility(bad)
+
+    def refuse(self, why: str) -> None:
+        self._mark(True)
+        why = why.strip().rstrip(".")
+        say(self.res, f"Not saved: {why}. Change it, or put back the saved value.", False)
+
+    def put_back(self, _e: Any = None) -> None:
+        set_dom(self.cid, "value", self.stored)
+        self._mark(False)
+        say(self.res, "")
+
+    def commit(self, new: str, do: Callable[[], None], after_ok: Callable[[], None] | None = None) -> bool:
+        if new == self.stored:  # back to what is stored: nothing to save, and nothing is wrong any more
+            self._mark(False)
+            if self.res._props.get("data-state") == "error":
+                say(self.res, "")
+            return False
+        try:
+            do()
+        except SaveError as err:
+            self.refuse(str(err))
+            return False
+        except Exception as exc:  # noqa: BLE001
+            log.exception("row save failed")
+            self.refuse(reason_of(exc))
+            return False
+        self.stored = new
+        self._mark(False)
+        say(self.res, SAVED_WORDS, True, clear_after=3.0)
+        if after_ok:
+            after_ok()
+        return True
+
+
+def switch_row(label: str, hint: str, *, id: str, value: bool, on_change: Callable[[bool], None], badges: tuple = (), disabled: bool = False) -> RowParts:
     """A switch row: applies at once. ``on_change(new)`` raises SaveError to refuse.
     A locked row (``disabled``) stays visible; say why with a badge."""
     state = {"v": bool(value)}
-    with row(label, hint, id=id, restart=restart, badges=badges) as p:
+    with row(label, hint, id=id, badges=badges) as p:
         sw = switch(f"{id}-c", label=label, value=value, disabled=disabled,
                     described_by=f"{id}-desc" if hint else None)
 
         def commit(args: dict) -> None:
             new = bool(args.get("checked"))
             old = state["v"]
-            if _run_save(p.result, f"{id}-c", "checked", old, lambda: on_change(new),
-                         (ctx.restart_needed if (ctx is not None and restart) else None)):
+            if _run_save(p.result, f"{id}-c", "checked", old, lambda: on_change(new)):
                 state["v"] = new
 
         _on_commit(sw, commit)
     return p
 
 
-def text_row(label: str, hint: str, *, id: str, value: str, on_save: Callable[[str], None],
-             restart: bool = False, ctx: Any = None, placeholder: str | None = None,
-             type_: str = "text", wide: bool = False, badges: tuple = ()) -> RowParts:
+def text_row(label: str, hint: str, *, id: str, value: str, on_save: Callable[[str], None], placeholder: str | None = None,
+             type_: str = "text", badges: tuple = ()) -> RowParts:
     """A text field row: saves on Enter or when you leave the field."""
-    state = {"v": value or ""}
-    with row(label, hint, id=id, restart=restart, badges=badges) as p:
+    with row(label, hint, id=id, badges=badges) as p:
         el = _field("input", f"{id}-c", type_=type_, value=value or "", placeholder=placeholder,
-                    label=label, autocomplete="off", aria_describedby=f"{id}-desc" if hint else None)
+                    label=label, autocomplete="off", aria_describedby=f"{id}-desc {id}-result" if hint else f"{id}-result")
+        typed = _Typed(p, el, f"{id}-c", value or "")
 
         def commit(args: dict) -> None:
             new = str(args.get("value") or "")
-            if new == state["v"]:
-                return
-            old = state["v"]
-            if _run_save(p.result, f"{id}-c", "value", old, lambda: on_save(new),
-                         (ctx.restart_needed if (ctx is not None and restart) else None)):
-                state["v"] = new
+            typed.commit(new, lambda: on_save(new))
 
         _on_commit(el, commit)
     return p
 
 
+def whole_number(text: Any, minimum: int, maximum: int) -> int:
+    """The number typed, or a ValueError that says what to enter instead."""
+    try:
+        new = int(str(text if text is not None else "").strip())
+    except ValueError:
+        raise ValueError("enter a whole number") from None
+    if new < minimum or new > maximum:
+        raise ValueError(f"use a number from {minimum} to {maximum}")
+    return new
+
+
 def number_row(label: str, hint: str, *, id: str, value: int, minimum: int, maximum: int,
-               on_save: Callable[[int], None], restart: bool = False, ctx: Any = None) -> RowParts:
-    state = {"v": int(value)}
-    with row(label, hint, id=id, restart=restart) as p:
-        el = _field("input", f"{id}-c", type_="number", value=int(value), label=label,
+               on_save: Callable[[int], None]) -> RowParts:
+    with row(label, hint, id=id) as p:
+        el = _field("input", f"{id}-c", type_="number", value=int(value), label=label, classes="ui-input mf-num",
                     min=minimum, max=maximum, step=1, inputmode="numeric",
-                    aria_describedby=f"{id}-desc" if hint else None)
+                    aria_describedby=f"{id}-desc {id}-result" if hint else f"{id}-result")
+        typed = _Typed(p, el, f"{id}-c", str(int(value)))
 
         def commit(args: dict) -> None:
-            old = state["v"]
+            text = str(args.get("value") or "").strip()
             try:
-                new = int(str(args.get("value") or "").strip())
-            except ValueError:
-                set_dom(f"{id}-c", "value", old)
-                say(p.result, "Not saved: enter a whole number", False)
+                new = whole_number(text, minimum, maximum)
+            except ValueError as exc:
+                typed.refuse(str(exc))
                 return
-            if new < minimum or new > maximum:
-                set_dom(f"{id}-c", "value", old)
-                say(p.result, f"Not saved: use a number from {minimum} to {maximum}", False)
-                return
-            if new == old:
-                return
-            if _run_save(p.result, f"{id}-c", "value", old, lambda: on_save(new),
-                         (ctx.restart_needed if (ctx is not None and restart) else None)):
-                state["v"] = new
+            typed.commit(str(new), lambda: on_save(new))
 
         _on_commit(el, commit)
     return p
@@ -375,27 +459,23 @@ def number_row(label: str, hint: str, *, id: str, value: int, minimum: int, maxi
 
 def textarea_row(label: str, hint: str, *, id: str, value: str, on_save: Callable[[str], None],
                  rows: int = 3) -> RowParts:
-    state = {"v": value or ""}
     with row(label, hint, id=id, block=True) as p:
         el = _field("textarea", f"{id}-c", value=value or "", label=label, classes="ui-textarea",
-                    rows=rows, aria_describedby=f"{id}-desc" if hint else None)
+                    rows=rows, aria_describedby=f"{id}-desc {id}-result" if hint else f"{id}-result")
+        typed = _Typed(p, el, f"{id}-c", value or "")
 
         def commit(args: dict) -> None:
             new = str(args.get("value") or "")
-            if new == state["v"]:
-                return
-            old = state["v"]
-            if _run_save(p.result, f"{id}-c", "value", old, lambda: on_save(new)):
-                state["v"] = new
+            typed.commit(new, lambda: on_save(new))
 
         _on_commit(el, commit)
     return p
 
 
 def select_row(label: str, hint: str, *, id: str, options: dict[str, str], value: str,
-               on_save: Callable[[str], None], restart: bool = False, ctx: Any = None) -> RowParts:
+               on_save: Callable[[str], None]) -> RowParts:
     state = {"v": value}
-    with row(label, hint, id=id, restart=restart) as p:
+    with row(label, hint, id=id) as p:
         sel = _field("select", f"{id}-c", label=label, classes="ui-select",
                      aria_describedby=f"{id}-desc" if hint else None)
         with sel:
@@ -407,14 +487,11 @@ def select_row(label: str, hint: str, *, id: str, options: dict[str, str], value
             old = state["v"]
             if new == old:
                 return
-            if _run_save(p.result, f"{id}-c", "value", old, lambda: on_save(new),
-                         (ctx.restart_needed if (ctx is not None and restart) else None)):
+            if _run_save(p.result, f"{id}-c", "value", old, lambda: on_save(new)):
                 state["v"] = new
 
         _on_commit(sel, commit)
     return p
-
-
 
 
 def choices(name: str, legend: str, options: list[tuple[str, str, str]], value: str,
@@ -495,7 +572,7 @@ def tick_grid(name: str, legend: str, columns: list[tuple[str, str]],
             for _key, text in columns:
                 _tag(text, "span", "mf-grid-col")
         for title, rows in groups:
-            _tag(title, "h4", "set-card-title", "mf-grid-group")
+            _tag(title, "h4", "mf-grid-group")
             for r in rows:
                 ticked = {k for k in (r.ticked or set())}
                 rid = f"{name}-{r.key}"
@@ -543,20 +620,90 @@ def tick_grid(name: str, legend: str, columns: list[tuple[str, str]],
     return grid
 
 
+_BUTTON = {"primary": "btn-primary ui-btn ui-btn--primary", "danger": "btn-secondary danger ui-btn ui-btn--ghost ui-btn--danger",
+           "ghost": "btn-secondary ui-btn ui-btn--ghost", "secondary": "btn-secondary ui-btn"}
+
+
 def button(text: str, kind: str = "secondary", *, on_click: Callable[..., Any] | None = None,
            id: str | None = None, disabled: bool = False) -> Any:
-    """primary (one per card), secondary, or danger (secondary, red, last in its row)."""
-    cls = {"primary": "btn-primary ui-btn ui-btn--primary", "danger": "btn-secondary danger"}.get(
-        kind, "btn-secondary")
-    b = _tag(text, "button", *cls.split(), type="button", id=id, disabled=disabled)
+    """primary (one per card), secondary, ghost (quiet), or danger (quiet and red, last in its row)."""
+    b = _tag(text, "button", *_BUTTON.get(kind, _BUTTON["secondary"]).split(), type="button", id=id, disabled=disabled)
     if on_click is not None:
         b.on("click", on_click)
     return b
 
 
+def link_button(text: str, href: str, *, label: str | None = None, new_tab: bool = False) -> Any:
+    """A link that opens another page, drawn as a button. ``label``: the full name when the
+    word on it ("Open") is not enough by itself."""
+    a = ui.link(text, href, new_tab=new_tab).classes("btn-secondary ui-btn")
+    return _props(a, aria_label=label)
+
+
+@contextmanager
+def add_panel(text: str, *, id: str, focus: str, open: bool) -> Iterator[Any]:
+    """A form that is there when you ask for it: a button, and the form in its place once pressed.
+    ``open`` shows the form at once (nothing exists yet, so adding is the next step)."""
+    closed, panel = actions_box(), ui.element("div").classes("mf-addpanel")
+
+    def show(on: bool) -> None:
+        closed.set_visibility(not on)
+        panel.set_visibility(on)
+        if on:
+            ui.run_javascript(f"setTimeout(function(){{var e=document.getElementById({json.dumps(focus)});"
+                              "if(e){e.focus();e.scrollIntoView({block:'center'});}},60)")
+
+    with closed:
+        _props(button(text, "secondary", on_click=lambda: show(True), id=f"{id}-open"), data_jump_open=True)
+    with panel:
+        yield (lambda: button("Cancel", "ghost", on_click=lambda: show(False), id=f"{id}-cancel")) if not open \
+            else (lambda: None)
+    closed.set_visibility(not open)
+    panel.set_visibility(open)
+
+
+@contextmanager
+def menu_button(label: str) -> Iterator[Any]:
+    """A More button and its menu, for the less used actions of a row."""
+    b = ui.element("button").classes("btn-secondary ui-btn ui-btn--ghost ui-btn--icon")
+    _props(b, type="button", aria_label=label, aria_haspopup="menu")
+    with b:
+        ui.icon("more_vert")
+        with ui.menu().classes("mf-menu") as menu:
+            yield menu
+
+
+def menu_item(text: str, on_click: Callable[[], Any], *, danger: bool = False) -> Any:
+    item = ui.menu_item(on_click=on_click).classes("mf-entry" + (" mf-entry--danger" if danger else ""))
+    with item:
+        ui.label(text)
+    return item
+
+
+def undo_note(client: Any, text: str, on_undo: Callable[[], Any], seconds: float = 12.0) -> None:
+    """'Deleted. Undo' at the bottom of the page for a while. Drawn on the page itself, because the row it
+    is about is gone (take ``client`` before removing it)."""
+    with client.content:
+        bar = ui.row().classes("mf-undo items-center")
+        _props(bar, role="status")
+        with bar:
+            _tag(text, "span")
+
+            def go() -> None:
+                on_undo()
+                bar.delete()
+
+            ui.button("Undo", icon="undo", on_click=go).props("flat no-caps dense color=none data-act=undo")
+            ui.timer(seconds, lambda: None if bar.is_deleted else bar.delete(), once=True)
+
+
+def actions_box() -> Any:
+    return ui.element("div").classes("set-actions")
+
+
 @contextmanager
 def actions() -> Iterator[Any]:
-    with ui.element("div").classes("set-actions") as a:
+    with actions_box() as a:
         yield a
 
 
@@ -633,26 +780,210 @@ class Form:
         set_dom(self._fields[key][0], "value", "")
 
 
+class SaveGroup:
+    """Values that only work together (the address, port and name of one mail server).
+
+    Nothing is stored while you type. A bar appears with the first change (how many are not
+    saved, Discard, Save); Save checks every field first, and a field that is wrong keeps its
+    text with the reason under it. ``Test connection`` tries what is in the fields now.
+    """
+
+    def __init__(self, prefix: str, *, on_save: Callable[[dict[str, Any]], None],
+                 on_test: Callable[[dict[str, Any]], str] | None = None,
+                 restart_note: str = "") -> None:
+        self.prefix, self.on_save, self.on_test = prefix, on_save, on_test
+        self.restart_note = restart_note
+        self.stored: dict[str, str | bool] = {}
+        self.now: dict[str, str | bool] = {}
+        self._fields: dict[str, dict[str, Any]] = {}
+        self.bar: Any = None
+
+    # -- fields
+    def _add(self, key: str, parts: RowParts, el: Any, stored: str | bool, prop: str,
+             check: Callable[[Any], Any]) -> None:
+        self.stored[key] = self.now[key] = stored
+        self._fields[key] = {"res": parts.result, "el": el, "cid": str(el._props["id"]), "prop": prop, "check": check}
+
+        def took(e: Any) -> None:
+            args = e.args or {}
+            self.changed(key, bool(args.get("checked")) if prop == "checked" else str(args.get("value") or ""))
+
+        js = "(e) => emit({value: e.target.value, checked: e.target.checked})"
+        if prop == "value":
+            el.on("input", took, throttle=0.15, js_handler=js)
+        el.on("change", took, js_handler=js)
+
+    def text(self, key: str, label: str, hint: str, *, value: str, check: Callable[[str], str] = str,
+             id: str | None = None) -> RowParts:
+        cid = id or f"{self.prefix}-{key}"
+        with row(label, hint, id=cid) as p:
+            el = _field("input", f"{cid}-c", type_="text", value=value or "", label=label, autocomplete="off",
+                        aria_describedby=f"{cid}-desc {cid}-result" if hint else f"{cid}-result")
+        self._add(key, p, el, value or "", "value", check)
+        return p
+
+    def number(self, key: str, label: str, hint: str, *, value: int, minimum: int, maximum: int,
+               id: str | None = None) -> RowParts:
+        cid = id or f"{self.prefix}-{key}"
+        with row(label, hint, id=cid) as p:
+            el = _field("input", f"{cid}-c", type_="number", value=int(value), label=label, classes="ui-input mf-num",
+                        min=minimum, max=maximum, step=1, inputmode="numeric",
+                        aria_describedby=f"{cid}-desc {cid}-result" if hint else f"{cid}-result")
+        self._add(key, p, el, str(int(value)), "value", lambda v: whole_number(v, minimum, maximum))
+        return p
+
+    def select(self, key: str, label: str, hint: str, *, options: dict[str, str], value: str,
+               id: str | None = None) -> RowParts:
+        cid = id or f"{self.prefix}-{key}"
+        with row(label, hint, id=cid) as p:
+            sel = _field("select", f"{cid}-c", label=label, classes="ui-select",
+                         aria_describedby=f"{cid}-desc" if hint else None)
+            with sel:
+                for k, text in options.items():
+                    _tag(text, "option", value=k, selected=(k == value))
+        self._add(key, p, sel, value, "value", str)
+        return p
+
+    def switch(self, key: str, label: str, hint: str, *, value: bool, id: str | None = None) -> RowParts:
+        cid = id or f"{self.prefix}-{key}"
+        with row(label, hint, id=cid) as p:
+            sw = switch(f"{cid}-c", label=label, value=value, described_by=f"{cid}-desc" if hint else None)
+        self._add(key, p, sw, bool(value), "checked", bool)
+        return p
+
+    # -- the test button and the bar
+    def footer(self) -> None:
+        """Test connection and its result, then the bar. Call once, after the card of fields."""
+        if self.on_test is not None:
+            with actions():
+                button("Test connection", "secondary", on_click=self._test, id=f"{self.prefix}-test")
+                self.test_res = result(id=f"{self.prefix}-test-result")
+        self.note = band("warn", self.restart_note, id=f"{self.prefix}-restart", hidden=True)
+        with ui.element("div").classes("ui-savebar") as self.bar:
+            _props(self.bar, id=f"{self.prefix}-bar", role="group", aria_label="Changes that are not saved")
+            self.bar_text = _tag("", "span", "ui-savebar__text", role="status", aria_live="polite")
+            button("Discard changes", "ghost", on_click=self.discard, id=f"{self.prefix}-discard")
+            button("Save changes", "primary", on_click=self.save, id=f"{self.prefix}-save")
+        self.bar.set_visibility(False)
+
+    def dirty(self) -> list[str]:
+        return [k for k in self.stored if self.now[k] != self.stored[k]]
+
+    def changed(self, key: str, value: str | bool) -> None:
+        if value == self.now[key]:
+            return
+        self.now[key] = value
+        self._field_error(key, "")
+        if self.on_test is not None:
+            say(self.test_res, "")  # the last test was of other values
+        self._draw()
+
+    def _draw(self) -> None:
+        n = len(self.dirty())
+        self.bar.set_visibility(bool(n))
+        _props(self.bar, data_state=None)
+        self.bar_text.set_text(f"{n} change{'s' if n != 1 else ''} not saved")
+        # leaving the page with unsaved changes asks first (the browser's own question)
+        ui.run_javascript(f"(window.mfUnsaved=window.mfUnsaved||{{}})[{json.dumps(self.prefix)}]={json.dumps(bool(n))};")
+
+    def _field_error(self, key: str, why: str) -> None:
+        f = self._fields[key]
+        _props(f["el"], aria_invalid="true" if why else None)
+        say(f["res"], why, False if why else None)
+
+    def _checked(self) -> dict[str, Any] | None:
+        """Every value as it would be stored, or None after marking the fields that are wrong."""
+        out, first = {}, ""
+        for key, f in self._fields.items():
+            try:
+                out[key] = f["check"](self.now[key])
+                self._field_error(key, "")
+            except ValueError as exc:
+                why = reason_of(exc)
+                self._field_error(key, why[:1].upper() + why[1:] + ".")
+                first = first or f["cid"]
+        if first:
+            ui.run_javascript(f"var e=document.getElementById({json.dumps(first)});if(e)e.focus()")
+            return None
+        return out
+
+    def _refuse(self, text: str) -> None:
+        self.bar.set_visibility(True)
+        _props(self.bar, data_state="error")
+        self.bar_text.set_text(text)
+
+    def discard(self, _e: Any = None) -> None:
+        for key, f in self._fields.items():
+            set_dom(f["cid"], f["prop"], self.stored[key])
+            self.now[key] = self.stored[key]
+            self._field_error(key, "")
+        self._draw()
+
+    def save(self, _e: Any = None) -> None:
+        keys = self.dirty()
+        if not keys:
+            return
+        values = self._checked()
+        if values is None:
+            self._refuse("Not saved. Fix the marked field first.")
+            return
+        try:
+            self.on_save({k: values[k] for k in keys})
+        except Exception as exc:  # noqa: BLE001 - SaveError or not: the reason is shown, nothing is stored
+            if not isinstance(exc, SaveError):
+                log.exception("group save failed")
+            self._refuse(f"Not saved: {reason_of(exc)}. What you typed is still here.")
+            return
+        self.stored = dict(self.now)
+        self._draw()
+        if self.on_test is not None:
+            say(self.test_res, "")
+        if self.restart_note:
+            self.note.set_visibility(True)
+        elif self.on_test is not None:
+            say(self.test_res, SAVED_WORDS, True, clear_after=3.0)
+
+    async def _test(self, _e: Any = None) -> None:
+        from nicegui import run
+
+        values = self._checked()
+        if values is None:
+            say(self.test_res, "Fix the marked field first.", False)
+            return
+        say(self.test_res, "Trying the server...", None)
+        try:
+            text = await run.io_bound(self.on_test, values)
+        except Exception as exc:  # noqa: BLE001 - any server or network failure is the answer
+            say(self.test_res, f"It did not work: {reason_of(exc)}", False)
+            return
+        say(self.test_res, text + (" Save the changes to use it." if self.dirty() else ""), True)
+
+
 def escape(text: str) -> str:
     return html.escape(text, quote=True)
 
 
 def heading(text: str) -> Any:
     """A pane's own title."""
-    return _tag(text, "h2", "mf-pane-title", id="mf-pane-title")
+    return _tag(text, "h2", "mf-pane-title", "ui-settings-pane__title", id="mf-pane-title")
 
 
-def none_item(text: str) -> Any:
-    return _tag(text, "li", "mf-result-none")
-
-
-def search_box(control_id: str, on_input: Callable[[str], None], *, label: str = "Search settings") -> Any:
-    """A search field that reports what is typed (a short pause after each keystroke)."""
-    box = ui.element("input").classes("ui-input mf-search")
-    props(box, type="search", placeholder=label, aria_label=label, autocomplete="off", id=control_id)
-    box.on("input", lambda e: on_input(str((e.args or {}).get("value") or "")), throttle=0.25,
-           js_handler="(e) => emit({value: e.target.value})")
-    return box
+def search_box(control_id: str, on_input: Callable[[str], None], *, results_id: str,
+               label: str = "Search settings") -> Any:
+    """The settings search: reports what is typed (a short pause after each keystroke). The arrow
+    keys, Enter and Escape are handled in the browser (``SEARCH_JS`` in the settings page)."""
+    with ui.element("div").classes("ui-search") as wrap:
+        ui.icon("search").classes("ui-icon")
+        box = ui.element("input").classes("ui-input mf-setsearch")
+        props(box, type="search", placeholder=label, aria_label=label, autocomplete="off", id=control_id,
+              role="combobox", aria_expanded="false", aria_controls=results_id, aria_autocomplete="list")
+        box.on("input", lambda e: on_input(str((e.args or {}).get("value") or "")), throttle=0.2,
+               js_handler="(e) => emit({value: e.target.value})")
+        clear = ui.element("button").classes("ui-search__clear")
+        props(clear, type="button", aria_label="Clear the search", id=f"{control_id}-clear")
+        with clear:
+            ui.icon("close")
+    return wrap
 
 
 def theme_select(control_id: str) -> Any:

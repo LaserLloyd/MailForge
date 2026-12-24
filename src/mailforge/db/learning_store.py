@@ -287,6 +287,32 @@ class LearningStoreMixin:
         self.conn.commit()
         return True
 
+    def style_note_remove(self, note_id: int) -> dict[str, Any] | None:
+        """Delete a note the owner may still want back; returns what :meth:`style_note_put_back` needs."""
+        row = self.style_note(note_id)
+        if row is None:
+            return None
+        kept = {"row": dict(row), "was_blocked": bool(row["rule"]) and self.style_note_blocked(
+            row["scope"], row["scope_key"], row["rule"], row["sig"])}
+        return kept if self.style_note_delete(note_id) else None
+
+    def style_note_put_back(self, kept: dict[str, Any]) -> bool:
+        """Undo of :meth:`style_note_remove`: the same note, word for word, and no longer remembered as
+        deleted (unless it already was before)."""
+        row = kept["row"]
+        if self.style_note(int(row["id"])) is not None:
+            return False
+        cols = list(row)
+        self.conn.execute(f"INSERT INTO style_notes({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
+                          [row[c] for c in cols])
+        if row["rule"] and not kept["was_blocked"]:
+            self.conn.execute(
+                "DELETE FROM style_note_blocks WHERE scope=? AND scope_key=? AND rule=? AND sig_sha=?",
+                (row["scope"], row["scope_key"], row["rule"], sig_sha(row["sig"])),
+            )
+        self.conn.commit()
+        return True
+
     def learning_forget_everything(self) -> None:
         for table in ("style_note_blocks", "style_notes", "edit_pairs", "draft_offers"):
             self.conn.execute(f"DELETE FROM {table}")

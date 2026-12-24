@@ -181,7 +181,7 @@ class _FakeAutosend:
 
 
 def test_the_only_way_to_transmit_from_the_editor_is_the_confirm():
-    """The merged editor's Send... button opens the confirm; the transmit is only
+    """The merged editor's Send… button opens the confirm; the transmit is only
     reachable as the confirm's callback, and the reader holds no send code."""
     tree = ast.parse((SRC / "pages" / "detail.py").read_text(encoding="utf-8"))
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_approve_and_send")
@@ -203,8 +203,8 @@ def test_the_only_way_to_transmit_from_the_editor_is_the_confirm():
 
 def test_old_wording_and_em_dash_gone():
     theme = (SRC / "theme.py").read_text(encoding="utf-8")
-    assert "human approval: nothing sends without you" in theme
-    assert "human approval — nothing sends" not in theme
+    assert "Human approval: nothing sends without you" in theme
+    assert "approval — nothing sends" not in theme
     for f in ("pages/detail.py", "presend.py"):
         # no em dash in a string the editor or the confirm shows
         tree = ast.parse((SRC / f).read_text(encoding="utf-8"))

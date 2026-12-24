@@ -44,7 +44,7 @@ alone. A model of your own is not counted.
 
 - Local: give the server's address and model id. `mailforge llm-check` says whether the server
   answers and serves that model.
-- A local server that asks for a key: Settings > Keys, or `mailforge keys set model:local`.
+- A local server that asks for a key: Settings > Passwords and keys, or `mailforge keys set model:local`.
 - Hosted and platform: the key is kept in the OS keyring (entries `llm/api` and `llm/platform`),
   or in the environment variable named by `key_env`. It is never written to `config.toml` and
   never shown again on the page. A hosted or platform choice can only be saved after the Test

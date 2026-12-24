@@ -1,20 +1,19 @@
-"""Settings > Privacy and data: what is screened, what leaves, how deleting works, who can sign in."""
+"""Settings > Privacy and safety: what is screened, what leaves, how deleting works, who can sign in."""
 
 from __future__ import annotations
 
 import logging
 from typing import Any
 
-from nicegui import ui
-
 from ... import settings_kit as kit
 from ._ctx import Ctx
 
 log = logging.getLogger(__name__)
 
-TITLE = "Privacy and data"
+TITLE = "Privacy and safety"
 ICON = "shield"
-INTRO = "What MailForge screens, where mail may go, how deleting works and who can open the app."
+HINT = "Deleting, allowed domains, sign-in, backups"
+INTRO = "How long deleted mail is kept, who you can write to, who can open the app, and how mail is checked."
 
 
 def render(ctx: Ctx) -> None:
@@ -30,21 +29,6 @@ def render(ctx: Ctx) -> None:
             kit.persist(settings, lambda: setattr(sec, attr, set(kit.parse_csv(v))),
                         lambda: setattr(sec, attr, old))
         return _set
-
-    _screening(store, sec)
-
-    with kit.section("Links and recipients", "Domains, separated by commas. Leave empty for no extra rule.",
-                     id="privacy-lists"):
-        with kit.card():
-            kit.text_row("Allowed recipient domains", "When set, you can only send to these.",
-                         id="privacy-recipient-allow", value=kit.csv_text(sec.recipient_allowlist_domains),
-                         on_save=csv_setter("recipient_allowlist_domains"))
-            kit.text_row("Blocked recipient domains", "You can never send to these.", id="privacy-recipient-block",
-                         value=kit.csv_text(sec.recipient_block_domains),
-                         on_save=csv_setter("recipient_block_domains"))
-            kit.text_row("Trusted link domains", "Links to these are not flagged.", id="privacy-link-allow",
-                         value=kit.csv_text(sec.link_allowlist_domains),
-                         on_save=csv_setter("link_allowlist_domains"))
 
     with kit.section("Deleting mail", "Deleting a message always removes it from this app. These choices "
                      "decide what happens to the copy on your mail server, and how long deleted mail is "
@@ -62,7 +46,7 @@ def render(ctx: Ctx) -> None:
                         lambda: setattr(sec, "trash_retention_days", old))
 
         with kit.card():
-            kit.select_row("On the mail server", "", id="privacy-delete-mode", options={
+            kit.select_row("On the mail server", "What happens to the copy there.", id="privacy-delete-mode", options={
                 "trash": "Move to the provider's Trash (recoverable there)",
                 "expunge": "Delete from the mail server for good",
                 "off": "Never touch the mail server"}, value=str(sec.server_delete_mode), on_save=set_mode)
@@ -73,48 +57,65 @@ def render(ctx: Ctx) -> None:
             from ....mail.retention import retention_days as _days
 
             held = len(store.trash_queue(retention_days=_days(settings)))
-            ui.label(f"{held} message(s) are waiting to be deleted. See Spam.").classes("set-note")
+            kit.tag(f"{held} mail{'s' if held != 1 else ''} waiting to be deleted: see Spam and held.", "p", "set-note")
         except Exception as e:  # noqa: BLE001
             log.debug("trash queue count unavailable: %s", e)
+
+    with kit.section("Recipient and link lists", "Domains, separated by commas. Leave empty for no extra rule.",
+                     id="privacy-lists"):
+        with kit.card():
+            kit.text_row("Allowed recipient domains", "When set, you can only send to these.",
+                         id="privacy-recipient-allow", value=kit.csv_text(sec.recipient_allowlist_domains),
+                         on_save=csv_setter("recipient_allowlist_domains"))
+            kit.text_row("Blocked recipient domains", "You can never send to these.", id="privacy-recipient-block",
+                         value=kit.csv_text(sec.recipient_block_domains),
+                         on_save=csv_setter("recipient_block_domains"))
+            kit.text_row("Trusted link domains", "Links to these are not flagged.", id="privacy-link-allow",
+                         value=kit.csv_text(sec.link_allowlist_domains),
+                         on_save=csv_setter("link_allowlist_domains"))
 
     _signin()
 
     _backups(store)
 
-    with kit.section("Records", "", id="privacy-records"):
+    with kit.section("Activity log", "", id="privacy-records"):
         with kit.card():
-            with kit.row("Activity log", "Everything MailForge did, in a tamper-evident list.",
+            with kit.row("Everything MailForge did", "A list that shows if an entry was changed later.",
                          id="privacy-activity"):
-                ui.link("Open the log", "/settings/privacy/activity").classes("btn-secondary")
+                kit.link_button("Open the log", "/settings/privacy/activity")
+
+    _screening(store, sec)
 
 
 def _screening(store: Any, sec: Any) -> None:
-    with kit.section("Quarantine", "Quarantined messages are never shown to any AI or connected tool until "
-                     "you release them from the inbox.", id="privacy-quarantine"):
-        try:
-            count = int(store.quarantined_count())
-        except Exception as e:  # noqa: BLE001
-            log.warning("could not load quarantined message count: %s", e)
-            count = None
-        thr = getattr(sec, "quarantine_threshold", None)
-        size = getattr(sec, "attachment_max_bytes", None)
-        num = getattr(sec, "attachment_max_count", None)
-        with kit.card():
-            with kit.row("Quarantine gate", "Holds mail that looks like an attempt to instruct an AI.",
-                         id="privacy-quarantine-gate"):
-                on = bool(getattr(sec, "quarantine_enabled", False))
-                kit.pill("ok" if on else "bad", "On" if on else "Off")
-            with kit.row("Strictness", "Mail scoring at or above this is held. Set in the config file.",
-                         id="privacy-quarantine-threshold"):
-                ui.label(f"{thr:.2f}" if isinstance(thr, (int, float)) else "unknown")
-            with kit.row("Attachment limits", "Larger or more numerous attachments are skipped.",
-                         id="privacy-attachments"):
-                ui.label(
-                    (f"{size / (1024 * 1024):.0f} MB each" if isinstance(size, (int, float)) and size else "unknown")
-                    + ", " + (f"{num} per message" if isinstance(num, (int, float)) and num else "unknown"))
-            with kit.row("Held right now", "Messages waiting for you in quarantine.",
-                         id="privacy-quarantined-now"):
-                ui.label(str(count) if count is not None else "unavailable")
+    """How mail is checked. Nothing here can be changed on this page, so nothing looks like a setting."""
+    try:
+        count = int(store.quarantined_count())
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not load quarantined message count: %s", e)
+        count = None
+    thr = getattr(sec, "quarantine_threshold", None)
+    size = getattr(sec, "attachment_max_bytes", None)
+    num = getattr(sec, "attachment_max_count", None)
+    on = bool(getattr(sec, "quarantine_enabled", False))
+    each = f"{size / (1024 * 1024):.0f} MB each" if isinstance(size, (int, float)) and size else "unknown"
+    many = f"{num} per mail" if isinstance(num, (int, float)) and num else "unknown"
+    with kit.section("How mail is checked", "Mail that looks like an attempt to instruct an AI is held. No AI or "
+                     "connected program sees it until you release it. These are fixed in the config file.",
+                     id="privacy-quarantine"):
+        if not on:
+            kit.band("bad", "Held mail is off: suspicious mail is not held back from the AI. Turn it on in the "
+                            "config file (security.quarantine_enabled).", id="privacy-quarantine-off")
+        with kit.facts():
+            kit.fact("Held mail", "On" if on else "Off", id="privacy-quarantine-gate")
+            kit.fact("Strictness", f"{thr:.2f}" if isinstance(thr, (int, float)) else "unknown",
+                     id="privacy-quarantine-threshold", hint="Mail that scores this or more is held. Lower is stricter.")
+            kit.fact("Attachment limits", f"{each}, {many}", id="privacy-attachments",
+                     hint="Larger or more numerous attachments are skipped.")
+            kit.fact("Held right now", str(count) if count is not None else "unavailable", id="privacy-quarantined-now")
+        if count:
+            with kit.actions():
+                kit.link_button("See held mail", "/spam")
 
 
 def _backups(store: Any) -> None:
@@ -130,8 +131,7 @@ def _backups(store: Any) -> None:
             snaps = backup.list_snapshots(db) if db else []
             newest = snaps[0] if snaps else None
             when = newest.made.astimezone().strftime("%d %b %Y, %H:%M") if newest else "none yet"
-            with kit.row("Snapshots", f"{len(snaps)} kept, newest: {when}. To put one back, stop the service and "
-                         "run mailforge restore.", id="privacy-backups"):
+            with kit.row("Daily copies", f"{len(snaps)} kept, newest: {when}.", id="privacy-backups"):
                 from datetime import datetime, timedelta, timezone
 
                 old = bool(newest) and datetime.now(timezone.utc) - newest.made > timedelta(days=2)
@@ -139,6 +139,8 @@ def _backups(store: Any) -> None:
                          "None yet" if not newest else "Older than 2 days" if old else "OK")
                 kit.button("Back up now", "secondary", on_click=lambda: _now())
         res = kit.result(id="privacy-backup-result")
+        kit.tag("To put one back, stop MailForge and run this in a terminal:", "p", "set-note")
+        kit.command("mailforge restore", id="privacy-restore")
 
     async def _now() -> None:
         kit.say(res, "Copying...", None)
@@ -155,7 +157,11 @@ def _signin() -> None:
 
     with kit.section("Sign-in", "Who can open MailForge in a browser.", id="privacy-signin"):
         with kit.card():
-            with kit.row("PIN or password", "Set or clear it from a terminal with mailforge ui-pin set or "
-                         "mailforge ui-pin clear.", id="privacy-pin"):
-                is_set = pin_auth.pin_is_set()
+            is_set = pin_auth.pin_is_set()
+            with kit.row("PIN or password", "Asked for in the browser before any mail is shown." if is_set else
+                         "Not set: a browser gets in with the sign-in link from this computer only.", id="privacy-pin"):
                 kit.pill("ok" if is_set else "warn", "Set" if is_set else "Not set")
+        kit.tag("It can only be changed on the computer MailForge runs on. In a terminal:", "p", "set-note")
+        kit.command("mailforge ui-pin set", id="privacy-pin-set")
+        if is_set:
+            kit.command("mailforge ui-pin clear", id="privacy-pin-clear")

@@ -22,7 +22,7 @@ a test fails if a send-like one appears.
 
 ## Set one up
 
-In the web UI: Settings, Agents and permissions, Add an agent. The page shows the key once.
+In the web UI: Settings, Agents, Add agent. The page shows the key once.
 Pick a preset to start from, then adjust the grid.
 
 On the command line:
@@ -62,7 +62,7 @@ program that can read the agent's key can then do the same. Keep key files priva
 
 ## Moving mail to folders (`move_folder`)
 
-Off for every agent until you choose folders. In Settings, Agents and permissions, under the
+Off for every agent until you choose folders. In Settings, Agents, open the agent; under the
 grid, press **Read folders** for a mailbox: MailForge asks the mail server for its folder list
 (and reuses the answer for five minutes). Switch on the folders this agent may use; the first
 switch turns `move_folder` on for that mailbox, the last one off. The agent can see its
@@ -81,7 +81,7 @@ folders in the answer to `GET /api/v1/mailboxes` (`move_folders`). On the comman
 
 ## Undo and activity
 
-Settings, Agents and permissions, Activity lists what each agent did, with Undo on every change.
+Settings, Agents, open an agent: its activity lists what each agent did, with Undo on every change.
 In the inbox, a "Changed by agents" filter shows mail an agent moved out of New, and the mail
 reader shows each agent's history on that message with its Undo. "Undo everything since" reverses
 a time range, newest first, after one confirmation that lists the counts.
@@ -90,7 +90,7 @@ Undo is refused ("changed since") when you or another change touched the mail af
 agent's undo never rolls back your own work. A failed undo (the server refused the move back, or
 the mail was purged) is recorded as an error and never reported as done. Revoking an agent's
 last working key, or switching the agent off, takes back the folder moves it queued in the last minute that the server has not done yet.
-Settings, Privacy and data, Activity shows the last 7 days of changes by you and by agents together, each with Undo.
+Settings, Privacy and safety, Activity log shows the last 7 days of changes by you and by agents together, each with Undo.
 
 ## Limits
 

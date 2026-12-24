@@ -1,15 +1,9 @@
-"""Settings > Tags and quick picks: the one-tap buttons on every message."""
+"""The buttons on each mail and what happens after one is used: a part of Settings > Inbox."""
 
 from __future__ import annotations
 
-
 from ... import settings_kit as kit
 from ._ctx import Ctx
-
-TITLE = "Tags and quick picks"
-ICON = "sell"
-INTRO = ("Tags such as Receipt, Payment, To pay, Tax, Compliance and People are set on this computer "
-         "by fixed rules as mail arrives. No AI is involved.")
 
 
 def render(ctx: Ctx) -> None:
@@ -17,8 +11,8 @@ def render(ctx: Ctx) -> None:
 
     settings = ctx.settings
     tg = getattr(settings, "tagging", None)
-    with kit.section("Quick picks", "The one-tap buttons shown on every message row. Every tap can be "
-                                    "undone.", id="triage-quickpicks"):
+    with kit.section("Buttons on each mail", "A phone shows one of them and keeps the rest under More. "
+                                             "Every tap can be undone.", id="triage-quickpicks"):
         if tg is None:
             kit.empty("Not available")
             return
@@ -33,14 +27,14 @@ def render(ctx: Ctx) -> None:
                 return
             kit.say(res, kit.SAVED_WORDS, True, clear_after=3.0)
 
-        with kit.row("Buttons on a message row", "Tick the ones you want. They save as you tick.",
-                     id="triage-picks", block=True) as p:
+        with kit.card(), kit.row("Show these buttons", "Tick the ones you want.",
+                                 id="triage-picks", block=True) as p:
             res = p.result
-            kit.checks("quickpick", "Quick pick buttons",
+            kit.checks("quickpick", "Buttons on each mail",
                        {k: quick.ACTIONS[k][0] for k in quick.CONFIGURABLE},
                        set(quick.picks(tg.quick_picks)), save)
 
-    with kit.section("After you deal with a mail", "", id="triage-after"):
+    with kit.section("Moving through your mail", "", id="triage-after"):
         def set_after(v: str) -> None:
             if v not in {"next", "list"}:
                 raise ValueError(f"unknown choice: {v}")
@@ -49,7 +43,8 @@ def render(ctx: Ctx) -> None:
                         lambda: setattr(tg, "after_action", old))
 
         with kit.card():
-            kit.select_row("Done, Later, Save, Spam, Delete", "What happens to the open mail's place.",
+            kit.select_row("After you deal with a mail", "What opens next when you press Done, Later, Save, "
+                           "Spam or Delete.",
                            id="triage-after-action", options={"next": "Open the next mail",
                                                               "list": "Go back to the list"},
                            value=str(tg.after_action), on_save=set_after)

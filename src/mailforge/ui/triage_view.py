@@ -18,17 +18,20 @@ from ..triage import actions as A
 from ..triage import needs as N
 from ..triage.tags import MAIN_TAGS, MONEY_TAGS, TAGS
 
-#: Views shown as tabs, in order.
+#: Views shown as tabs, in order. Saved and Spam are places of their own in the menu;
+#: Trash and the spam list are under Filter, so no place is shown twice.
 STATE_TABS: list[tuple[str, str, str]] = [
     ("now", "Today", "What needs you now: answers, bills, reminders; then everything new"),
     ("new", "New", "Mail you have not opened yet"),
     ("later", "Later", "Opened, kept for later"),
     ("done", "Done", "Handled"),
-    ("archived", "Saved", "Kept out of the inbox, never auto-deleted"),
-    ("spam", "Spam", "Filtered or marked spam"),
-    ("trash", "Trash", "Deleted; kept for the holding period"),
 ]
-#: Older views, kept under "More".
+#: Places outside the inbox, under Filter.
+PLACES: list[tuple[str, str, str]] = [
+    ("trash", "Trash", "Deleted; kept for the holding period"),
+    ("spam", "Spam list", "Filtered or marked spam, as a list you can select from"),
+]
+#: Narrower views of the inbox, under Filter.
 MORE_VIEWS: list[tuple[str, str]] = [
     ("all", "All inbox mail"),
     ("today", "Received today"),
@@ -41,11 +44,12 @@ MORE_VIEWS: list[tuple[str, str]] = [
 ]
 TAG_PREFIX = "t:"
 LEGEND = (
-    "● = New (not opened yet). Opening a message moves it to Later; Done clears it. "
+    "The dot marks new mail. Opening a mail moves it to Later; Done clears it. "
     "Nothing is deleted from the mail server unless you delete it."
 )
-SEARCH_PLACEHOLDER = "Search all mail: sender, subject, text, attachment names"
+SEARCH_PLACEHOLDER = "Search all mail"
 SEARCH_HELP = (
+    "Looks in the sender, subject, text and attachment names. "
     'Words match anywhere. "exact phrase" · from:shop · tag:receipt · has:attachment · '
     "before:2026-12-01 · after:2026-01 · is:later · in:trash (Trash is left out unless asked for). "
     "Tag words (receipt, invoice, tax, 領収書…) also find mail tagged that way."
@@ -69,6 +73,7 @@ KEYS: list[tuple[str, str]] = [
     ("/", "Search"),
     ("c", "New mail"),
     ("Esc", "Back to the list"),
+    ("?", "This list"),
 ]
 
 HISTORY_EVENT = "mf_history"
@@ -227,9 +232,39 @@ def day_label(iso: str | None) -> str:
     return d.strftime("%a %d %b %Y")
 
 
+def password_row_id(mailbox: str) -> str:
+    """The Password row of one mailbox in Settings, Mailboxes (its page builds the same id)."""
+    return f"mb-{mailbox}-password".replace(" ", "-")
+
+
 # --------------------------------------------------------------------------- #
 # Tabs
 # --------------------------------------------------------------------------- #
+def _tab(label: str, count: int | None, on: bool, to: str, hint: str, *,
+         mark: tuple[str, str] | None = None) -> Any:
+    with ui.button(on_click=lambda: ui.navigate.to(to)).props(
+        "flat no-caps dense" + (' aria-current="true"' if on else "")
+    ).classes("mf-tab" + (" mf-tab--on" if on else "")) as b:
+        if mark:
+            b._props[mark[0]] = mark[1]  # set as a value: a tag's name can come from a mail
+        ui.label(label)
+        if count is not None:
+            ui.html(f'<span class="mf-count">{int(count)}</span>')
+    if hint:
+        b.tooltip(hint)
+    return b
+
+
+def tab_row(name: str, options: list[tuple[str, str]], current: str, url: Callable[[str], str],
+            counts: dict[str, int] | None = None) -> None:
+    """The same quiet tabs as the inbox's, for another page's views: each is an address."""
+    row = ui.row().classes("items-center mf-tabs").props("role=group")
+    row._props["aria-label"] = name
+    with row:
+        for key, label in options:
+            _tab(label, (counts or {}).get(key), current == key, url(key), "")
+
+
 def view_tabs(
     *,
     current: str,
@@ -244,70 +279,103 @@ def view_tabs(
     current_needs: str = "",
     current_ready: bool = False,
     cap_notes: list[str] | None = None,
+    mailboxes: Callable[[], None] | None = None,
 ) -> None:
-    """Views as tabs (New · Later · Done · Saved · Spam · Trash), then what the
-    mail needs (Reply · Pay · File · FYI · Junk · Draft ready) with counts, then
-    "More filters" for the tags and the older views."""
-    with ui.row().classes("w-full items-center mf-tabs").props('role="tablist"'):
-        for key, label, hint in STATE_TABS:
-            on = current == key and not current_tag
-            btn = ui.button(on_click=lambda k=key: ui.navigate.to(url(filter=k, tag=""))).props(
-                "flat no-caps dense" + (' aria-selected="true"' if on else "")
-            ).classes("mf-tab" + (" mf-tab--on" if on else ""))
-            with btn:
-                ui.label(label)
-                n = state_counts.get(key)
-                if n is not None:
-                    ui.html(f'<span class="mf-count">{int(n)}</span>')
-            btn.tooltip(hint)
-        if found:
-            on = current == "found"
-            with ui.button(on_click=lambda: ui.navigate.to(url(filter="found", tag=""))).props(
-                "flat no-caps dense"
-            ).classes("mf-tab" + (" mf-tab--on" if on else "")) as b:
-                ui.label("Found in Trash")
-                ui.html(f'<span class="mf-count">{int(found)}</span>')
-            b.tooltip("Receipts and payments found in your provider's Trash: review them")
-        if agents_changed:  # only when an agent took mail out of New in the last 7 days
-            on = current == "agents"
-            with ui.button(on_click=lambda: ui.navigate.to(url(filter="agents", tag=""))).props(
-                "flat no-caps dense" + (' aria-selected="true"' if on else "")
-            ).classes("mf-tab" + (" mf-tab--on" if on else "")) as b:
-                ui.label("Changed by agents")
-                ui.html(f'<span class="mf-count">{int(agents_changed)}</span>')
-            b.tooltip("Mail an agent moved out of New in the last 7 days, wherever it is now")
-        if current == "now":  # already sorted by need: one quiet button leads to the rest
-            _more_filters(tag_totals, legacy_tags, url)
-    counts = needs_counts or {}
-    if current == "now":
-        for note in cap_notes or ():
-            ui.label(note).classes("mf-capnote")
-        return
-    with ui.row().classes("w-full items-center mf-tabs").props('data-needs-bar="1"'):
-        ui.label("Needs").classes("mf-legend").style("flex-shrink: 0")
-        for key in N.NEEDS:
-            on = current_needs == key
-            with ui.button(
-                on_click=lambda k=key, o=on: ui.navigate.to(url(needs="" if o else k, ready="", tag=""))
-            ).props("flat no-caps dense" + (' aria-selected="true"' if on else "")).classes(
-                "mf-tab" + (" mf-tab--on" if on else "")
-            ).props(f'data-needs="{key}"') as b:
-                ui.label(N.LABELS[key])
-                ui.html(f'<span class="mf-count">{int(counts.get(key, 0))}</span>')
-            b.tooltip(N.HINTS[key])
-        with ui.button(
-            on_click=lambda o=current_ready: ui.navigate.to(url(ready="" if o else "1", needs="", tag=""))
-        ).props("flat no-caps dense" + (' aria-selected="true"' if current_ready else "")).classes(
-            "mf-tab" + (" mf-tab--on" if current_ready else "")
-        ).props('data-needs="ready"') as b:
-            ui.label("Draft ready")
-            ui.html(f'<span class="mf-count">{int(counts.get("ready", 0))}</span>')
-        b.tooltip("Mail with a reply already drafted for you; open it to edit and send")
-        _more_filters(tag_totals, legacy_tags, url)
+    """One row: the views (Today, New, Later, Done) as tabs, then one Filter button that
+    holds everything that narrows the list. What is narrowed now stands beside the tabs
+    as a chip with a cross, so a short list never looks like an empty inbox.
+    ``mailboxes`` draws the mailbox picker inside Filter (a phone has no room beside it)."""
+    chips = active_filters(current, current_tag, current_needs, current_ready, legacy_tags, url)
+    with ui.row().classes("items-center mf-viewbar"):
+        with ui.row().classes("items-center mf-tabs").props('role="group" aria-label="Views"'):
+            for key, label, hint in STATE_TABS:
+                _tab(label, state_counts.get(key), current == key and not current_tag,
+                     url(filter=key, tag="", needs="", ready=""), hint)
+            if found:
+                _tab("Found in Trash", found, current == "found", url(filter="found", tag=""),
+                     "Receipts and payments found in your provider's Trash: review them")
+            if agents_changed:  # only when an agent took mail out of New in the last 7 days
+                _tab("Changed by agents", agents_changed, current == "agents", url(filter="agents", tag=""),
+                     "Mail an agent moved out of New in the last 7 days, wherever it is now")
+        _filter_button(tag_totals, legacy_tags, url, needs_counts or {}, current, current_tag,
+                       current_needs, current_ready, len(chips), mailboxes)
+    if chips:
+        with ui.row().classes("w-full items-center mf-active").props('data-active-filters="1"'):
+            ui.label("Showing only").classes("mf-legend")
+            for label, target in chips:
+                with ui.button(on_click=lambda t=target: ui.navigate.to(t)).props(
+                        "flat no-caps dense").classes("mf-tab mf-tab--on") as chip:
+                    # a value, never inside a props string: a tag's name can come from a mail
+                    chip._props["aria-label"] = f"Remove the filter {label}"
+                    ui.label(label)
+                    ui.icon("close", size="15px").style("margin-left: 6px")
     for note in cap_notes or ():
         ui.label(note).classes("mf-capnote")
-    if current in {"new", "later", "done"}:
-        ui.label(LEGEND).classes("mf-legend mf-wide-only")
+
+
+def active_filters(current: str, tag: str, needs: str, ready: bool, legacy_tags: dict[str, str] | None,
+                   url: Callable[..., str]) -> list[tuple[str, str]]:
+    """``(words, address without it)`` for every filter that narrows the list now."""
+    out: list[tuple[str, str]] = []
+    if needs in N.LABELS:
+        out.append((f"Needs: {N.LABELS[needs]}", url(needs="")))
+    if ready:
+        out.append(("Draft ready", url(ready="")))
+    if tag:
+        key = tag.removeprefix(TAG_PREFIX)
+        words = (TAGS[key].label if tag.startswith(TAG_PREFIX) and key in TAGS
+                 else (legacy_tags or {}).get(tag) or tag.split(":", 1)[-1].replace("_", " ").capitalize())
+        out.append((f"Tag: {words}", url(tag="", filter="now")))
+    elif current in dict(MORE_VIEWS):
+        out.append((dict(MORE_VIEWS)[current], url(filter="now")))
+    else:
+        out += [(label, url(filter="now")) for key, label, _h in PLACES if key == current]
+    return out
+
+
+def _filter_button(tag_totals: dict[str, int], legacy_tags: dict[str, str] | None, url: Callable[..., str],
+                   needs_counts: dict[str, int], current: str, tag: str, needs: str, ready: bool,
+                   active: int, mailboxes: Callable[[], None] | None) -> None:
+    with ui.button("Filter", icon="tune").props(
+            'flat no-caps dense aria-haspopup="true" data-filter="1"').classes(
+            "mf-tab mf-filter" + (" mf-tab--on" if active else "")):
+        with ui.menu().props('max-width="min(440px, 96vw)" max-height="78vh"').classes("mf-panel"):
+            with ui.column().classes("mf-panel__body"):
+                if mailboxes is not None:
+                    with ui.column().classes("w-full mf-panel__group mf-phone-block"):
+                        ui.label("Mailbox").classes("mf-panel__title")
+                        mailboxes()
+                with ui.column().classes("w-full mf-panel__group"):
+                    ui.label("What it needs").classes("mf-panel__title")
+                    with ui.row().classes("mf-panel__chips").props('data-needs-bar="1"'):
+                        for key in N.NEEDS:
+                            on = needs == key
+                            _tab(N.LABELS[key], int(needs_counts.get(key, 0)), on,
+                                 url(needs="" if on else key, ready="", tag=""), N.HINTS[key],
+                                 mark=("data-needs", key))
+                        _tab("Draft ready", int(needs_counts.get("ready", 0)), ready,
+                             url(ready="" if ready else "1", needs="", tag=""),
+                             "Mail with a reply already drafted for you; open it to edit and send",
+                             mark=("data-needs", "ready"))
+                with ui.column().classes("w-full mf-panel__group"):
+                    ui.label("Tag").classes("mf-panel__title")
+                    with ui.row().classes("mf-panel__chips"):
+                        for key in [*MAIN_TAGS, *(k for k in TAGS if k not in MAIN_TAGS)]:
+                            _tab(TAGS[key].label, int(tag_totals.get(key, 0)), tag == TAG_PREFIX + key,
+                                 url(tag=TAG_PREFIX + key, filter="all", needs="", ready=""), "",
+                                 mark=("data-tag", key))
+                        for key, label in (legacy_tags or {}).items():
+                            _tab(label, None, tag == key, url(tag=key, filter="all"), "",
+                                 mark=("data-tag", key))
+                with ui.column().classes("w-full mf-panel__group"):
+                    ui.label("Other views").classes("mf-panel__title")
+                    with ui.row().classes("mf-panel__chips"):
+                        for key, label in MORE_VIEWS:
+                            _tab(label, None, current == key and not tag, url(filter=key, tag=""), "",
+                                 mark=("data-view", key))
+                        for key, label, hint in PLACES:
+                            _tab(label, None, current == key and not tag, url(filter=key, tag=""), hint,
+                                 mark=("data-view", key))
 
 
 def sync_banner() -> None:
@@ -340,7 +408,8 @@ def sync_banner() -> None:
                     ui.label(f"{', '.join(a.account for a in accts)}: {p.what}, {last}. {p.next}").classes(
                         "col").style("min-width: 200px; font-size: 13px")
                     if p.credential:
-                        ui.button("Open Keys", on_click=lambda: ui.navigate.to("/settings/keys")).props(
+                        ui.button("Change the password", on_click=lambda xs=accts: ui.navigate.to(
+                            "/settings/mailboxes" + (f"#{password_row_id(xs[0].account)}" if len(xs) == 1 else ""))).props(
                             "outline no-caps dense").classes("mf-act")
                     ui.button("Try now", on_click=lambda xs=accts: [registry.request_refresh(a.account) for a in xs]
                               ).props("outline no-caps dense").classes("mf-act")
@@ -350,27 +419,6 @@ def sync_banner() -> None:
 
     _band()
     ui.timer(3.0, lambda: _band.refresh() if _key() != shown["key"] else None)
-
-
-def _more_filters(tag_totals: dict[str, int], legacy_tags: dict[str, str] | None,
-                  url: Callable[..., str]) -> None:
-    with ui.button("More filters", icon="expand_more").props("flat no-caps dense").classes("mf-tab"):
-        with ui.menu():
-            for key in MAIN_TAGS:
-                n = int(tag_totals.get(key, 0))
-                ui.menu_item(f"{TAGS[key].label} ({n})", on_click=lambda k=key: ui.navigate.to(
-                    url(tag=TAG_PREFIX + k, filter="all", needs="", ready="")))
-            for key, tag in TAGS.items():
-                if key in MAIN_TAGS:
-                    continue
-                n = int(tag_totals.get(key, 0))
-                ui.menu_item(f"{tag.label} ({n})", on_click=lambda k=key: ui.navigate.to(
-                    url(tag=TAG_PREFIX + k, filter="all", needs="", ready="")))
-            ui.separator()
-            for key, label in (legacy_tags or {}).items():
-                ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(tag=k, filter="all")))
-            for key, label in MORE_VIEWS:
-                ui.menu_item(label, on_click=lambda k=key: ui.navigate.to(url(filter=k, tag="")))
 
 
 # --------------------------------------------------------------------------- #
@@ -405,21 +453,77 @@ def row_actions_for(row: Any, tags: list[dict[str, Any]], view: str, picks: list
     return out
 
 
-def action_button(action: str, on_click: Callable[[], Any], *, quiet: bool = False) -> Any:
+def action_button(action: str, on_click: Callable[[], Any], *, quiet: bool = False, lead: bool = True) -> Any:
     """``quiet``: a plain word on a list row. Else a tonal button with its icon; only Done
-    is filled, so one action leads."""
+    is filled, so one action leads (``lead=False``: another button on the page does)."""
     label, icon, hint = A.ACTIONS[action]
     if quiet:
         b = ui.button(label, on_click=on_click).props(f"flat no-caps dense color=none data-act={action}")
     else:
         # No Quasar colour on the outline ones: its text classes are !important inside a cascade
         # layer, which no app rule can override, and its "negative" is a fill tone (pale on Paper).
-        style = "unelevated color=primary" if action == "done" else "outline color=none"
+        style = "unelevated color=primary" if action == "done" and lead else "outline color=none"
         b = ui.button(label, icon=icon, on_click=on_click).props(
             f"{style} no-caps dense data-act={action}")
     b.classes("mf-act")
     b.tooltip(hint)
     return b
+
+
+#: The key that does the same, shown at the end of a menu entry.
+ACTION_KEYS = {"done": "e", "later": "l", "archive": "s", "spam": "!", "delete": "#", "new": "n", "reply": "a",
+               "remind": "b"}
+
+
+def menu_entry(label: str, icon: str, on_click: Callable[[], Any], *, act: str = "", hint: str = "",
+               danger: bool = False, disabled: bool = False, testid: str = "", classes: str = "") -> Any:
+    """One line of a More menu: icon, words, and the key that does the same."""
+    item = ui.menu_item(on_click=on_click).classes(
+        f"mf-entry {classes}" + (" mf-entry--danger" if danger else ""))
+    if act:
+        item.props(f"data-act={act}")
+    if testid:
+        item.props(f"data-testid={testid}")
+    if disabled:
+        item.props("disable")
+    item._props["aria-label"] = label
+    with item:
+        ui.icon(icon, size="20px")
+        with ui.column().classes("mf-entry__text"):
+            ui.label(label)
+            if hint:
+                ui.label(hint).classes("mf-legend")
+        if act in ACTION_KEYS:
+            ui.html(f'<kbd class="mf-key">{escape(ACTION_KEYS[act])}</kbd>').classes("mf-wide-only")
+    return item
+
+
+def action_entry(action: str, on_click: Callable[[], Any]) -> Any:
+    label, icon, hint = A.ACTIONS[action]
+    return menu_entry(label, icon, on_click, act=action, danger=action in {"spam", "delete", "leave"})
+
+
+def row_more(rest: list[str], on_action: Callable[[str], Any], on_remind: Callable[[], Any] | None) -> Any:
+    """The More button on a row. Its menu is drawn when it is opened: a list of 300 mails
+    must not carry 300 menus."""
+    button = ui.button(icon="more_vert").props(
+        'flat no-caps dense color=none aria-label="More" aria-haspopup="true" data-act=more').classes(
+        "mf-act mf-more")
+    button.tooltip("More")
+
+    def _open() -> None:
+        with button:
+            menu = ui.menu().props("no-parent-event").classes("mf-menu")
+            with menu:
+                for act in rest:
+                    action_entry(act, lambda a=act: on_action(a))
+                if on_remind is not None:
+                    menu_entry("Until…", "event", on_remind, act="remind")
+        menu.on("hide", lambda: None if menu.is_deleted else menu.delete())
+        menu.open()
+
+    button.on_click(_open)
+    return button
 
 
 def mail_row(
@@ -445,6 +549,8 @@ def mail_row(
     on_open: Callable[[int], Any] | None = None,
     why: Any = None,
     remind_text: str = "",
+    more: list[str] | None = None,
+    on_remind: Callable[[int], Any] | None = None,
 ) -> tuple[Any, Any, Any]:
     """One message row. Returns ``(row element, checkbox, dot)``.
 
@@ -455,7 +561,8 @@ def mail_row(
 
     ``on_open(id)`` opens the mail in place (else the row is a page load); ``why`` is
     the Today view's reason (:class:`mailforge.triage.today.Need`); ``remind_text``
-    says when a mail put away comes back."""
+    says when a mail put away comes back. ``actions`` show on the row under a mouse; a
+    phone shows the first one and More, whose menu holds ``more``."""
     mid = int(_v(row, "id"))
     is_new = _v(row, "triage_state") == "new"
     with ui.element("div").classes("bb-row w-full" + (" bb-row--selected" if selected else "")).on(
@@ -502,7 +609,7 @@ def mail_row(
                             ui.label(text).classes("mf-preview")
                 elif line:
                     ui.label(line).classes("mf-line").props('data-row-line="1"')
-                with ui.row().classes("items-center").style("gap: 4px; flex-wrap: wrap"):
+                with ui.row().classes("items-center mf-rowchips").style("gap: 4px; flex-wrap: wrap"):
                     if place:
                         ui.html(f'<span class="mf-chip mf-chip--place" data-place="{escape(place)}" '
                                 f'title="Where this mail is now">{escape(place)}</span>')
@@ -539,8 +646,14 @@ def mail_row(
                     with ui.row().classes("mf-actions").on(
                         "click", js_handler="event => event.stopPropagation()"
                     ):
+                        lead = "done" if "done" in actions else actions[0]
                         for act in actions:
-                            action_button(act, lambda a=act: on_action(a, mid), quiet=True)
+                            b = action_button(act, lambda a=act: on_action(a, mid), quiet=True)
+                            if act == lead:
+                                b.classes("mf-lead")
+                        if more:
+                            row_more([a for a in more if a != lead], lambda a: on_action(a, mid),
+                                     (lambda: on_remind(mid)) if on_remind is not None else None)
     return el, box, dot
 
 
@@ -682,14 +795,14 @@ def message_body(
         on_links_revealed()
         _view.refresh()
 
-    with ui.card().classes("w-full bb-card bb-reader-card").style("padding: 12px; gap: 8px"):
+    with ui.column().classes("w-full bb-reader-card mf-text"):
         if raw:
-            with ui.row().classes("w-full items-center").style("gap: 6px"):
+            with ui.row().classes("w-full items-center justify-end mf-text__mode"):
                 ui.toggle({"formatted": "Formatted", "text": "Text"}, value=state["mode"],
-                          on_change=lambda e: _mode(str(e.value))).props("dense no-caps")
+                          on_change=lambda e: _mode(str(e.value))).props("dense no-caps").tooltip(
+                    "Formatted shows the sender's layout in a locked frame. Text shows the words only.")
         _view()
         ui.label(
-            "Formatted shows the sender's layout in a locked frame: no scripts, no forms, "
-            "remote images only if you allow them. Text shows the words only."
+            "Locked frame: no scripts, no forms, remote images only if you allow them."
             if raw else "Text only: scripts, remote images and active content are never loaded."
         ).classes("mf-legend")

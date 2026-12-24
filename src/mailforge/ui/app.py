@@ -665,7 +665,7 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         if not _gate(token):
             _denied()
             return
-        with theme.shell("spam", "Spam & held", bridge, store, max_width=1180):
+        with theme.shell("spam", "Spam and held", bridge, store, max_width=1180):
             spam_page.render(store, settings, account=account)
 
     @ui.page("/compose")
@@ -709,7 +709,10 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         _settings_page(None, "", "", token, request)
 
     @ui.page("/settings/{section}")
-    def _settings_section(section: str, request: Request, token: str | None = None) -> None:
+    def _settings_section(section: str, request: Request, token: str | None = None) -> Any:
+        moved = settings_page.redirect_target(request.url.path, request.url.query)
+        if moved is not None:  # a section that is now part of another one
+            return RedirectResponse(moved, status_code=307)
         _settings_page(section, "", "", token, request)
 
     @ui.page("/settings/{section}/{sub}")

@@ -97,26 +97,24 @@ def render(store: object, settings: object, bridge: object | None) -> None:
     if _view["site"] not in sites:
         _view["site"] = next(iter(sites))
 
-    with ui.card().classes("bb-card w-full").style("padding: 14px"):
-        with ui.row().classes("items-center no-wrap").style("gap: 10px"):
-            ui.icon("shield", size="22px").style("color: var(--text-link)")
+    with ui.card().classes("bb-card w-full").style("padding: 16px; gap: 10px"):
+        with ui.row().classes("items-start no-wrap").style("gap: 12px"):
+            ui.icon("shield", size="22px").style("color: var(--text-link); flex-shrink: 0")
             with ui.column().style("gap: 2px"):
-                ui.label("Site-isolated AI knowledge").style("font-weight: 800")
-                ui.label(
-                    "Documents are retrieved only for their selected site. Email content never "
-                    "changes that boundary."
-                ).style("font-size: 12px; color: var(--text-secondary)")
+                ui.label("Each site keeps its own documents").classes("mf-h")
+                theme.note("The AI looks something up only among the documents of the site a mail belongs to. "
+                           "Nothing in a mail can change that.")
         if not getattr(store, "vec_enabled", False):
             ui.label(
-                "Semantic reference search is unavailable because sqlite-vec is not loaded. "
-                "Uploads remain local and can be reindexed after the RAG component is installed."
-            ).style("font-size: 12px; color: var(--warning-text); margin-top: 8px")
+                "Search by meaning is off: the sqlite-vec part is not installed. Uploads stay on this "
+                "computer and can be indexed again once it is."
+            ).style("font-size: 13px; color: var(--warning-text)")
 
     async def _refresh_handbooks() -> None:
         from ...knowledge.sync import refresh_managed_knowledge
 
         ui.notify(
-            "Refreshing canonical site text and bot knowledge…", type="info"
+            "Refreshing the site handbooks…", type="info"
         )
         client = ui.context.client  # the page may be gone when the refresh finishes
         try:
@@ -129,7 +127,7 @@ def render(store: object, settings: object, bridge: object | None) -> None:
             )
             presend.safe_notify(
                 client,
-                f"Bot handbooks refreshed ({indexed} document(s) newly indexed).",
+                f"Handbooks refreshed ({indexed} document(s) newly indexed).",
                 type="positive",
             )
             presend.safe_ui(client, _documents.refresh)
@@ -139,20 +137,18 @@ def render(store: object, settings: object, bridge: object | None) -> None:
                 client, f"Handbook refresh failed: {e}", type="negative", timeout=10000
             )
 
-    with ui.card().classes("bb-card w-full").style("padding: 14px"):
-        with ui.row().classes("w-full items-center bb-toolbar"):
-            with ui.column().classes("col").style("gap: 2px"):
-                ui.label("Response-bot site handbooks").style("font-weight: 800")
-                ui.label(
-                    "Generated from each local canonical site, shared with the agents you "
-                    "allow to read it, and indexed into the matching site library."
-                ).style("font-size: 12px; color: var(--text-secondary)")
+    with ui.card().classes("bb-card w-full").style("padding: 16px; gap: 10px"):
+        with ui.element("div").classes("mf-bar"):
+            with ui.column().style("gap: 2px; flex: 1 1 280px; min-width: 0"):
+                ui.label("Site handbooks").classes("mf-h")
+                theme.note("Made from the site's own files on this computer. The AI and the agents you allow "
+                           "read them when they write for that site.")
             ui.button(
                 "Refresh handbooks",
                 icon="sync",
                 on_click=_refresh_handbooks,
             ).props("outline no-caps color=primary")
-        with ui.row().classes("w-full bb-toolbar"):
+        with ui.row().classes("w-full items-center").style("gap: 4px; margin-left: -8px"):
             # Not every configured site necessarily has a managed handbook generator;
             # /knowledge/<site> itself reports "Unknown/could not be generated" for
             # any that don't, so it's safe to link out for every configured site.
@@ -163,7 +159,7 @@ def render(store: object, settings: object, bridge: object | None) -> None:
                     on_click=lambda _e, s=site_id: ui.navigate.to(f"/settings/drafting/knowledge/{s}"),
                 ).props("flat no-caps")
                 ui.button(
-                    f"{site_label} full site text",
+                    f"Read {site_label} full site text",
                     icon="article",
                     on_click=lambda _e, s=site_id: ui.navigate.to(f"/settings/drafting/knowledge/{s}?full=true"),
                 ).props("flat no-caps")
@@ -179,7 +175,7 @@ def render(store: object, settings: object, bridge: object | None) -> None:
     ui.select(
         sites,
         value=_view["site"],
-        label="Reference library",
+        label="Documents of",
         on_change=_change_site,
     ).props("outlined dense").classes("w-64")
 
@@ -193,11 +189,8 @@ def render(store: object, settings: object, bridge: object | None) -> None:
             rows = []
 
         if not rows:
-            with ui.column().classes("w-full items-center q-pa-lg").style("gap: 6px"):
-                ui.icon("library_books", size="38px").style("color: var(--text-tertiary)")
-                ui.label(f"No {sites.get(site_id, site_id)} reference documents yet.").style(
-                    "color: var(--text-secondary)"
-                )
+            theme.empty("library_books", f"No {sites.get(site_id, site_id)} reference documents yet",
+                        "Upload price lists, policies or answers the AI should know.")
             return
 
         async def _reindex(document_id: int) -> None:
@@ -250,15 +243,15 @@ def render(store: object, settings: object, bridge: object | None) -> None:
                                 f"{_size_label(_value(row, 'size_bytes', 0))} · "
                                 f"{int(_value(row, 'chunk_count', 0) or 0)} chunk(s) · "
                                 f"{str(_value(row, 'updated_at', '') or '')[:19].replace('T', ' ')}"
-                            ).style("font-size: 11.5px; color: var(--text-tertiary)")
+                            ).style("font-size: 12.5px; color: var(--text-tertiary)")
                             error = str(_value(row, "error_text", "") or "")
                             if error:
                                 ui.label(error).style(
-                                    "font-size: 11.5px; color: var(--danger-text); overflow-wrap: anywhere"
+                                    "font-size: 12.5px; color: var(--danger-text); overflow-wrap: anywhere"
                                 )
-                        theme.badge(status, _status_kind(status))
+                        theme.badge(status.capitalize(), _status_kind(status))
                         if managed:
-                            theme.badge("MANAGED", "accent")
+                            theme.badge("Managed", "accent")
                         reindex_btn = ui.button(
                             icon="refresh",
                             on_click=lambda _e, i=document_id: _reindex(i),
@@ -315,11 +308,9 @@ def render(store: object, settings: object, bridge: object | None) -> None:
             log.exception("reference upload failed")
             presend.safe_notify(client, f"Upload failed: {ex}", type="negative", timeout=8000)
 
-    with ui.card().classes("bb-card w-full").style("padding: 14px; gap: 8px"):
-        ui.label("Upload a reference document").style("font-weight: 800")
-        ui.label(
-            "The selected site is permanently attached to the document and enforced during retrieval."
-        ).style("font-size: 12px; color: var(--text-secondary)")
+    with ui.card().classes("bb-card w-full").style("padding: 16px; gap: 8px"):
+        ui.label("Upload a document").classes("mf-h")
+        theme.note("It belongs to the site chosen above for good.")
         ui.upload(
             label="Choose TXT, Markdown, PDF, or DOCX",
             auto_upload=True,

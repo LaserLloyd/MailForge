@@ -60,28 +60,31 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   search over sender/subject/recipient/category, category and injection-risk
   badges, and red flags on external or first-time recipients. Updates push live
   over the WebSocket as mail arrives.
-- **Draft detail** — chat-style review: the original email as an inbound bubble
-  (links inert `[link_N]` symbols), thread provenance and guardrail flags as
-  expansions, the editable draft as an outbound bubble, and the Approve /
-  Edit-and-re-guardrail / Reject bar. Send opens a pre-send check popup: hard
+- **Your reply** — under the mail it answers: To and From with what is known about the
+  address, Write and Preview, the text, and *Checks on this text* (first when a check
+  found something, last when all are clear). Its last line is Redraft, Discard draft,
+  Save draft and Send…. Send opens a pre-send check popup: hard
   failures (empty body, placeholders, an invalid or blocked recipient) hide Send;
   warnings, including an address you have never written to, need an explicit
   "I've read these warnings" tick.
-- **Mail + Compose** — a normal mail view with triage tabs, account filtering, a
-  reading pane with Formatted (sandboxed) / Text toggle, multi-select bulk
-  Later / Done / Save / Spam / Delete / Restore (Save moves mail to the **Saved** box,
-  never auto-deleted; Delete is reversible until its retention period is up — see
-  **Spam** below), an attachments card (download-only, never read by any AI),
-  click-to-copy addresses, *Show links*, a machine translation under non-English
-  mail (plain text, display only), replies, persistent manual drafts, the
-  pre-send check popup, and sent history. Read/unread syncs with the mail server.
-  Replies always go out through the mailbox that received the original, with
-  that mailbox's signature.
-- **Spam** — everything the screener held back from the AI, in three boxes
+- **An open mail** — Reply, AI draft, Done, Until and a More menu (Reply all, Forward,
+  a template, Translate, Save, Spam, Delete, Flag for review), then one quiet line with what the
+  mail needs and its tags. On a phone the buttons are a bar at the bottom that never
+  covers the text. Formatted (sandboxed) or Text, an attachments card (download-only,
+  never read by any AI), click-to-copy addresses, *Show links*, and a machine
+  translation under non-English mail (plain text, display only).
+- **The list** — Today, New, Later and Done in one row. **Filter** holds the rest:
+  mailbox, tag, what a mail needs, changed by agents, Trash. A tick starts bulk Later /
+  Done / Save / Spam / Delete / Restore, and every action has Undo. Save moves mail to
+  **Saved**, never auto-deleted; Delete is reversible until its retention period is up
+  (see **Spam and held** below). Press `?` for the keys.
+- **New mail** — a mail of your own, kept as a draft until you press Send. Replies always
+  go out through the mailbox that received the original, with that mailbox's signature.
+- **Spam and held** — everything the screener held back from the AI, in three boxes
   ordered by how likely a message is to be a scam (*Potential spam* → *Likely
   scam or phishing* → *Confirmed spam*), plus the **Scheduled for deletion**
-  queue with a countdown per message. Select-all, shift-click ranges, an inline
-  preview on row click, and bulk *Mark as spam & learn* / *Not spam* / *Delete*.
+  queue with a countdown per message. Shift-click ticks a range, a click on a row opens
+  a preview, and the first tick shows *Mark as spam & learn* / *Not spam* / *Delete*.
   A delete here skips the holding period and, unless `server_delete_mode` is
   `off`, removes the provider's copy too; if the mail server refuses or cannot
   be reached, the page says so and the next sweep retries.
@@ -93,9 +96,9 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   forwards). A `[[category_rules]]` table replaces the default list. Security and
   account notices (new keys, tokens, sign-ins) are never filed; they stay
   visible for review.
-- **Outbox** — every outgoing message in one list: drafts an agent staged for
+- **Sent** — every outgoing message in one list: drafts an agent staged for
   approval and mail that was actually transmitted. Each row carries exactly one
-  status (*not sent — awaiting approval*, *expired*, *sent*, *failed*, or an
+  status (*not sent, awaiting approval*, *expired*, *sent*, *failed*, or an
   explicit "result unknown"); none of the uncertain states ever reads as sent.
   The page has no send control of its own.
 - **AI response workshop** — a right-side chat drawer: ask for a first response,
@@ -109,14 +112,14 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   `{{today}}`, `{{question}}`, `{{next_step}}`). A fresh database is seeded with
   a handful of neutral examples per site; edit or delete them freely — existing
   databases are never re-seeded.
-- **Settings** — listener coverage per site (a site with no mailbox is flagged),
-  security posture, mailbox management with per-mailbox signatures, the **AI
-  model** (the local server, or a hosted OpenAI-compatible provider with the local
-  server as fallback; *Test connection*) and **Translation**. Credentials and the
-  API key stay in the keyring and are never displayed.
-- **Activity** — the chained-hash audit log, verified live on page load, plus
-  the agent-notes log.
-- **Models** — LLM server health and served models, with recovery guidance.
+- **Settings** — nine sections with a search (`/`): Mailboxes, AI, Writing replies,
+  Inbox, Agents, Privacy and safety, Passwords and keys, Appearance, About. Switches and
+  menus save at once and say so. A mail server is tested and saved as one group. A value
+  that is refused stays in its field with the reason under it. Credentials and API keys
+  stay in the keyring and are never displayed.
+- **Activity log** (Privacy and safety) — the last 7 days of changes with Undo, and the
+  chained-hash audit log, verified live on page load.
+- **Models** (AI) — whether the model server answers and which models it serves.
 
 ## Learning from your edits
 
@@ -139,7 +142,7 @@ first), and your last two replies to that person, go into the next draft prompt.
   platform calls are counted, a model server of your own is not, and 0 means never ask a model.
   Agents with `draft_reply` or `draft_new` can read the notes that apply to one recipient
   (`GET /api/v1/style`, see `docs/api.md`).
-- **Visible and yours.** Settings > Drafting > *What drafting has learned* lists every note
+- **Visible and yours.** Settings > Writing replies > *What drafting has learned* lists every note
   with how many edits it came from; each can be changed, pinned, turned off or deleted (a
   deleted note does not come back), an edit can be excluded, and *Forget everything* removes
   all notes and stored edits. The editor shows "Using N notes for this recipient".

@@ -1,4 +1,4 @@
-"""Settings > Drafting: how replies are written, the templates and the knowledge they draw on."""
+"""Settings > Writing replies: how replies are written, the templates and the knowledge they draw on."""
 
 from __future__ import annotations
 
@@ -16,26 +16,27 @@ from ._ctx import Ctx
 
 log = logging.getLogger(__name__)
 
-TITLE = "Drafting"
+TITLE = "Writing replies"
 ICON = "edit_note"
+HINT = "Tone, signature, templates, knowledge"
 INTRO = "How MailForge words a draft, and the templates and reference material it can use."
 
 
 def render(ctx: Ctx) -> None:
     settings = ctx.settings
     style = getattr(settings, "style", None)
-    with kit.section("Style", "Applies to every draft. You always read and approve a draft before "
+
+    def setter(attr: str, cast=lambda v: v):
+        def _set(v: Any) -> None:
+            old = getattr(style, attr)
+            kit.persist(settings, lambda: setattr(style, attr, cast(v)), lambda: setattr(style, attr, old))
+        return _set
+
+    with kit.section("Tone and signature", "Applies to every draft. You always read and approve a draft before "
                               "anything is sent.", id="drafting-style"):
         if style is None:
             kit.empty("No style settings")
         else:
-            def setter(attr: str, cast=lambda v: v):
-                def _set(v: Any) -> None:
-                    old = getattr(style, attr)
-                    kit.persist(settings, lambda: setattr(style, attr, cast(v)),
-                                lambda: setattr(style, attr, old))
-                return _set
-
             with kit.card():
                 kit.text_row("Tone", "For example professional, warm or brief.", id="drafting-tone",
                              value=str(getattr(style, "tone", "professional") or "professional"),
@@ -43,27 +44,29 @@ def render(ctx: Ctx) -> None:
                 kit.textarea_row("Shared signature", "Used by every mailbox that has no signature of its own.",
                                  id="drafting-signature", value=str(getattr(style, "signature", "") or ""),
                                  on_save=setter("signature", str))
-            with kit.more("adv", "Advanced: style and context files",
-                          "Documents the drafting model reads before it writes."):
-                with kit.card():
-                    kit.text_row("Style-guide files", "Paths, separated by commas.", id="drafting-style-paths",
-                                 value=kit.csv_text(getattr(style, "style_guide_paths", [])),
-                                 on_save=setter("style_guide_paths", kit.parse_csv))
-                    kit.text_row("Context files", "Paths, separated by commas.", id="drafting-context-paths",
-                                 value=kit.csv_text(getattr(style, "context_doc_paths", [])),
-                                 on_save=setter("context_doc_paths", kit.parse_csv))
-
     _learned(ctx)
 
     with kit.section("Templates and knowledge", "Reusable replies, and the documents a draft can quote.",
                      id="drafting-library"):
         with kit.card():
-            with kit.row("Response templates", "Saved replies you can start a draft from.",
+            with kit.row("Templates", "Saved replies you can start a draft from.",
                          id="drafting-templates"):
-                ui.link("Open templates", "/settings/drafting/templates").classes("btn-secondary")
+                kit.link_button("Open templates", "/settings/drafting/templates")
             with kit.row("Knowledge", "Reference documents and each site's handbook.",
                          id="drafting-knowledge"):
-                ui.link("Open knowledge", "/settings/drafting/knowledge").classes("btn-secondary")
+                kit.link_button("Open knowledge", "/settings/drafting/knowledge")
+
+    if style is not None:
+        with kit.more("adv", "Advanced", "Style-guide files, context files", id="drafting-advanced"):
+            with kit.card():
+                kit.text_row("Style-guide files", "Files on this computer the AI reads before it writes. Paths, "
+                             "separated by commas.", id="drafting-style-paths",
+                             value=kit.csv_text(getattr(style, "style_guide_paths", [])),
+                             on_save=setter("style_guide_paths", kit.parse_csv))
+                kit.text_row("Context files", "Background the AI may use. Paths, separated by commas.",
+                             id="drafting-context-paths",
+                             value=kit.csv_text(getattr(style, "context_doc_paths", [])),
+                             on_save=setter("context_doc_paths", kit.parse_csv))
 
 
 def sub(ctx: Ctx, name: str, arg: str, query: dict[str, str]) -> bool:
@@ -122,18 +125,18 @@ def _where(row: Any) -> str:
 
 def _learned(ctx: Ctx) -> None:
     store, settings = ctx.store, ctx.settings
-    with kit.section("What drafting has learned",
-                     "Notes about how you word replies, worked out from the replies you change before sending: "
-                     "by rules on this computer, and, when an AI model is set up, also by the model "
-                     "(those say Model-made, and only short pieces of what you changed, never a whole mail, are "
-                     "sent to it). They go into the next draft. You can turn off, change or delete any of them.", id="drafting-learned"):
+    with kit.section("Learned notes",
+                     "How you word replies, noted from what you change before sending, and used in the next draft. "
+                     "Rules on this computer write the notes. When an AI model is set up it writes some too, marked "
+                     "Model-made; it is sent only short pieces of what you changed, never a whole mail.",
+                     id="drafting-learned"):
         on = dnotes.learning_enabled(settings)
         if not on:
             kit.band("warn", "Learning is off: nothing is being noted and the notes below are not used.",
                      id="drafting-learned-off")
             with kit.card():
                 with kit.row("Turn learning on", "It is one switch, in the AI settings.", id="drafting-learned-link"):
-                    ui.link("Open AI settings", "/settings/ai#ai-learning").classes("btn-secondary")
+                    kit.link_button("Open AI settings", "/settings/ai#ai-learning")
 
         @ui.refreshable
         def listing() -> None:
@@ -194,17 +197,33 @@ def _note_row(ctx: Ctx, r: Any, refresh: Any) -> None:
         bits.append("pinned")
     badges = (("info", "Model-made"),) if r["source"] == "model" else ()
     badges += () if int(r["enabled"]) else (("idle", "Off"),)
-    with kit.row(str(r["text"]), " · ".join(bits), id=f"note-{nid}", badges=badges, block=True):
-        with kit.actions():
-            pair_ids = [int(i) for i in json.loads(r["pair_ids"] or "[]")]
+    name = str(r["text"])
+    with kit.row(name, " · ".join(bits), id=f"note-{nid}", badges=badges):
+        pair_ids = [int(i) for i in json.loads(r["pair_ids"] or "[]")]
+        kit.button("Edit", "secondary", on_click=lambda: _edit_dialog(ctx, nid, refresh))
+        with kit.menu_button(f"More for the note {name}"):
             if pair_ids:
-                kit.button("Edits", "secondary", on_click=lambda: _edits_dialog(ctx, pair_ids, refresh))
-            kit.button("Edit", "secondary", on_click=lambda: _edit_dialog(ctx, nid, refresh))
-            kit.button("Unpin" if int(r["pinned"]) else "Pin", "secondary",
-                       on_click=lambda: (store.style_note_set_flag(nid, "pinned", not int(r["pinned"])), refresh()))
-            kit.button("Turn on" if not int(r["enabled"]) else "Turn off", "secondary",
-                       on_click=lambda: (store.style_note_set_flag(nid, "enabled", not int(r["enabled"])), refresh()))
-            kit.button("Delete", "danger", on_click=lambda: (store.style_note_delete(nid), refresh()))
+                kit.menu_item("See the edits behind it", lambda: _edits_dialog(ctx, pair_ids, refresh))
+            kit.menu_item("Unpin" if int(r["pinned"]) else "Pin",
+                          lambda: (store.style_note_set_flag(nid, "pinned", not int(r["pinned"])), refresh()))
+            kit.menu_item("Turn on" if not int(r["enabled"]) else "Turn off",
+                          lambda: (store.style_note_set_flag(nid, "enabled", not int(r["enabled"])), refresh()))
+            kit.menu_item("Delete", lambda: _delete_note(ctx, nid, refresh), danger=True)
+
+
+def _delete_note(ctx: Ctx, nid: int, refresh: Any) -> None:
+    """Delete at once, with Undo: the note comes back exactly as it was."""
+    kept = ctx.store.style_note_remove(nid)
+    if kept is None:
+        return
+    client = ui.context.client  # before the refresh removes the row this came from
+    refresh()
+
+    def undo() -> None:
+        ctx.store.style_note_put_back(kept)
+        refresh()
+
+    kit.undo_note(client, "Note deleted.", undo)
 
 
 def _dialog_card() -> Any:

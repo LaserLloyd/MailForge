@@ -193,7 +193,7 @@ def test_nav_has_six_entries():
     from mailforge.ui import theme
 
     labels = [e[1] for e in theme.NAV]
-    assert labels == ["Inbox", "Saved", "Sent", "Spam & held", "Taxes", "Settings"]
+    assert labels == ["Inbox", "Saved", "Sent", "Spam and held", "Taxes", "Settings"]
     routes = {e[0]: e[3] for e in theme.NAV}
     assert routes["inbox"] == "/mail?filter=now" and routes["sent"] == "/sent"
     # every page key a page passes to the shell highlights one of the six

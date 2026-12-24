@@ -21,7 +21,8 @@ from ._ctx import Ctx
 log = logging.getLogger(__name__)
 
 TITLE = "AI"
-ICON = "smart_toy"
+ICON = "auto_awesome"
+HINT = "Where it runs and what it may do"
 INTRO = "Choose what reads and drafts your mail, and where your mail text goes."
 
 LEVEL_OPTIONS: list[tuple[str, str, str]] = [
@@ -103,15 +104,13 @@ def _build(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
     kit.band(*status_line(ai), id="ai-status")
 
     with kit.section("Where the AI runs", "Pick one. You can change it at any time; nothing is sent anywhere "
-                     "until you save a level that sends mail text.", id="ai-backend"):
+                     "until you save a choice that sends mail text.", id="ai-backend"):
         picker(ctx, state, rebuild)
 
     _features(ctx, ai)
-    with kit.section("Models", "What the model server offers, and which models MailForge uses.", id="ai-models-sec"):
-        with kit.more("sub", "Models", "See what is installed and which model answers.", id="ai-models"):
-            with kit.card():
-                with kit.row("Models page", "Opens the list of models on your local server.", id="ai-models-link"):
-                    ui.link("Open models", "/settings/ai/models").classes("btn-secondary")
+    with kit.card():
+        with kit.row("Models", "What the model server offers, and which model answers.", id="ai-models"):
+            kit.link_button("Open models", "/settings/ai/models")
     _advanced(ctx, ai)
 
 
@@ -132,7 +131,7 @@ def picker(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
 
     form = kit.Form("ai-level")
     form.radios("level", "Level", LEVEL_OPTIONS, state["sel"], on_change=choose)
-    holder["slot"] = slot = ui.element("div").style("margin-top: var(--space-3)")
+    holder["slot"] = slot = ui.element("div").classes("mf-stack").style("margin-top: var(--space-1)")
     with slot:
         _level_form(ctx, state, rebuild)
 
@@ -192,7 +191,7 @@ def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
                           on_click=lambda: _save(), id="ai-save", disabled=remote and gate.tested == "")
     if remote:
         kit.tag("Save unlocks after Test passes. You then see exactly what is sent before anything is saved.",
-                "p", "dev-group-hint", id="ai-gate-note").style("margin-top: var(--space-2)")
+                "p", "dev-group-hint", id="ai-gate-note")
 
     def read(v: dict[str, Any]) -> tuple[ch.Choice, str]:
         c = ch.Choice(level=level, fallback=ai.fallback, timeout_s=ai.timeout_s,
@@ -402,7 +401,8 @@ def _advanced(ctx: Ctx, ai: Any) -> None:
             _bridge_follows(ctx)
         return _set
 
-    with kit.more("adv", "Advanced", "Fallback, time limits and translation details.", id="ai-advanced"):
+    with kit.more("adv", "Advanced", "If the model fails, time limit, how much text it keeps in mind, translation",
+                  id="ai-advanced"):
         with kit.card():
             kit.select_row("If the chosen model fails", "Hosted and platform levels can fall back to your local model. "
                            "Mail text then goes to the local server instead.", id="ai-fallback",
@@ -412,7 +412,8 @@ def _advanced(ctx: Ctx, ai: Any) -> None:
                            "and the rules take over.", id="ai-timeout", value=int(ai.timeout_s), minimum=5, maximum=600,
                            on_save=ai_setter("timeout_s", float))
             llm = settings.llm
-            kit.number_row("Context length (tokens)", "How much text the local model is asked to keep in mind.",
+            kit.number_row("How much the AI keeps in mind (tokens)", "The local model's context length. More "
+                           "needs more memory.",
                            id="ai-context", value=int(llm.context_length), minimum=1024, maximum=1_000_000,
                            on_save=setter(llm, "context_length", int))
             if tr is not None:
@@ -428,6 +429,6 @@ def _advanced(ctx: Ctx, ai: Any) -> None:
                                "from the message itself.", id="ai-translate-days",
                                value=int(tr.backfill_days), minimum=0, maximum=365,
                                on_save=setter(tr, "backfill_days", int))
-                kit.number_row("Longest text translated (characters)", "", id="ai-translate-chars",
+                kit.number_row("Longest text translated (characters)", "The rest of a longer mail stays as it is.", id="ai-translate-chars",
                                value=int(tr.max_chars), minimum=500, maximum=20000,
                                on_save=setter(tr, "max_chars", int))

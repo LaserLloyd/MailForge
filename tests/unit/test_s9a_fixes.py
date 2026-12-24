@@ -102,7 +102,7 @@ def test_reply_refused_while_a_draft_is_approved(mail):
     store, mid, did = mail
     store.update_draft_state(did, "APPROVED", expect_states=None)
     n = store.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0]
-    with pytest.raises(RuntimeError, match="Outbox"):
+    with pytest.raises(RuntimeError, match="Look in Sent"):
         mail_page.start_reply_draft(store, _settings(), store.get_message(mid))
     assert store.conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0] == n
 

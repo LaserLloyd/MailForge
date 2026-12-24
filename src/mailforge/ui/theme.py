@@ -41,7 +41,7 @@ NAV: list[tuple[str, str, str, str]] = [
     ("inbox", "Inbox", "inbox", "/mail?filter=now"),
     ("saved", "Saved", "bookmark", "/mail?filter=archived"),
     ("sent", "Sent", "send", "/sent"),
-    ("spam", "Spam & held", "gpp_maybe", "/spam"),
+    ("spam", "Spam and held", "gpp_maybe", "/spam"),
     ("taxes", "Taxes", "receipt_long", "/taxes"),
     ("settings", "Settings", "settings", "/settings"),
 ]
@@ -113,9 +113,13 @@ body, .q-page, .nicegui-content {
   font-family: var(--font-sans);
 }
 html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
-.nicegui-content { padding: 18px 22px; }
+.nicegui-content { padding: 16px 24px; }
 .bb-menu-btn, .bb-back-row { display: none; }
-.bb-header-note { white-space: nowrap; }
+.bb-header-note { white-space: nowrap; color: var(--text-secondary); font-size: 12.5px; }
+.bb-drawer-note { display: none; color: var(--text-tertiary); padding: 8px 12px; }
+.bb-page-title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.q-header.bb-header { min-height: 56px; padding: 0 24px !important; gap: 10px; }
+.bb-nav-rule { height: 1px; width: 100%; background: var(--border); margin: 6px 0; }
 .bb-toolbar { gap: 12px; }
 .bb-ai-drawer {
   background: var(--surface-1) !important;
@@ -162,21 +166,18 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
 .bb-nav-btn {
   width: 100%; min-height: 42px;
   border-radius: var(--radius-md);
-  border: 1px solid transparent;
   color: var(--text-secondary);
-  transition: all 0.12s ease;
   justify-content: flex-start;
   padding: 0 12px;
+  position: relative;
 }
 .bb-nav-btn:hover { background: var(--surface-3); color: var(--text-primary); }
 .bb-nav-drop { outline: 2px dashed var(--accent); outline-offset: -2px; }
-.bb-nav-arrange-btn { font-size: 12px; opacity: .8; }
-.bb-nav-btn--active {
-  background: var(--accent-subtle);
-  border-color: var(--accent);
-  color: var(--text-link);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 35%, transparent);
-}
+.bb-nav-arrange-btn { font-size: 12.5px; color: var(--text-tertiary); }
+.bb-nav-btn--active, .bb-nav-btn--active:hover { background: var(--accent-subtle); color: var(--text-primary); }
+.bb-nav-btn--active .q-icon { color: var(--text-link); }
+.bb-nav-btn--active::after { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px;
+  border-radius: 3px; background: var(--accent); }
 .bb-logo {
   width: 42px; height: 42px;
   flex: 0 0 42px;
@@ -187,26 +188,8 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
 .bb-brand-name { font-weight: 800; letter-spacing: -0.02em; }
 .bb-nav-btn .q-icon { margin-right: 8px; }
 .bb-nav-btn .q-btn__content { width: 100%; justify-content: flex-start; }
+.bb-main-column > * { max-width: var(--mf-page, none); }
 .bb-main-column { min-width: 0; container: page / inline-size; }
-.bb-mail-workspace {
-  display: grid;
-  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
-  min-height: calc(100vh - 160px);
-  overflow: hidden;
-}
-.bb-mail-list {
-  border-right: 1px solid var(--border);
-  overflow-y: auto;
-  max-height: calc(100vh - 160px);
-}
-/* rows must scroll, never flex-compress into unreadable slivers */
-.bb-mail-list > * { flex: 0 0 auto; }
-.bb-mail-pane {
-  min-width: 0; container: pane / inline-size;
-  overflow-y: auto;
-  max-height: calc(100vh - 160px);
-  padding: 16px 20px 96px; /* room for the sticky action bar */
-}
 .bb-row--selected { border-color: var(--accent); background: var(--accent-subtle); }
 .bb-reader-window {
   background: var(--surface-0) !important;
@@ -294,12 +277,15 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
   max-width: 100%;
 }
 .bb-bubble--bot { background: var(--bubble-assistant-bg); color: var(--bubble-assistant-text); border-bottom-left-radius: 4px; }
-.bb-bubble--user {
-  background: var(--bubble-user-bg);
-  color: var(--bubble-user-text);
-  border-color: var(--bubble-user-border);
-  border-bottom-right-radius: 4px;
-}
+/* the reply being written: one panel, the text on the same ground as every other field */
+.mf-editor { gap: 0; padding: 0; overflow: hidden; }
+.mf-editor__head { width: 100%; padding: 12px 16px; gap: 6px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.mf-editor__line { gap: 6px 8px; color: var(--text-secondary); }
+.mf-editor__text { width: 100%; padding: 4px 16px 12px; }
+.mf-editor__text .q-field__native { min-height: 160px !important; font-size: 14.5px; line-height: 1.6; padding: 10px 0; }
+.mf-editor__text .q-field__control { background: transparent !important; }
+.mf-editor .mf-inset { margin: 0 16px 12px; width: calc(100% - 32px); }
+.mf-editor__foot { width: 100%; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface-2); gap: 8px; }
 
 /* badges */
 .bb-badge {
@@ -314,6 +300,12 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
   white-space: nowrap;
 }
 .bb-badge--accent  { background: var(--accent-subtle); border-color: var(--accent); color: var(--text-link); }
+/* Outline and text buttons put these colours on the page itself, so they need the text shade:
+   the fill shade is 1.5:1 on Paper. Filled buttons keep the fill. */
+.q-btn--outline, .q-btn--flat {
+  --q-positive: var(--success-text) !important; --q-negative: var(--danger-text) !important;
+  --q-warning: var(--warning-text) !important;
+}
 .bb-badge--success { background: var(--success-subtle); border-color: var(--success-border); color: var(--success-text); }
 .bb-badge--error   { background: var(--danger-subtle); border-color: var(--danger-border); color: var(--danger-text); }
 .bb-badge--warning { background: var(--warning-subtle); border-color: var(--warning-border); color: var(--warning-text); }
@@ -327,7 +319,7 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
   min-width: 110px;
 }
 .bb-stat .bb-stat-n { font-size: 22px; font-weight: 700; line-height: 1.1; }
-.bb-stat .bb-stat-l { font-size: 11.5px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; }
+.bb-stat .bb-stat-l { font-size: 12.5px; color: var(--text-secondary); }
 
 /* per-inbox tiles (dashboard) — header + grid of clickable metrics */
 .bb-inbox-tile { flex: 1 1 320px; min-width: 0; padding: 14px; gap: 11px; }
@@ -351,8 +343,7 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
 /* labels wrap to a second line rather than ellipsizing: "Needs r…" tells the
    reader nothing, and these six labels are the whole point of the tile. */
 .bb-metric .bb-metric-l {
-  font-size: 10.5px; color: var(--text-secondary);
-  text-transform: uppercase; letter-spacing: 0.05em;
+  font-size: 12px; color: var(--text-secondary);
   white-space: normal; overflow-wrap: break-word; line-height: 1.25;
 }
 /* an empty metric still navigates, but must not compete for attention */
@@ -360,10 +351,10 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
 .bb-metric--zero .bb-metric-n { color: var(--text-tertiary); }
 
 /* health dot */
-.bb-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--text-tertiary); }
-.bb-dot--up   { background: var(--success); box-shadow: 0 0 7px color-mix(in srgb, var(--success) 70%, transparent); }
-.bb-dot--down { background: var(--danger);  box-shadow: 0 0 7px color-mix(in srgb, var(--danger) 70%, transparent); }
-.bb-dot--warn { background: var(--warning); box-shadow: 0 0 7px color-mix(in srgb, var(--warning) 70%, transparent); }
+.bb-dot { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: var(--text-tertiary); }
+.bb-dot--up   { background: var(--success); }
+.bb-dot--down { background: var(--danger); }
+.bb-dot--warn { background: var(--warning); }
 .bb-dot--busy { background: var(--accent-hover); animation: bb-pulse 1s ease-in-out infinite; }
 @keyframes bb-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
 
@@ -371,19 +362,25 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
 .bb-bulkbar { transition: border-color 0.12s ease; }
 .bb-bulkbar--active { border-color: var(--accent) !important; }
 
-/* mail-sync chip (header): dot + "checked N s ago" + refresh */
+/* status in the header: a dot and its words; a tap says the rest */
+.bb-status { display: inline-flex; align-items: center; gap: 2px; }
 .bb-sync {
-  display: inline-flex; align-items: center; gap: 7px;
-  padding: 2px 4px 2px 9px; border-radius: 999px;
-  border: 1px solid var(--border-strong); background: var(--surface-2);
+  display: inline-flex; align-items: center; gap: 8px; min-height: 32px;
+  padding: 0 10px; border-radius: var(--radius-md); cursor: pointer;
 }
+.bb-sync:hover { background: var(--surface-3); }
+.bb-sync:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+.bb-sync-btn { color: var(--text-secondary); }
+.bb-sync-btn .q-icon { font-size: 20px; }
 .bb-sync .bb-sync-text {
-  font-size: 11.5px; color: var(--text-secondary); white-space: nowrap;
+  font-size: 12.5px; color: var(--text-secondary); white-space: nowrap;
   max-width: 260px; overflow: hidden; text-overflow: ellipsis;
 }
+.bb-sync--error { background: var(--danger-subtle); }
 .bb-sync--error .bb-sync-text { color: var(--danger-text); font-weight: 600; }
+.bb-sync--warn { background: var(--warning-subtle); }
 .bb-sync--warn  .bb-sync-text { color: var(--warning-text); font-weight: 600; }
-.bb-sync--new { cursor: pointer; border-color: var(--accent); }
+.bb-sync--new { background: var(--accent-subtle); }
 .bb-sync--new .bb-sync-text { color: var(--text-link); font-weight: 700; }
 
 /* quasar component re-skin */
@@ -394,7 +391,7 @@ html, body, .q-page-container, .nicegui-content { max-width: 100vw; }
 .q-field--outlined .q-field__control:before { border-color: var(--border-strong); }
 .q-textarea .q-field__native, .q-field__native, .q-field__input { color: var(--text-primary); }
 .q-table { background: var(--surface-2); border-radius: var(--radius-md); }
-.q-table th { color: var(--text-secondary); }
+.q-table th { color: var(--text-secondary); text-transform: none; letter-spacing: 0; font-size: 12.5px; }
 .q-tab { text-transform: none; font-weight: 600; }
 .q-btn { text-transform: none; border-radius: var(--radius-md); font-weight: 600; }
 .q-expansion-item, .q-expansion-item__container { border-radius: var(--radius-md); }
@@ -419,14 +416,14 @@ a { color: var(--text-link); }
   html { overflow-x: hidden !important; }
   body, .q-page-container, .nicegui-content { overflow-x: clip !important; }
   .bb-menu-btn { display: inline-flex; }
-  .bb-header-note { display: none; }
-  .q-header.bb-header { gap: 4px; }
-  .q-btn { min-height: 40px; }
-  .q-btn.q-btn--round { min-width: 40px; }
-  .bb-sync-btn { margin: -8px 0; }
-  .q-checkbox { min-height: 40px; }
+  .q-header.bb-header { gap: 6px; padding: 0 12px !important; }
+  .bb-sync { min-height: 44px; }
+  .bb-sync-btn { min-width: 44px; min-height: 44px; }
+  .q-btn { min-height: 44px; }
+  .q-btn.q-btn--round { min-width: 44px; }
+  .q-checkbox { min-height: 44px; }
   .q-btn-group .q-btn { padding: 0 14px; font-size: 13px; }
-  .q-field--outlined .q-field__control { min-height: 40px; }
+  .q-field--outlined .q-field__control { min-height: 44px; }
   .bb-toolbar { flex-wrap: wrap !important; }
   .bb-nav-btn { min-height: 44px; }
   .q-drawer { max-width: 86vw; }
@@ -435,6 +432,8 @@ a { color: var(--text-link); }
   .nicegui-content { padding: 12px !important; }
   .bb-sync:not(.bb-sync--error):not(.bb-sync--warn):not(.bb-sync--new) .bb-sync-text { display: none; }
   .bb-sync .bb-sync-text { max-width: 38vw; }
+  .bb-header-note { display: none; }
+  .bb-drawer-note { display: block; }
   .bb-toolbar { align-items: stretch !important; }
   .bb-toolbar .bb-toolbar-grow { width: 100% !important; max-width: none !important; }
   .bb-toolbar .bb-toolbar-grow.col { flex: 1 1 100% !important; }
@@ -447,27 +446,8 @@ a { color: var(--text-link); }
   .bb-row { padding: 11px 12px; }
   .bb-ai-drawer { width: min(94vw, 440px) !important; }
 }
-/* single-pane mail: one thing on screen at a time */
-@container page (max-width: 779px) {
-  .bb-mail-workspace { display: block; min-height: 0; }
-  .bb-mail-list, .bb-mail-pane { max-height: none; border-right: 0; }
-  .bb-mail-pane { padding: 12px 14px 20px; }
-  .bb-mail-workspace.has-selection .bb-mail-list { display: none; }
-  .bb-mail-workspace:not(.has-selection) .bb-mail-pane { display: none; }
-  .bb-back-row { display: flex; }
-  /* a message is open full-screen: the list's filters and bulk bar wait behind Back */
-  .bb-main-column:has(.bb-mail-workspace.has-selection) :is(.bb-mail-filters, .bb-bulkbar-inbox) { display: none; }
-}
-/* the bulk-action strip: hide the keyboard hint, keep actions in tidy rows */
-@container page (max-width: 779px) {
-  .bb-bulkbar-inbox .bb-header-note { display: none; }
-  .bb-bulkbar-inbox .q-space { display: none; }
-  .bb-bulkbar-inbox .q-btn { flex: 1 1 auto; }
-}
 /* reader pieces, sized by the pane (or the page, on the full-page reader) */
 @container (max-width: 599px) {
-  .bb-reader-head { flex-wrap: wrap !important; }
-  .bb-reader-head > .col { flex: 1 1 100% !important; order: -1; }
   .bb-sticky-actions { gap: 6px; padding: 8px; }
   .bb-sticky-actions > .q-btn { flex: 1 1 calc(50% - 6px); min-width: 0; }
   .bb-sticky-actions > .q-btn .q-btn__content { white-space: normal; text-align: center; }
@@ -475,11 +455,14 @@ a { color: var(--text-link); }
 /* rows that are "text left, status/actions right" stack when the container is narrow */
 @container (max-width: 599px) {
   .bb-split, .bb-kv, .bb-notice { flex-wrap: wrap !important; }
-  .bb-split > .col, .bb-notice > .col { flex: 1 1 100% !important; min-width: 0; }
+  .bb-split > .col { flex: 1 1 100% !important; min-width: 0; }
+  .bb-notice > .col { flex: 1 1 calc(100% - 40px) !important; min-width: 0; }
+  .bb-notice > .q-icon { align-self: flex-start; }
   .bb-split > .col:first-child { flex-basis: 100% !important; }
   .bb-kv > :first-child { min-width: 0 !important; width: 100%; }
   .bb-split > .bb-clip-1, .bb-split > .col.bb-mono { flex: 1 1 100% !important; }
-  .bb-notice > .q-btn { flex: 1 1 calc(50% - 8px); }
+  .bb-notice > .q-btn { flex: 1 1 auto; }
+  .bb-notice > .q-btn .q-btn__content { flex-wrap: nowrap; }
   .bb-notice > .col { order: 1; }
   .bb-notice > .q-btn { order: 2; }
 }
@@ -487,61 +470,142 @@ a { color: var(--text-link); }
 .bb-main-column, .bb-main-column .q-card, .bb-row, .bb-mail-pane { overflow-wrap: anywhere; }
 .bb-main-column .q-btn, .bb-main-column .q-badge, .bb-badge { overflow-wrap: normal; }
 
-/* triage: view tabs, tag chips, rows with one-tap actions, selection/undo bars */
-.mf-tabs { gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
-.mf-tab.q-btn { border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2);
-  color: var(--text-secondary); font-weight: 650; min-height: 32px; padding: 0 12px; flex-shrink: 0; }
-.mf-tab--on.q-btn { background: var(--accent-subtle); border-color: var(--accent); color: var(--text-link); }
-.mf-count { margin-left: 6px; font-size: 11px; font-weight: 700; color: var(--text-tertiary); }
-.mf-tab--on .mf-count { color: var(--text-link); }
+/* ---- the mail page: one row of controls, the list, the open mail ------------------ */
+.bb-main-column:has(.bb-mail-workspace) { gap: 12px !important; }
+.mf-topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mf-topbar__views { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; }
+.mf-topbar__views > .mf-active { flex: 1 1 100%; }
+.mf-search { flex: 1 1 260px; min-width: 200px; }
+.mf-search .q-field__prepend, .mf-search .q-field__append { padding: 0; }
+.mf-search .q-btn { color: var(--text-tertiary); }
+.mf-boxpick { flex: 0 1 200px; min-width: 150px; }
+.mf-viewbar { gap: 4px; flex-wrap: nowrap; min-width: 0; }
+.mf-tabs { gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.mf-tabs::-webkit-scrollbar { display: none; }
+.mf-tab.q-btn { border: 1px solid transparent; border-radius: var(--radius-md); background: transparent;
+  color: var(--text-secondary); font-weight: 600; min-height: 38px; padding: 0 12px; flex-shrink: 0; }
+.mf-tab.q-btn:hover { background: var(--surface-2); color: var(--text-primary); }
+.mf-tab--on.q-btn, .mf-tab--on.q-btn:hover { background: var(--accent-subtle); color: var(--text-link); }
+.mf-count { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums; }
+.mf-tab--on .mf-count { color: inherit; }
+.mf-filter.q-btn { border-color: var(--border-strong); margin-left: 4px; }
+.mf-filter .q-icon { font-size: 18px; margin-right: 6px; }
+.mf-active { gap: 6px; margin-top: 8px; }
+.mf-active .mf-tab.q-btn { min-height: 32px; padding: 0 8px 0 12px; font-size: 13px; }
+.mf-capnote { font-size: 12px; color: var(--text-tertiary); }
+
+/* menus and the Filter panel */
+@media (hover: none) { .q-tooltip { display: none; } }
+.q-menu { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md); }
+.mf-menu { min-width: 220px; padding: 6px; }
+.mf-panel__body { padding: 16px; gap: 18px; }
+.mf-panel__group { gap: 8px; }
+.mf-panel__title { font-size: 13px; font-weight: 650; color: var(--text-primary); }
+.mf-panel__chips { gap: 6px; }
+.mf-panel__chips .mf-tab.q-btn { min-height: 34px; padding: 0 11px; font-size: 13px; background: var(--surface-1);
+  border-color: var(--border); }
+.mf-panel__chips .mf-tab.q-btn:hover { border-color: var(--border-strong); background: var(--surface-3); }
+.mf-panel__chips .mf-tab--on.q-btn { background: var(--accent-subtle); border-color: var(--accent); }
+.mf-menu__title { padding: 6px 10px 4px; }
+.mf-menu__foot { padding: 8px 10px 4px; max-width: 320px; }
+.mf-menu__tags { gap: 6px; padding: 2px 10px 8px; max-width: 320px; }
+.mf-menu__tags .q-item.mf-chip { min-height: 30px; padding: 0 11px; font-size: 12.5px; }
+.mf-menu .q-item:not(.mf-chip) { min-height: 40px; border-radius: var(--radius-sm); }
+.mf-entry.q-item { display: flex; align-items: center; gap: 12px; padding: 6px 10px; }
+.mf-entry > .q-item__section { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center;
+  gap: 12px; width: 100%; }
+.mf-entry .q-icon { color: var(--text-secondary); min-width: 20px; }
+.mf-entry__text { gap: 0; flex: 1 1 auto; min-width: 0; font-size: 14px; }
+.mf-entry--danger, .mf-entry--danger .q-icon { color: var(--danger-text); }
+.mf-entry--on { background: var(--accent-subtle); color: var(--text-link); }
+.mf-entry--on .q-icon { color: inherit; }
+
+/* chips: small facts on a row, each with its words */
 .mf-chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px; border-radius: 999px;
-  font-size: 11px; font-weight: 650; border: 1px solid var(--border); background: var(--surface-3);
+  font-size: 11.5px; font-weight: 600; border: 1px solid var(--border); background: var(--surface-3);
   color: var(--text-secondary); white-space: nowrap; }
 .mf-chip--money { background: var(--success-subtle); border-color: var(--success-border); color: var(--success-text); }
 .mf-chip--due { background: var(--warning-subtle); border-color: var(--warning-border); color: var(--warning-text); }
 .mf-chip--spam { background: var(--danger-subtle); border-color: var(--danger-border); color: var(--danger-text); }
-.mf-chip--agent { background: var(--info-subtle); border-color: var(--info-border); color: var(--info-text); }
-.mf-chip--place { border-style: dashed; color: var(--text-primary); font-weight: 750; }
-.mf-needs { font-weight: 800; }
+.mf-chip--agent, .mf-chip--back { background: var(--info-subtle); border-color: var(--info-border); color: var(--info-text); }
+.mf-chip--place { border-style: dashed; color: var(--text-primary); font-weight: 700; }
 .mf-needs--reply { background: var(--accent-subtle); border-color: var(--accent); color: var(--text-link); }
 .mf-needs--pay { background: var(--warning-subtle); border-color: var(--warning-border); color: var(--warning-text); }
 .mf-needs--file { background: var(--success-subtle); border-color: var(--success-border); color: var(--success-text); }
-.mf-needs--junk { background: var(--surface-3); color: var(--text-tertiary); }
+.mf-needs--fyi { background: var(--surface-3); border-color: var(--border-strong); color: var(--text-secondary); }
+.mf-needs--junk { background: var(--surface-3); border-color: var(--border); color: var(--text-secondary); }
 a.mf-chip--draft { text-decoration: none; background: var(--info-subtle); border-color: var(--info-border);
   color: var(--info-text); }
 a.mf-chip--draft:hover { border-color: var(--accent); }
+.mf-acct { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; color: var(--text-tertiary);
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); padding: 0 6px; white-space: nowrap; }
+.mf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; margin-top: 7px; }
+.mf-dot--off { background: transparent; }
 .mf-line { font-size: 12.5px; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2;
   -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.mf-needsbar { gap: 6px; flex-wrap: wrap; align-items: center; }
-.mf-capnote { font-size: 11.5px; color: var(--text-tertiary); }
-.mf-acct { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-tertiary);
-  border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); padding: 0 6px; white-space: nowrap; }
-.mf-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex-shrink: 0; margin-top: 6px; }
-.mf-dot--off { background: transparent; }
-.mf-preview { font-size: 12px; color: var(--text-tertiary); display: -webkit-box; -webkit-line-clamp: 1;
+.mf-preview { font-size: 12.5px; color: var(--text-tertiary); display: -webkit-box; -webkit-line-clamp: 1;
   -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .mf-preview mark, .mf-snip mark { background: var(--warning-subtle); color: var(--text-primary); border-radius: 3px; padding: 0 1px; }
-.mf-actions { gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-.mf-act.q-btn { min-height: 28px; padding: 0 10px; font-size: 12px; font-weight: 650; border-radius: var(--radius-sm); }
-.mf-day { font-size: 11.5px; font-weight: 800; letter-spacing: .02em; color: var(--text-tertiary);
-  text-transform: uppercase; padding: 8px 4px 0; }
-.mf-selbar { position: sticky; top: 0; z-index: 5; gap: 6px; padding: 8px 10px; flex-wrap: wrap;
-  background: var(--surface-1); border: 1px solid var(--accent); border-radius: var(--radius-md); }
+.mf-actions { gap: 6px; flex-wrap: wrap; }
+.mf-act.q-btn { min-height: 32px; padding: 0 10px; font-size: 13px; font-weight: 600; border-radius: var(--radius-sm); }
+.mf-act.q-btn .q-icon { font-size: 18px; }
+.mf-act.q-btn .on-left { margin-right: 6px; }
+.mf-day { font-size: 13px; font-weight: 650; color: var(--text-tertiary); padding: 12px 10px 4px; }
+.mf-day--needs { color: var(--text-primary); }
+.mf-legend { font-size: 12px; color: var(--text-tertiary); }
+.mf-empty { color: var(--text-secondary); text-align: center; }
+.mf-empty--page { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 64px 20px; }
+.mf-empty--page .q-icon { font-size: 34px; color: var(--text-tertiary); margin-bottom: 4px; }
+.mf-empty__title { font-size: 16px; font-weight: 650; color: var(--text-primary); }
+
+/* the other pages: a quiet line, one row of controls, plain lists */
+.mf-note { font-size: 13px; line-height: 1.5; color: var(--text-secondary); max-width: 76ch; }
+.mf-h { font-size: 16px; font-weight: 700; color: var(--text-primary); }
+.mf-bar { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.mf-bar__end { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mf-counts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text-tertiary); }
+.mf-inset { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.mf-inset .q-item, .mf-fold-list > .q-expansion-item__container > .q-item { min-height: 48px; }
+.mf-fold-list > .q-expansion-item__container > .q-item { font-weight: 650; }
+.mf-fold-list .nicegui-expansion-content { padding: 0; gap: 0; border-top: 1px solid var(--border); }
+.q-uploader { width: 100%; background: var(--surface-1); border: 1px dashed var(--border-strong) !important;
+  border-radius: var(--radius-md); box-shadow: none; }
+.q-uploader__header { background: transparent !important; }
+.q-uploader__header, .q-uploader__header .q-icon, .q-uploader__title, .q-uploader__subtitle { color: var(--text-primary) !important; }
+.q-tab-panel.q-pa-none { padding: 0 !important; }
+.mf-body textarea { min-height: clamp(200px, 38dvh, 420px) !important; }
+.q-uploader__list { min-height: 0; padding: 0; }
+.mf-list { width: 100%; display: flex; flex-direction: column; overflow: hidden; }
+.mf-list > .bb-row { border: 0; border-radius: 0; background: transparent; padding: 11px 16px; }
+.mf-list > .bb-row + .bb-row { border-top: 1px solid var(--border); }
+.mf-list > .bb-row:hover { background: var(--surface-3); }
+.mf-list > .bb-row--still, .mf-list > .bb-row--still:hover { cursor: default; background: transparent; }
+.mf-boxhead { padding: 14px 16px 12px; gap: 4px; }
+.mf-bulk { gap: 4px 8px; padding: 6px 16px; min-height: 48px; border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border); }
+.mf-bulk--on { background: var(--accent-subtle); }
+.mf-bulk .q-btn { min-height: 34px; }
+.mf-preview--full { font-size: 13px; line-height: 1.55; color: var(--text-secondary); white-space: pre-wrap;
+  overflow-wrap: anywhere; border-left: 2px solid var(--border-strong); padding-left: 12px; margin-top: 6px; }
+.mf-money { font-size: 14px; font-weight: 650; flex-shrink: 0; text-align: right;
+  font-variant-numeric: tabular-nums; }
+.mf-total { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.mf-cards { width: 100%; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+.mf-phone-only { display: none !important; }
+.mf-phone-block { display: none; }
+.mf-time { font-size: 12px; color: var(--text-tertiary); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .mf-undo { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3000;
-  background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  background: var(--surface-3); border: 1px solid var(--border-strong); border-radius: var(--radius-md);
   padding: 8px 10px 8px 14px; gap: 10px; width: max-content; max-width: 94vw; flex-wrap: nowrap; }
-.mf-legend { font-size: 11.5px; color: var(--text-tertiary); }
 .mf-frame { width: 100%; height: min(72vh, 900px); border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--surface-2); }
-.mf-empty { color: var(--text-secondary); text-align: center; }
-.mf-phone-only { display: none !important; }
-.mf-time { font-size: 11.5px; color: var(--text-tertiary); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
 /* why a mail is on Today: a word, and a tone only when it is late */
-.mf-why { font-size: 11.5px; font-weight: 700; color: var(--text-link); white-space: nowrap; flex-shrink: 0; }
+.mf-why { font-size: 12px; font-weight: 600; color: var(--text-link); white-space: nowrap; flex-shrink: 0; }
 .mf-why--late { color: var(--danger-text); }
-.mf-chip--back { background: var(--info-subtle); border-color: var(--info-border); color: var(--info-text); }
-.mf-day--needs { color: var(--text-link); font-size: 12.5px; }
 .mf-clear { padding: 10px 6px; color: var(--text-secondary); }
 .mf-fold { gap: 2px; padding: 6px 6px 6px 14px; border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md); font-size: 13px; color: var(--text-secondary); flex-wrap: nowrap !important; }
@@ -551,85 +615,166 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
 .mf-sender { display: flex; align-items: center; gap: 12px; padding: 12px 14px; flex-wrap: wrap; }
 .mf-sender > .col { flex: 1 1 260px; }
 
-/* rows: the mail speaks, the actions stay quiet. One line of plain words; with a mouse
-   they appear on the row under the pointer (or holding the focus). */
-.bb-mail-list > .bb-row { position: relative; padding: 9px 12px; border-color: transparent;
-  background: transparent; content-visibility: auto; contain-intrinsic-size: auto 92px; }
+/* the list and the open mail fill the window: each scrolls by itself, the page does not */
+.bb-mail-workspace { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+  height: max(420px, calc(100dvh - 140px)); overflow: hidden; }
+.mf-listcol { display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  border-right: 1px solid var(--border); }
+.bb-mail-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; gap: 1px !important; padding: 0 8px 12px;
+  flex-wrap: nowrap; }
+/* rows must scroll, never flex-compress into unreadable slivers */
+.bb-mail-list > * { flex: 0 0 auto; }
+.mf-listhead, .mf-selbar { flex: 0 0 auto; gap: 4px; min-height: 48px; padding: 4px 10px 4px 14px; flex-wrap: nowrap;
+  border-bottom: 1px solid var(--border); font-size: 13px; }
+.mf-listhead .q-checkbox__label { color: var(--text-secondary); }
+.mf-listmore { color: var(--text-secondary); }
+.mf-spampick.q-btn { color: var(--danger-text); }
+.mf-selbar { background: var(--accent-subtle); }
+.mf-selbar__n { font-weight: 650; margin-right: 6px; white-space: nowrap; }
+.mf-selbar .mf-act.q-btn { color: var(--text-link); }
+.mf-selbar .mf-act.q-btn[data-act=delete] { color: var(--danger-text); }
+
+/* rows: the mail speaks, the actions stay quiet. With a mouse they appear on the row under
+   the pointer (or holding the focus); a phone shows the first one and More. */
+.bb-mail-list > .bb-row { position: relative; padding: 9px 10px; border-color: transparent;
+  background: transparent; content-visibility: auto; contain-intrinsic-size: auto 88px; }
 .bb-mail-list > .bb-row:hover { background: var(--surface-3); }
 .bb-mail-list > .bb-row.bb-row--selected { background: var(--accent-subtle); border-color: var(--accent); }
-.bb-mail-list { gap: 2px !important; }
 .bb-row .mf-line { -webkit-line-clamp: 1; }
 .bb-row .mf-act.q-btn { color: var(--text-secondary); padding: 0 8px; }
 .bb-row .mf-act.q-btn:hover { background: var(--surface-sunken); color: var(--text-primary); }
 .bb-row .mf-act.q-btn[data-act=delete]:hover, .bb-row .mf-act.q-btn[data-act=spam]:hover { color: var(--danger-text); }
 .bb-row .mf-actions { gap: 0; flex-wrap: nowrap; margin-left: -8px; }
 @media (hover: hover) and (pointer: fine) and (min-width: 761px) {
-  .bb-mail-list > .bb-row .mf-actions:not(.mf-actions--stay) { position: absolute; right: 8px; bottom: 6px;
+  .bb-mail-list > .bb-row .mf-actions:not(.mf-actions--stay) { position: absolute; right: 6px; bottom: 5px;
     margin: 0; padding: 2px; border-radius: var(--radius-sm); background: var(--surface-3);
     border: 1px solid var(--border-strong); opacity: 0; pointer-events: none; }
+  .bb-mail-list > .bb-row .mf-actions:not(.mf-actions--stay) .mf-act.q-btn { min-height: 28px; font-size: 12.5px; }
   .bb-mail-list > .bb-row:hover .mf-actions, .bb-mail-list > .bb-row:focus-within .mf-actions {
     opacity: 1; pointer-events: auto; }
 }
-.mf-reader-actions .mf-act.q-btn { min-height: 34px; }
+
+/* the open mail */
+.bb-mail-pane { min-width: 0; container: pane / inline-size; overflow-y: auto; padding: 18px 24px 32px; gap: 12px;
+  flex-wrap: nowrap; }
+.bb-mail-pane > * { flex: 0 0 auto; }
+.bb-mail-pane--page { overflow: visible; padding: 0 0 32px; }
+.bb-reader-head { flex-wrap: nowrap; }
+.mf-step .q-btn, .bb-reader-head > .q-btn { color: var(--text-secondary); }
+.mf-who { gap: 2px 8px !important; font-size: 13px; color: var(--text-tertiary); overflow-wrap: anywhere; }
+.mf-who__time { font-size: 13px; color: var(--text-tertiary); }
+.mf-reader-actions { position: sticky; top: -18px; z-index: 4; gap: 8px; padding: 10px 0;
+  background: var(--surface-2); }
+.bb-mail-pane--page .mf-reader-actions { top: 56px; background: var(--surface-0); }
+.mf-reader-actions .mf-act.q-btn { min-height: 38px; padding: 0 14px; font-size: 13.5px; border-radius: var(--radius-md); }
+/* AI draft stands beside Reply where there is room, else it leads the More menu (which the
+   browser draws outside the pane, so the window's width decides, not the pane's) */
+.mf-tight.q-item { display: none; }
+@media (max-width: 1149px) { .mf-roomy.q-btn { display: none; } .mf-tight.q-item { display: flex; } }
+.mf-quiet { gap: 6px 10px; margin-top: -6px; }
+.mf-quiet > *, .mf-needsbar, .mf-tagsrow { display: contents; }
+.mf-pickchip.q-btn { min-height: 30px; padding: 0 6px 0 12px; border: 1px solid var(--border); border-radius: 999px;
+  font-size: 12.5px; }
+.mf-chip--edit { padding: 2px 4px 2px 11px; font-size: 12.5px; min-height: 30px; }
+.mf-chip__x.q-btn { min-width: 22px; min-height: 22px; color: inherit; }
+.mf-addtag.q-btn { min-height: 30px; padding: 0 10px 0 6px; font-size: 12.5px; color: var(--text-secondary); }
+.mf-text { gap: 10px; font-size: 14.5px; line-height: 1.6; padding: 4px 0; }
+.mf-text__mode { margin-bottom: -4px; }
+
 /* outline buttons write in the text tones, readable on light and dark alike */
 .mf-act.q-btn--outline { color: var(--text-link); }
+.mf-act.q-btn--outline:before { border-color: var(--border-strong); }
 .mf-act.q-btn--outline:is([data-act=delete], [data-act=spam], [data-act=leave]) { color: var(--danger-text); }
 .mf-act.q-btn--outline:is([data-act=notspam], [data-act=restore], [data-act=file]) { color: var(--success-text); }
-.mf-key { display: inline-block; min-width: 26px; padding: 2px 7px; text-align: center; font-family: var(--font-mono);
-  font-size: 12.5px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--radius-sm); }
-.q-btn:focus-visible, .bb-row:focus-visible, .mf-tab:focus-visible, a:focus-visible {
+.mf-key { display: inline-block; min-width: 24px; padding: 1px 6px; text-align: center; font-family: var(--font-mono);
+  font-size: 12px; color: var(--text-secondary); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.q-btn:focus-visible, .bb-row:focus-visible, .mf-tab:focus-visible, a:focus-visible, .q-item:focus-visible {
   outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
 
 @media (max-width: 1099px) {
-  .mf-tab.q-btn, .mf-act.q-btn, .mf-reader-actions .mf-act.q-btn { min-height: 40px; }
+  .mf-tab.q-btn, .mf-act.q-btn, .mf-reader-actions .mf-act.q-btn, .mf-active .mf-tab.q-btn,
+  .mf-panel__chips .mf-tab.q-btn, .mf-pickchip.q-btn, .mf-addtag.q-btn { min-height: 44px; }
+  .mf-chip--edit { min-height: 44px; padding-left: 14px; }
+  .mf-chip__x.q-btn { min-width: 44px; min-height: 42px; margin: 0 -4px 0 -6px; }
+  .bb-sync { min-width: 44px; justify-content: center; }
+  .q-drawer select { min-height: 44px; }
+  .mf-menu .q-item:not(.mf-chip) { min-height: 48px; }
+  .mf-menu__tags .q-item.mf-chip { min-height: 44px; padding: 0 14px; }
+  .mf-search .q-field__control { min-height: 44px; }
+  .mf-key { display: none; }
   /* a tap on the sender opens the mail, like the rest of the row (the reader copies it) */
   .bb-mail-list .bb-copy-addr { pointer-events: none; }
 }
+/* the window is too narrow for everything on one line: search first, then the views */
+@container page (max-width: 899px) {
+  .mf-topbar .mf-search { order: -2; flex: 1 1 calc(100% - 160px); }
+  .mf-topbar .mf-compose { order: -1; }
+  .mf-topbar__views { flex: 1 1 100%; }
+  .mf-viewbar { width: 100%; }
+  .mf-tabs { flex: 1 1 auto; }
+}
 @media (max-width: 760px) {
   .mf-wide-only { display: none !important; }
+  .mf-phone-block { display: flex; }
   .mf-frame { height: 70vh; }
-  .q-header.bb-header { min-height: 52px; padding-top: 4px; padding-bottom: 4px; }
-  /* search, compose and the mailbox share two short lines */
-  .bb-mail-filters { gap: 8px; }
-  .bb-mail-filters > .bb-toolbar-grow.q-input { width: auto !important; flex: 1 1 calc(100% - 60px) !important;
-    min-width: 0 !important; order: -2; }
-  .bb-mail-filters > .mf-compose { order: -1; width: 44px; padding: 0; }
-  .bb-mail-filters > .mf-compose .q-btn__content { font-size: 0; }
-  .bb-mail-filters > .mf-compose .q-icon { margin: 0; font-size: 22px; }
-  .bb-mail-filters > .mf-search-go { display: none; }
-  .mf-selectline { min-height: 40px; }
-  .bb-mail-list { padding: 4px !important; }
-  .bb-mail-list > .bb-row { padding: 9px 8px 2px; }
-  .bb-row .mf-act.q-btn { min-height: 40px; padding: 0 10px; font-size: 13px; }
-  .bb-row .mf-actions { margin-top: 0; }
+  .mf-topbar { gap: 6px 8px; }
+  .mf-topbar .mf-search { flex: 1 1 calc(100% - 60px); min-width: 0; }
+  .mf-compose { width: 48px; min-height: 44px; padding: 0; }
+  .mf-compose .q-btn__content { font-size: 0; }
+  .mf-compose .q-icon { margin: 0; font-size: 22px; }
+  .mf-tab.q-btn { padding: 0 10px; }
+  .mf-tab .mf-count { margin-left: 5px; }
+  .mf-tabs .mf-tab.q-btn { padding: 0 9px; }
+  .mf-filter.q-btn { width: 44px; padding: 0; margin-left: 2px; }
+  .mf-filter .q-btn__content { font-size: 0; }
+  .mf-filter .q-icon { margin: 0; font-size: 21px; }
+  .mf-listhead, .mf-selbar { padding: 0 4px 0 12px; }
+  .bb-mail-list { padding: 0 4px 8px; }
+  .bb-mail-list > .bb-row { padding: 10px 8px; }
+  /* one action and More, at the end of the row, beside the words and never over them */
+  .bb-row .mf-actions:not(.mf-actions--stay) { position: absolute; right: 4px; bottom: 4px; margin: 0; }
+  .bb-row .mf-actions:not(.mf-actions--stay) .mf-act:not(.mf-lead):not(.mf-more) { display: none; }
+  .bb-row .mf-act.q-btn { min-height: 44px; padding: 0 10px; font-size: 13.5px; }
+  .bb-row .mf-lead.q-btn { color: var(--text-link); }
+  .bb-row .mf-more.q-btn { min-width: 44px; padding: 0; }
+  .bb-row:has(.mf-lead) :is(.bb-subject, .mf-line, .mf-preview, .mf-rowchips) { padding-right: 104px; }
+  .bb-row:has(.mf-lead) { min-height: 76px; }
   .mf-fold .mf-act.q-btn { min-height: 44px; padding: 0 8px; }
   .mf-undo { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
+/* a setting changed in a dialog: the dialog is drawn outside the settings page */
+.q-dialog .ui-setting { padding-inline: 0; }
+.q-dialog .set-result { color: var(--text-secondary); font-size: 13px; }
+.q-dialog .set-result:empty { display: none; }
+.q-dialog .set-result[data-state="error"] { color: var(--danger-text); font-weight: 600; }
+.q-dialog .set-result[data-state="saved"] { color: var(--success-text); }
 /* one thing at a time: an open mail gets the screen, its actions the bottom edge */
 @container page (max-width: 779px) {
+  .bb-mail-workspace { display: block; height: auto; overflow: visible; }
+  .mf-listcol { border-right: 0; }
+  .bb-mail-list { overflow: visible; }
+  .bb-mail-workspace.has-selection .mf-listcol { display: none; }
+  .bb-mail-workspace:not(.has-selection) .bb-mail-pane { display: none; }
+  .bb-back-row { display: flex; }
   .bb-main-column:has(.bb-mail-workspace.has-selection) .mf-listchrome { display: none; }
-  .bb-mail-workspace.has-selection { overflow: visible; border: 0; background: transparent; }
-  .has-selection .bb-mail-pane { overflow: visible; padding: 4px 2px 0; }
-  .has-selection .bb-mail-pane { position: relative; }
-  .has-selection .mf-step { position: absolute; top: 4px; right: 2px; }
+  .bb-mail-workspace.has-selection { border: 0; background: transparent; }
+  .bb-mail-pane { overflow: visible; padding: 0; position: relative; gap: 10px;
+    min-height: calc(100dvh - 80px); }
+  .has-selection .mf-step { position: absolute; top: 0; right: 0; }
   /* the mail comes first; its label and tags follow it */
-  .has-selection .mf-needsbar, .has-selection .mf-tagsrow { order: 50; }
-  .has-selection .mf-phone-only { display: inline-flex !important; }
-  .has-selection .mf-reader-actions { order: 99; position: sticky; bottom: 0; z-index: 6; flex-wrap: nowrap;
-    justify-content: space-between; gap: 0 !important; margin: 0; overflow-x: auto; scrollbar-width: none;
-    padding: 4px 2px calc(4px + env(safe-area-inset-bottom)); background: var(--surface-1);
-    border-top: 1px solid var(--border-strong); }
-  .has-selection .mf-reader-actions .mf-act.q-btn { flex: 1 0 58px; min-height: 52px; padding: 2px 4px;
-    font-size: 11.5px; background: transparent !important; color: var(--text-secondary) !important; }
-  .has-selection .mf-reader-actions .mf-act.q-btn:before { border: 0 !important; }
-  .has-selection .mf-reader-actions .mf-act.q-btn .q-btn__content { flex-direction: column; gap: 2px; flex-wrap: nowrap; }
-  .has-selection .mf-reader-actions .mf-act.q-btn .q-icon { margin: 0; font-size: 21px; }
-  .has-selection .mf-reader-actions .mf-act.q-btn[data-act=done] { color: var(--text-link) !important; }
-  .has-selection .mf-reader-actions .mf-act.q-btn[data-act=delete],
-  .has-selection .mf-reader-actions .mf-act.q-btn[data-act=spam] { color: var(--danger-text) !important; }
+  .bb-mail-pane .mf-quiet { order: 50; margin-top: 0; }
+  .bb-mail-pane .mf-reader-actions { order: 99; position: sticky; top: auto; bottom: 0; z-index: 6; flex-wrap: nowrap;
+    gap: 0 !important; margin: auto -12px -12px; width: calc(100% + 24px); padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    background: var(--surface-1); border-top: 1px solid var(--border-strong); }
+  .mf-reader-actions .mf-act.q-btn { flex: 1 1 0; min-width: 0; min-height: 54px !important; padding: 2px 4px;
+    font-size: 12px; background: transparent !important; color: var(--text-secondary) !important; }
+  .mf-reader-actions .mf-act.q-btn:before { border: 0 !important; }
+  .mf-reader-actions .mf-act.q-btn .q-btn__content { flex-direction: column; gap: 3px; flex-wrap: nowrap; }
+  .mf-reader-actions .mf-act.q-btn .q-icon { margin: 0; font-size: 22px; }
+  .mf-reader-actions .mf-act.q-btn[data-act=done] { color: var(--text-link) !important; }
+  .mf-reader-actions .mf-act.q-btn:is([data-act=notspam], [data-act=restore]) { color: var(--success-text) !important; }
 }
 """
-
 
 def apply() -> None:
     """Load the theme folder and MailForge's styles into the current page.
@@ -674,6 +819,10 @@ _TONE_BORDER = {
 }
 
 
+#: The widest a page's column gets, the same on every page so that nothing jumps sideways.
+PAGE_WIDTH = 1500
+
+
 def tone_text(tone: str) -> str:
     """CSS colour for text (or an icon) in a status tone."""
     return f"var({_TONE_TEXT.get(tone, '--text-secondary')})"
@@ -692,6 +841,22 @@ def badge(text: str, kind: str = "") -> ui.html:
     return ui.html(f'<span class="{cls}">{escape(str(text))}</span>')
 
 
+def note(text: str) -> ui.label:
+    """The quiet line under a page's or a card's title that says what it is for."""
+    return ui.label(text).classes("mf-note")
+
+
+def empty(icon: str, title: str, text: str = "") -> ui.element:
+    """What a page shows when it has nothing: one icon, one line, one sentence."""
+    box = ui.element("div").classes("mf-empty mf-empty--page")
+    with box:
+        ui.icon(icon)
+        ui.label(title).classes("mf-empty__title")
+        if text:
+            ui.label(text).classes("mf-note")
+    return box
+
+
 def state_badge(state: str) -> ui.html:
     """Color-coded draft-state pill."""
     kinds = {
@@ -703,7 +868,7 @@ def state_badge(state: str) -> ui.html:
         "DEFERRED_NO_LLM": "warning",
         "DRAFT": "",
     }
-    label = "DEFERRED" if state == "DEFERRED_NO_LLM" else (state or "?")
+    label = "Deferred" if state == "DEFERRED_NO_LLM" else (state or "?").capitalize()
     return badge(label, kinds.get(state or "", ""))
 
 
@@ -720,17 +885,17 @@ def risk_badge(risk: Any) -> ui.html | None:
 
 
 def quarantine_badge() -> ui.html:
-    return badge("QUARANTINED", "error")
+    return badge("Quarantined", "error")
 
 
 def screening_badge(status: Any) -> ui.html | None:
     value = str(status or "").upper()
     labels = {
-        "CONTENT": ("CONTENT", "success"),
-        "POTENTIAL_SPAM": ("POTENTIAL SPAM", "warning"),
-        "POTENTIAL_ISSUE": ("POTENTIAL ISSUE", "error"),
-        "SPAM": ("SPAM", "error"),
-        "FILED": ("FILED", "accent"),
+        "CONTENT": ("Content", "success"),
+        "POTENTIAL_SPAM": ("Potential spam", "warning"),
+        "POTENTIAL_ISSUE": ("Potential issue", "error"),
+        "SPAM": ("Spam", "error"),
+        "FILED": ("Filed", "accent"),
     }
     item = labels.get(value)
     return badge(*item) if item else None
@@ -828,19 +993,38 @@ def subject_label(subject: Any, *, full: bool = False, style: str = "") -> ui.la
     return label
 
 
+def _status_chip(name: str) -> ui.element:
+    """A small status in the header. A tap or Enter opens it and says the whole story, so
+    a phone (no hover, no room for words) can read it too."""
+    chip = ui.element("div").classes("bb-sync").props('role=button tabindex=0 aria-haspopup="true"')
+    chip._props["aria-label"] = name
+    return chip
+
+
+def _status_words(text: str) -> ui.label:
+    with ui.menu().classes("mf-panel").props('max-width="min(400px, 92vw)"') as menu:
+        with ui.column().classes("mf-panel__body").style("gap: 10px"):
+            label = ui.label(text).style("white-space: pre-line; font-size: 13px")
+            ui.label(APPROVAL_NOTE).classes("mf-legend")
+    menu.parent_slot.parent.on("keydown.enter", menu.toggle)
+    return label
+
+
 def _health_dot(bridge: object | None, store: object | None = None) -> None:
-    """Compact live AI/retrieval health status for the app header."""
-    dot = ui.element("div").classes("bb-dot")
-    with dot:
-        tip = ui.tooltip("checking the AI…")
-    # Quiet note beside the dot, shown only while the chosen model is not answering.
-    note = ui.label("AI unavailable, using rules").classes("text-caption bb-ai-note").props("id=ai-unavailable")
-    note.style("color: var(--text-secondary)")
-    note.set_visibility(False)
+    """Live AI/retrieval status for the app header: a dot, always with words (a phone keeps
+    them behind a tap, unless something is wrong)."""
+    with _status_chip("AI status").classes("bb-ai") as chip:
+        dot = ui.element("div").classes("bb-dot")
+        words = ui.label("Checking the AI…").classes("bb-sync-text")
+        # Said in full, on every screen size, only while the chosen model is not answering.
+        note = ui.label("AI unavailable, using rules").classes("bb-sync-text").props("id=ai-unavailable")
+        note.set_visibility(False)
+        tip = _status_words("Checking the AI…")
     retrieval = "references: vector search ready" if getattr(store, "vec_enabled", False) else (
         "references: text-only until sqlite-vec is installed"
     )
     if bridge is None:
+        words.set_text("No AI")
         tip.set_text(f"AI drafting unavailable; {retrieval}")
         return
 
@@ -863,6 +1047,7 @@ def _health_dot(bridge: object | None, store: object | None = None) -> None:
         try:
             if disabled:
                 dot.classes(add="bb-dot--idle")
+                words.set_text("No AI")
                 tip.set_text(f"No AI is chosen: rules sort your mail; {retrieval}")
                 return
             dot.classes(add="bb-dot--up" if not failing else "bb-dot--warn")
@@ -871,7 +1056,11 @@ def _health_dot(bridge: object | None, store: object | None = None) -> None:
                 f"AI online ({model}); {retrieval}"
                 if not failing else f"AI unavailable, using rules. Mail still works; {retrieval}"
             )
+            words.set_text("AI ready")
+            words.set_visibility(not failing)
             note.set_visibility(failing)
+            if failing:
+                chip.classes(add="bb-sync--warn")
         except Exception:
             pass  # page torn down while the probe was in flight
 
@@ -941,12 +1130,14 @@ def _sync_widget(store: object | None = None) -> None:
     # Mail that lands while this page is open is announced on the chip (the
     # list itself is a static render); clicking the chip then reloads.
     state = {"baseline": sum(a.new_total for a in registry.snapshot()), "has_new": 0}
-    chip = ui.element("div").classes("bb-sync")
-    with chip:
-        dot = ui.element("div").classes(f"bb-dot {kind}")
-        label = ui.label(text).classes("bb-sync-text")
-        tooltip = ui.tooltip(tip).style("white-space: pre-line; max-width: 420px")
-        btn = ui.button(icon="refresh").props("flat round dense size=sm").classes("bb-sync-btn")
+    with ui.element("div").classes("bb-status"):
+        chip = _status_chip("Mail status")
+        with chip:
+            dot = ui.element("div").classes(f"bb-dot {kind}")
+            label = ui.label(text).classes("bb-sync-text")
+            tooltip = _status_words(tip)
+        btn = ui.button(icon="refresh").props(
+            'flat round dense color=none aria-label="Check for new mail now"').classes("bb-sync-btn")
         btn.tooltip("Check for new mail now")
 
     def _chip_click() -> None:
@@ -973,7 +1164,7 @@ def _sync_widget(store: object | None = None) -> None:
         state["has_new"] = max(0, gained)
         if state["has_new"] and kind == "bb-dot--up":
             n = state["has_new"]
-            text = f"{n} new message{'s' if n != 1 else ''} — click to show"
+            text = f"{n} new mail{'s' if n != 1 else ''}: show"
         dot.classes(remove=" ".join(_dot_kinds), add=kind)
         label.set_text(text)
         tooltip.set_text(tip)
@@ -1060,7 +1251,7 @@ def _outbox_widget(store: object | None = None) -> None:
     ).style("cursor: pointer; padding-right: 9px")
     with chip:
         ui.element("div").classes(f"bb-dot {kind}")
-        ui.label("Outbox: " + ", ".join(parts)).classes("bb-sync-text")
+        ui.label("Outgoing: " + ", ".join(parts)).classes("bb-sync-text")
         ui.tooltip(
             "Messages staged for your approval, and any send whose result was "
             "never recorded. Click to open Sent."
@@ -1072,6 +1263,10 @@ def _sign_out() -> None:
     from .app import sign_out_current_browser
 
     sign_out_current_browser()
+
+
+#: On every page: in the header, or (no room on a phone) in the menu and behind the status.
+APPROVAL_NOTE = "Human approval: nothing sends without you"
 
 
 def _nav_menu(active: str, store: object | None) -> None:
@@ -1129,7 +1324,7 @@ def _nav_menu(active: str, store: object | None) -> None:
             _k, label, icon, route = by_key[key]
             btn = (
                 ui.button(label, icon=icon, on_click=lambda r=route: ui.navigate.to(r))
-                .props("flat no-caps dense draggable=true")
+                .props("flat no-caps dense color=none draggable=true")
                 .classes("bb-nav-btn")
             )
             if key == active:
@@ -1141,7 +1336,7 @@ def _nav_menu(active: str, store: object | None) -> None:
         ui.button(
             "Arrange menu", icon="swap_vert",
             on_click=lambda: (state.update(arranging=True), _menu.refresh()),
-        ).props('flat no-caps dense aria-label="Arrange the menu: reorder items"').classes(
+        ).props('flat no-caps dense color=none aria-label="Arrange the menu: reorder items"').classes(
             "bb-nav-btn bb-nav-arrange-btn"
         )
 
@@ -1167,33 +1362,30 @@ def shell(
                     # the master mark, same file as the favicon and app icons
                     ui.html('<img src="/pwa/mailforge.svg" alt="" width="42" height="42">')
                 ui.label("MailForge").classes("bb-brand-name")
-            ui.element("div").style(
-                "height:1px;width:100%;background:var(--border-strong)"
-            )
             _nav_menu(active, store)
-            ui.element("div").style(
-                "height:1px;width:100%;background:var(--border-strong);margin-top:6px"
-            )
+            ui.element("div").classes("bb-nav-rule")
             with ui.element("div").classes("w-full q-px-sm"):
                 theme_picker()
             ui.button("Sign out", icon="logout", on_click=_sign_out).props(
-                "flat no-caps dense"
+                "flat no-caps dense color=none"
             ).classes("bb-nav-btn")
+            ui.label(APPROVAL_NOTE).classes("text-caption bb-drawer-note")
 
     with ui.header(elevated=False).classes("bb-header items-center q-px-md q-py-sm"):
-        ui.button(icon="menu", on_click=drawer.toggle).props("flat round dense").classes(
+        ui.button(icon="menu", on_click=drawer.toggle).props(
+            'flat round dense color=none aria-label="Menu"').classes(
             "bb-menu-btn"
         )
-        ui.label(title).classes("text-h6").style("font-weight:700")
+        ui.label(title).classes("bb-page-title").props("role=heading aria-level=1")
         ui.space()
-        ui.label("human approval: nothing sends without you").classes(
-            "text-caption bb-header-note"
-        ).style("color: var(--text-secondary)")
+        ui.label(APPROVAL_NOTE).classes("text-caption bb-header-note")
         _outbox_widget(store)
         _sync_widget(store)
         _health_dot(bridge, store)
 
+    # Every page starts at the same left edge: the column has one width, and a page that
+    # reads better narrow is narrowed inside it.
     with ui.column().classes("w-full mx-auto bb-main-column").style(
-        f"max-width: {max(760, int(max_width))}px; gap: 14px"
+        f"max-width: {PAGE_WIDTH}px; --mf-page: {max(760, int(max_width))}px; gap: 14px"
     ):
         yield

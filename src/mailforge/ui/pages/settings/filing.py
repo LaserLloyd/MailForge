@@ -1,4 +1,4 @@
-"""Settings > Filing and taxes: where receipts and payments go on the mail server."""
+"""Where receipts and payments go on the mail server: a part of Settings > Inbox."""
 
 from __future__ import annotations
 
@@ -7,15 +7,11 @@ from datetime import datetime, timezone
 from ... import settings_kit as kit
 from ._ctx import Ctx
 
-TITLE = "Filing and taxes"
-ICON = "folder_special"
-INTRO = "Receipts and payments can be filed into their own folders on your mail server."
-
 
 def render(ctx: Ctx) -> None:
     settings, store = ctx.settings, ctx.store
     tg = getattr(settings, "tagging", None)
-    with kit.section("Filing", "Filing moves mail on the server, and only when the rules are sure. "
+    with kit.section("Filing and taxes", "Filing moves mail on the server, and only when the rules are sure. "
                                "Only mail that arrives after you turn it on is filed.", id="filing-folders"):
         if tg is None:
             kit.empty("Not available")
@@ -39,7 +35,9 @@ def render(ctx: Ctx) -> None:
             kit.switch_row("File receipts and payments automatically",
                            "Into the folders below, on the mail server.", id="filing-auto",
                            value=bool(tg.auto_file), on_change=set_auto)
-            kit.text_row("Receipts folder", "", id="filing-receipts", value=tg.receipts_folder,
+            kit.text_row("Receipts folder", "Its name on the mail server.", id="filing-receipts", value=tg.receipts_folder,
                          on_save=folder("receipts_folder", "Receipts"))
-            kit.text_row("Payments folder", "", id="filing-payments", value=tg.payments_folder,
+            kit.text_row("Payments folder", "Its name on the mail server.", id="filing-payments", value=tg.payments_folder,
                          on_save=folder("payments_folder", "Payments"))
+            with kit.row("Taxes", "Receipts and payments by year, with a file to hand on.", id="filing-taxes"):
+                kit.link_button("Open taxes", "/taxes")

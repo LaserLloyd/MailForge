@@ -12,6 +12,7 @@ from ...db.store import DEFAULT_SITE_ID
 from .. import markdown as markdown_ui
 from ..confirm import ask_first
 from .. import theme
+from .. import triage_view as TV
 
 log = logging.getLogger(__name__)
 
@@ -41,10 +42,8 @@ def render(
     site = site if site in sites else next(iter(sites))
     state = {"site": site}
 
-    ui.label(
-        "Templates insert subject and body text only. They never change the recipient, "
-        "approval state, or send an email."
-    ).style("color: var(--text-secondary)")
+    theme.note("A template fills in the subject and the text. It never changes who a mail goes to, "
+               "and it never sends one.")
 
     def _site_url(value: str) -> str:
         params: dict[str, Any] = {"site": value}
@@ -56,12 +55,8 @@ def render(
             params["message_id"] = message_id
         return "/settings/drafting/templates?" + urlencode(params)
 
-    with ui.tabs(
-        value=site,
-        on_change=lambda e: ui.navigate.to(_site_url(str(e.value))),
-    ).props("dense no-caps"):
-        for sid, label in sites.items():
-            ui.tab(sid, label=label)
+    if len(sites) > 1:  # one site needs no choice
+        TV.tab_row("Site", list(sites.items()), site, _site_url)
 
     @ui.refreshable
     def _cards() -> None:
@@ -79,7 +74,7 @@ def render(
                 "width: min(760px, 94vw); max-width: 760px; gap: 10px"
             ):
                 ui.label("Edit response template" if row else "New response template").style(
-                    "font-size: 17px; font-weight: 800"
+                    "font-size: 18px; font-weight: 700"
                 )
                 name = ui.input(
                     "Name", value=str(_value(row, "name", "") or "")
@@ -100,7 +95,7 @@ def render(
                 ui.label(
                     "Allowed placeholders: {{first_name}}, {{site_name}}, {{signature}}, "
                     "{{today}}, {{question}}, {{next_step}}"
-                ).style("font-size: 11.5px; color: var(--text-tertiary)")
+                ).style("font-size: 12.5px; color: var(--text-tertiary)")
 
                 def _save() -> None:
                     try:
@@ -139,60 +134,48 @@ def render(
                 ui.notify(f"Delete failed: {e}", type="negative")
 
         with ui.row().classes("w-full items-center").style("margin-bottom: 12px"):
-            ui.label(f"{sites.get(state['site'], state['site'])} response templates").style(
-                "font-size: 17px; font-weight: 800"
-            )
+            ui.label(f"{sites.get(state['site'], state['site'])} templates").classes("mf-h")
             ui.space()
             ui.button("New template", icon="add", on_click=lambda: _editor()).props(
                 "unelevated no-caps color=primary"
             )
 
         if not rows:
-            ui.label("No templates for this site.").style("color: var(--text-secondary)")
+            theme.empty("article", "No templates for this site", "Add the replies you write again and again.")
             return
-        with ui.row().classes("w-full items-stretch").style(
-            "gap: 12px; flex-wrap: wrap"
-        ):
+        with ui.element("div").classes("mf-cards"):
             for row in rows:
                 tid = int(_value(row, "id"))
-                with ui.card().classes("bb-card").style(
-                    "padding: 14px; flex: 1 1 360px; max-width: 620px; min-width: 0"
-                ):
+                with ui.card().classes("bb-card").style("padding: 16px; gap: 8px; min-width: 0"):
                     with ui.row().classes("w-full items-center no-wrap"):
                         with ui.column().classes("col").style("gap: 1px; min-width: 0"):
-                            ui.label(str(_value(row, "name", "Template"))).style(
-                                "font-weight: 800"
-                            )
+                            ui.label(str(_value(row, "name", "Template"))).classes("mf-h")
                             ui.label(str(_value(row, "category", "General"))).style(
-                                "font-size: 11.5px; color: var(--text-tertiary)"
+                                "font-size: 12.5px; color: var(--text-tertiary)"
                             )
                         if _value(row, "is_system", 0):
-                            theme.badge("BUILT IN", "accent")
+                            theme.badge("Built in")
                     template_subject = str(_value(row, "subject", "") or "")
                     if template_subject:
                         ui.label(template_subject).style(
-                            "font-size: 12.5px; color: var(--text-secondary); "
-                            "font-weight: 700"
+                            "font-size: 13px; color: var(--text-secondary)"
                         )
-                    with ui.expansion("Preview", icon="visibility").classes(
-                        "w-full bb-card"
-                    ):
+                    with ui.expansion("Preview").classes("w-full mf-inset"):
                         markdown_ui.safe_markdown(str(_value(row, "body", "") or ""))
                     params: dict[str, Any] = {"template_id": tid}
                     if to:
                         params["to"] = to
                     if subject:
                         params["subject"] = subject
-                    with ui.row().classes("w-full justify-end"):
+                    with ui.row().classes("w-full items-center").style("gap: 6px; margin-top: auto"):
                         ui.button(
                             "Use",
-                            icon="edit",
                             on_click=lambda _e, p=dict(params): ui.navigate.to(
                                 "/compose?" + urlencode(p)
                             ),
-                        ).props("unelevated no-caps color=primary")
+                        ).props("outline no-caps color=primary")
                         ui.button(
-                            "Edit", icon="settings", on_click=lambda _e, r=row: _editor(r)
+                            "Edit", on_click=lambda _e, r=row: _editor(r)
                         ).props("flat no-caps")
                         if not _value(row, "is_system", 0):
                             ui.button(
@@ -202,6 +185,6 @@ def render(
                                     "Its text is gone for good. This cannot be undone.",
                                     "Delete template", lambda: _delete(i),
                                 ),
-                            ).props("flat round dense color=negative")
+                            ).props('flat round dense color=negative aria-label="Delete template"')
 
     _cards()

@@ -42,17 +42,16 @@ def _verify_banner(store: object) -> None:
         ui.label(f"Chain verification unavailable: {e}").style("color: var(--warning-text)")
         return
 
-    with ui.row().classes("w-full items-center bb-card q-pa-md").style("gap: 10px"):
+    with ui.row().classes("w-full items-center no-wrap bb-card q-pa-md").style("gap: 10px"):
         if ok:
             ui.icon("verified", size="22px").style("color: var(--success-text)")
-            ui.label(f"Hash chain verified — {checked} event(s), no tampering detected.").style(
+            ui.label(f"The log is intact: {checked} event(s) checked, none was changed.").style(
                 "color: var(--success-text); font-weight: 600"
             )
         else:
             ui.icon("gpp_bad", size="22px").style("color: var(--danger-text)")
             ui.label(
-                f"HASH CHAIN BROKEN at entry index {bad_index} — the audit log "
-                "was modified outside the app."
+                f"The log was changed outside MailForge: the hash chain breaks at entry {bad_index}."
             ).style("color: var(--danger-text); font-weight: 700")
 
 
@@ -72,14 +71,12 @@ def _event_list(store: object) -> None:
     ]
 
     if not shown:
-        with ui.column().classes("w-full items-center q-pa-xl").style("gap: 6px"):
-            ui.icon("history", size="40px").style("color: var(--text-tertiary)")
-            ui.label("No audit events match.").style("color: var(--text-secondary)")
+        theme.empty("history", "No events match", "Choose another actor or event.")
         return
 
-    with ui.column().classes("w-full").style("gap: 6px"):
+    with ui.element("div").classes("bb-card mf-list"):
         for r in shown:
-            with ui.element("div").classes("bb-row w-full").style("cursor: default"):
+            with ui.element("div").classes("bb-row bb-row--still w-full"):
                 with ui.row().classes("w-full items-center no-wrap bb-split").style("gap: 10px"):
                     theme.badge(r["event"], _EVENT_KINDS.get(r["event"], ""))
                     ui.label(r["actor"]).style("font-weight: 600; font-size: 13px")
@@ -97,7 +94,7 @@ def _event_list(store: object) -> None:
                         "overflow: hidden; text-overflow: ellipsis"
                     )
                     ui.label((r["ts"] or "")[:19].replace("T", " ")).style(
-                        "font-size: 11.5px; color: var(--text-tertiary); flex-shrink: 0"
+                        "font-size: 12px; color: var(--text-tertiary); flex-shrink: 0"
                     )
 
 
@@ -121,15 +118,12 @@ def _agent_notes(store: object) -> None:
         log.debug("list_agent_notes failed: %s", e)
         rows = []
     with ui.expansion(
-        f"Agent notes — {len(rows)} recorded", icon="sticky_note_2", value=bool(rows)
+        f"Agent notes ({len(rows)})", icon="sticky_note_2", value=bool(rows)
     ).classes("w-full bb-card"):
-        ui.label(
-            "Durable memory shared with your email agents: recorded "
-            "actions and context that explain mail patterns (kept even after "
-            "chat history is gone)."
-        ).style("font-size: 12px; color: var(--text-secondary)")
+        theme.note("What your agents wrote down about your mail and why they acted. "
+                   "They can all read it, and it is kept after their chats are gone.")
         if not rows:
-            ui.label("No notes yet — agents record them via the bridge.").style(
+            ui.label("No notes yet. Agents add them as they work.").style(
                 "color: var(--text-secondary)"
             )
             return
@@ -147,7 +141,7 @@ def _agent_notes(store: object) -> None:
                         )
                         ui.label(
                             f"{r['author']} · {(r['created_at'] or '')[:19].replace('T', ' ')}"
-                        ).style("font-size: 11px; color: var(--text-tertiary)")
+                        ).style("font-size: 12px; color: var(--text-tertiary)")
 
 
 #: How far back a change can be undone from here.
@@ -230,6 +224,10 @@ def _changes(store: object, settings: object) -> None:
     listing()
 
 
+def _choices(values: list[str]) -> dict[str, str]:
+    return {v: "All" if v == "all" else v for v in values}
+
+
 def reset_stale_filters(actors: list[str], events: list[str]) -> None:
     """Fall back to "all" for a remembered filter no longer among the options."""
     if _view.get("actor") not in actors:
@@ -254,18 +252,15 @@ def render(store: object, settings: object = None) -> None:
     # the last _LIMIT events, ui.select would raise (a 500 on every load).
     reset_stale_filters(actors, events)
 
-    with ui.row().classes("w-full items-center").style("gap: 10px"):
+    with ui.element("div").classes("mf-bar"):
         ui.select(
-            actors, value=_view["actor"], label="Actor",
+            _choices(actors), value=_view["actor"], label="Who",
             on_change=lambda e: (_view.update(actor=e.value), _event_list.refresh()),
-        ).props("dense outlined").classes("w-40")
+        ).props("dense outlined").style("flex: 1 1 130px; max-width: 200px; min-width: 0")
         ui.select(
-            events, value=_view["event"], label="Event",
+            _choices(events), value=_view["event"], label="Event",
             on_change=lambda e: (_view.update(event=e.value), _event_list.refresh()),
-        ).props("dense outlined").classes("w-40")
-        ui.space()
-        ui.label(f"showing the last {_LIMIT} events").style(
-            "font-size: 12px; color: var(--text-tertiary)"
-        )
+        ).props("dense outlined").style("flex: 1 1 130px; max-width: 200px; min-width: 0")
+        ui.label(f"The last {_LIMIT} events").classes("mf-legend mf-bar__end")
 
     _event_list(store)

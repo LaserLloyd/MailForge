@@ -37,7 +37,7 @@ def _setup(tmp_path, settings):
 
 async def _send(user, sent):
     await user.open("/")
-    user.find(kind=ui.button, content="Send...").click()
+    user.find(kind=ui.button, content="Send…").click()
     await user.should_see("Send now")
     user.find(kind=ui.button, content="Send now").click()
     for _ in range(60):
@@ -121,6 +121,6 @@ async def test_the_editor_says_how_many_notes_it_uses(tmp_path, monkeypatch):
     settings.ai.features.learning = False
     async with user_simulation(root) as user:
         await user.open("/")
-        await user.should_see("drafted reply")
+        await user.should_see("Your reply")
         assert not any("Using" in (getattr(e, "text", "") or "") for e in user.client.elements.values())
     store.close()

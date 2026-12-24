@@ -39,13 +39,14 @@ PAGES = {
     "compose": "/compose",
     "outbox": "/outbox",
     "senders": "/senders",
+    "taxes": "/taxes",
     "keys": "/settings/keys",
     "settings": "/settings",
     "settings-mailboxes": "/settings/mailboxes",
     "settings-ai": "/settings/ai",
     "settings-drafting": "/settings/drafting",
-    "settings-tags": "/settings/triage",
-    "settings-filing": "/settings/filing",
+    "settings-inbox": "/settings/inbox",
+    "settings-agents": "/settings/agents",
     "settings-appearance": "/settings/appearance",
     "settings-privacy": "/settings/privacy",
     "settings-about": "/settings/about",
@@ -58,9 +59,9 @@ PAGES = {
 JS = r"""
 () => {
   const out = [];
-  // The action bar is sticky by design (it floats over scrolled content);
+  // The action bars are sticky by design (they float over scrolled content);
   // measure the flow layout so only real collisions are reported.
-  document.querySelectorAll('.bb-sticky-actions').forEach(e => e.style.position = 'static');
+  document.querySelectorAll('.bb-sticky-actions, .mf-reader-actions, .ui-savebar').forEach(e => e.style.position = 'static');
   const vw = window.innerWidth;
   const se = document.scrollingElement;
   if (se.scrollWidth > vw) out.push({k: 'hscroll', d: `scrollWidth ${se.scrollWidth} > innerWidth ${vw}`});
@@ -70,6 +71,7 @@ JS = r"""
     return false;
   };
   const visible = (el) => {
+    if (el.checkVisibility && !el.checkVisibility()) return false;   // e.g. inside a closed <details>
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden' || faded(el)) return false;
     const r = el.getBoundingClientRect();

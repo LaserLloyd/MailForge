@@ -40,27 +40,24 @@ SECTIONS: list[tuple[str, str, str, str, str]] = [
     (
         "potential",
         "Potential spam",
-        "Not clearly related to your published content — unsolicited sales, cold "
-        "outreach, or anything the screener could not place. Mostly junk, but a "
-        "real enquiry can land here, so check before you empty it.",
+        "Unasked-for sales, cold outreach, or anything the screener could not place. "
+        "Mostly junk, but a real enquiry can land here: check before you empty it.",
         "POTENTIAL_SPAM",
         "warning",
     ),
     (
         "issue",
         "Likely scam or phishing",
-        "Account, security, payment, renewal, and legal claims — plus senders "
-        "forging one of your own domains. Never act on a link in these; open the "
-        "provider's own site yourself.",
+        "Account, security, payment, renewal and legal claims, and senders forging one "
+        "of your own domains. Never act on a link in these: open the provider's own site yourself.",
         "POTENTIAL_ISSUE",
         "error",
     ),
     (
         "confirmed",
         "Confirmed spam",
-        "Already filtered — you marked it, it matched a sender or subject "
-        "pattern you taught the screener, a built-in spam or phishing rule "
-        "caught it, or the model classified it as spam.",
+        "Already filtered: you marked it, it matched a sender or subject you taught the "
+        "screener, a built-in spam or phishing rule caught it, or the model called it spam.",
         "SPAM",
         "error",
     ),
@@ -148,7 +145,7 @@ def _apply_label(store: object, message_ids: list[int], label: str) -> tuple[int
 def _due_text(due_at: Any) -> tuple[str, str]:
     """(human due text, tone) for a scheduled-deletion row."""
     if not due_at:
-        return ("deletes on the next sweep — spam is not held", "error")
+        return ("deletes on the next sweep; spam is not held", "error")
     try:
         due = datetime.fromisoformat(str(due_at))
         if due.tzinfo is None:
@@ -165,8 +162,8 @@ def _due_text(due_at: Any) -> tuple[str, str]:
     if days <= 0:
         return (f"due now ({stamp})", "error")
     if days <= 7:
-        return (f"deletes in {days} day{'s' if days != 1 else ''} — {stamp}", "warning")
-    return (f"deletes in {days} days — {stamp}", "text-secondary")
+        return (f"deletes in {days} day{'s' if days != 1 else ''}, on {stamp}", "warning")
+    return (f"deletes in {days} days, on {stamp}", "text-secondary")
 
 
 def _render_row(
@@ -183,7 +180,7 @@ def _render_row(
     miserable. The ↗ button opens the full message in a new tab.
     """
     message_id = int(_value(row, "id"))
-    container = ui.element("div").classes("bb-row w-full")
+    container = ui.element("div").classes("bb-row w-full").props("role=group")
     with container:
         with ui.row().classes("w-full items-start no-wrap").style("gap: 9px"):
             checkbox = (
@@ -202,7 +199,7 @@ def _render_row(
                 lambda e, mid=message_id: on_click_intent(mid, _shift_held(e)),
                 ["shiftKey"],
             )
-            checkbox.tooltip("Select message — shift-click to select a range")
+            checkbox.tooltip("Select. Shift-click selects a range")
             with ui.column().classes("col").style("gap: 2px; min-width: 0"):
                 with ui.row().classes("w-full items-center no-wrap").style("gap: 6px"):
                     ui.label(
@@ -211,13 +208,11 @@ def _render_row(
                             or _value(row, "from_name")
                             or "(unknown sender)"
                         )
-                    ).classes("bb-clip-1").style("font-weight: 700; font-size: 12.5px")
+                    ).classes("bb-clip-1").style("font-weight: 650; font-size: 14px")
                     ui.space()
-                    ui.label(_short_time(_value(row, "received_at"))).style(
-                        "font-size: 10.5px; color: var(--text-tertiary); flex-shrink: 0"
-                    )
+                    ui.label(_short_time(_value(row, "received_at"))).classes("mf-time")
                 theme.subject_label(
-                    _value(row, "subject"), style="font-size: 13px; font-weight: 650"
+                    _value(row, "subject"), style="font-size: 13.5px"
                 )
                 text, text_tone = subtitle
                 if text:
@@ -226,7 +221,7 @@ def _render_row(
                             f"color: {theme.tone_text(text_tone)}; margin-top: 2px; flex-shrink: 0"
                         )
                         ui.label(text).style(
-                            f"font-size: 11.5px; color: {theme.tone_text(text_tone)}; "
+                            f"font-size: 12.5px; color: {theme.tone_text(text_tone)}; "
                             "overflow-wrap: anywhere"
                         )
                 with ui.row().classes("w-full items-center").style("gap: 4px"):
@@ -251,15 +246,11 @@ def _render_row(
                         on_click=lambda mid=message_id: ui.navigate.to(
                             f"/mail/{mid}", new_tab=True
                         ),
-                    ).props("flat round dense size=sm")
+                    ).props('flat round dense aria-label="Open the full message in a new tab"').classes("mf-listmore")
                     open_btn.on("click", js_handler="event => event.stopPropagation()")
                     open_btn.tooltip("Open the full message in a new tab")
                 body = str(_value(row, "sanitized_text", "") or "")
-                preview = ui.label(_snippet(body, 700) if body else "(no preview here)").style(
-                    "font-size: 11.5px; color: var(--text-tertiary); white-space: pre-wrap; "
-                    "overflow-wrap: anywhere; border-left: 2px solid var(--border-strong); "
-                    "padding-left: 9px; margin-top: 4px"
-                )
+                preview = ui.label(_snippet(body, 700) if body else "(no preview here)").classes("mf-preview--full")
                 preview.set_visibility(False)
 
     container.on("click", lambda: preview.set_visibility(not preview.visible))
@@ -289,33 +280,31 @@ def _box(
     bulk_buttons: list[Any] = []
     syncing = False
 
-    with ui.card().classes("w-full bb-card").style(
-        f"padding: 0; gap: 0; border-color: {theme.tone_border(tone)}"
-    ):
-        with ui.column().classes("w-full").style("padding: 13px 15px 10px; gap: 3px"):
+    with ui.card().classes("w-full bb-card").style("padding: 0; gap: 0"):
+        with ui.column().classes("w-full").classes("mf-boxhead"):
             with ui.row().classes("w-full items-center no-wrap").style("gap: 9px"):
                 ui.icon(icon, size="21px").style(f"color: {theme.tone_text(tone)}")
-                ui.label(title).style("font-size: 16px; font-weight: 800")
+                ui.label(title).classes("mf-h")
                 theme.badge(
                     f"{len(rows)}{'+' if len(rows) >= _LIMIT else ''}",
                     "warning" if tone == "warning" else "error",
                 )
-            ui.label(blurb).style(
-                "font-size: 12px; color: var(--text-secondary); max-width: 920px"
-            )
+            theme.note(blurb)
 
         if not rows:
-            with ui.column().classes("w-full items-center").style("padding: 16px"):
-                ui.icon("check_circle", size="24px").style("color: var(--success-text)")
-                ui.label(empty_text).style("font-size: 12.5px; color: var(--text-secondary)")
+            with ui.row().classes("w-full items-center").style("padding: 0 16px 16px; gap: 8px"):
+                ui.icon("check_circle", size="20px").style("color: var(--success-text)")
+                ui.label(empty_text).style("font-size: 13px; color: var(--text-secondary)")
             return
 
         def _sync() -> None:
             nonlocal syncing
             n = len(selection.ids)
-            count_label.set_text(f"{n} selected" if n else "Select messages")
-            for button in bulk_buttons:
+            count_label.set_text(f"{n} selected" if n else "Pick mail to mark or delete it")
+            bulk.classes(**({"add": "mf-bulk--on"} if n else {"remove": "mf-bulk--on"}))
+            for button in bulk_buttons:  # the buttons come with the first tick
                 button.enable() if n else button.disable()
+                button.set_visibility(bool(n))
             if bool(select_all.value) != selection.all_selected:
                 syncing = True
                 select_all.set_value(selection.all_selected)
@@ -347,24 +336,14 @@ def _box(
             _sync()
 
         with (
-            ui.row()
-            .classes("w-full items-center bb-toolbar")
-            .style(
-                "gap: 6px; padding: 7px 12px; background: var(--surface-1); "
-                "border-top: 1px solid var(--border); border-bottom: 1px solid var(--border)"
-            )
-        ):
+            ui.row().classes("w-full items-center mf-bulk")
+        ) as bulk:
             select_all = ui.checkbox("Select all", on_change=_select_all).props("dense")
-            count_label = ui.label("Select messages").style(
-                "font-size: 12px; color: var(--text-secondary)"
-            )
-            ui.label("shift-click for a range · click a row to preview").classes(
-                "bb-header-note"
-            ).style("font-size: 11px; color: var(--text-tertiary)")
+            count_label = ui.label("").style("font-size: 13px; color: var(--text-secondary)")
             ui.space()
             bulk_buttons.extend(actions(lambda: selection.ids, rows) or [])
 
-        with ui.column().classes("w-full").style("gap: 7px; padding: 10px"):
+        with ui.element("div").classes("mf-list"):
             for row in rows:
                 message_id = int(_value(row, "id"))
                 checkboxes[message_id] = _render_row(
@@ -388,7 +367,7 @@ def render(store: object, settings: object, account: str = "") -> None:
     server_note = {
         "trash": "Deleting also moves the message to your provider's Trash folder.",
         "expunge": "Deleting also removes the message from the mail server permanently.",
-        "off": "Provider-side deletion is switched off — the mail server keeps its copy.",
+        "off": "Provider-side deletion is switched off: the mail server keeps its copy.",
     }[mode]
 
     def _go(**changes: str) -> None:
@@ -422,7 +401,7 @@ def render(store: object, settings: object, account: str = "") -> None:
         # host runs into the socket timeout), and the dialog is already gone —
         # without a progress notice the page just looks frozen.
         progress = ui.notification(
-            f"Deleting {len(ids)} message(s) — contacting the mail server…",
+            f"Deleting {len(ids)} message(s): contacting the mail server…",
             spinner=True,
             timeout=None,
         )
@@ -442,7 +421,7 @@ def render(store: object, settings: object, account: str = "") -> None:
             ui.notify(report.summary(), type="positive" if report.ok else "warning", timeout=8000)
             for err in report.errors:
                 ui.notify(
-                    f"The mail server refused the delete — {err}. The local copy is gone; "
+                    f"The mail server refused the delete: {err}. The local copy is gone; "
                     "the next sweep retries the server.",
                     type="negative",
                     timeout=10000,
@@ -481,14 +460,14 @@ def render(store: object, settings: object, account: str = "") -> None:
         if label == "SPAM":
             ui.notify(
                 f"Marked {changed} message(s) as spam and learned the sender/subject "
-                "patterns — similar mail is filtered from now on. Nothing was deleted; "
+                "patterns. Similar mail is filtered from now on. Nothing was deleted; "
                 "use Delete when you want them gone.",
                 type="positive",
                 timeout=8000,
             )
         else:
             ui.notify(
-                f"Marked {changed} message(s) as legitimate — they return to normal "
+                f"Marked {changed} message(s) as legitimate. They return to normal "
                 "triage and similar mail is no longer held back from the AI.",
                 type="positive",
                 timeout=8000,
@@ -529,24 +508,18 @@ def render(store: object, settings: object, account: str = "") -> None:
         _reload()
 
     # ---------------- header ----------------
-    with ui.row().classes("w-full items-center bb-toolbar"):
-        with ui.column().classes("col").style("gap: 2px; min-width: 0"):
-            ui.label(
-                "Everything the screener held back from the AI, grouped by how likely it "
-                "is to be a scam."
-            ).style("font-size: 12.5px; color: var(--text-secondary)")
-            ui.label(
-                f"Spam and scam mail is deleted immediately. Anything else you delete is "
-                f"held for {days} days, then removed automatically. {server_note}"
-            ).style("font-size: 12px; color: var(--text-tertiary)")
-        ui.space()
+    with ui.element("div").classes("mf-bar"):
+        theme.note(
+            "Mail held back from the AI, grouped by how likely it is to be a scam. Spam and scam mail "
+            f"you delete goes at once; anything else waits {days} days first. {server_note}"
+        ).classes("col").style("flex: 1 1 320px")
         if accounts:
             ui.select(
                 {"": "All mailboxes", **{name: name for name in accounts}},
                 value=account,
                 on_change=lambda e: _go(account=str(e.value or "")),
-            ).props("dense outlined").classes("w-52 bb-toolbar-grow")
-        ui.button(icon="refresh", on_click=_reload).props("flat round dense").tooltip("Reload")
+            ).props('dense outlined aria-label="Mailbox"').style("flex: 0 1 220px; min-width: 180px")
+        ui.button(icon="refresh", on_click=_reload).props('flat round dense aria-label="Reload"').tooltip("Reload")
 
     @ui.refreshable
     def _boxes() -> None:
@@ -620,7 +593,7 @@ def render(store: object, settings: object, account: str = "") -> None:
             title="Scheduled for deletion",
             blurb=(
                 f"Mail you deleted elsewhere in the app waits here for {days} days, then "
-                "is removed for good — from this app and from the mail server. Restore "
+                "is removed for good, from this app and from the mail server. Restore "
                 "anything you want back before its date."
             ),
             icon="schedule",
@@ -651,4 +624,4 @@ def render(store: object, settings: object, account: str = "") -> None:
     ui.label(
         "Links in these messages are never loaded or clickable. For any account, "
         "payment, renewal, or security claim, open the provider's site yourself."
-    ).style("font-size: 11.5px; color: var(--text-tertiary)")
+    ).classes("mf-note")

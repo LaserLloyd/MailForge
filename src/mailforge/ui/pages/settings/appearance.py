@@ -7,13 +7,13 @@ from ._ctx import Ctx
 
 TITLE = "Appearance"
 ICON = "palette"
+HINT = "The colour theme"
 INTRO = "Pick how MailForge looks. The choice is remembered on this device."
 
 
 def render(ctx: Ctx) -> None:
-    with kit.section("Theme", "Ten themes, including high-contrast and a night-red one for dark rooms.",
-                     id="appearance-theme"):
+    with kit.section("Colours", "", id="appearance-theme"):
         with kit.card():
-            with kit.row("Theme", "Applies at once and stays after you close the page.",
+            with kit.row("Theme", "Light, dark, high-contrast and a night-red one for dark rooms. Applies at once.",
                          id="appearance-picker"):
                 kit.theme_select("appearance-picker-c")

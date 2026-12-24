@@ -412,7 +412,7 @@ class IMAPListener:
         self.sync.update(self.account.name, state="stopped")
 
     def _note_key(self, ok: bool) -> None:
-        """Settings > Keys shows when each password last worked or was refused."""
+        """Settings > Passwords and keys shows when each password last worked or was refused."""
         from ..credentials import note
 
         note(self.store, f"imap:{self.account.name}", ok)

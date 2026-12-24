@@ -1,4 +1,4 @@
-"""Settings > Agents and permissions: who may read or sort your mail, and what each may do.
+"""Settings > Agents: who may read or sort your mail, and what each may do.
 
 Everything here changes things only from the owner's signed-in session: the page is served
 after the sign-in gate, and the handlers below are closures of that page. There is no API
@@ -32,8 +32,9 @@ from ._ctx import Ctx
 
 log = logging.getLogger(__name__)
 
-TITLE = "Agents and permissions"
+TITLE = "Agents"
 ICON = "smart_toy"
+HINT = "Programs that read or sort your mail"
 INTRO = ("Agents are programs, such as an assistant, that read or sort your mail for you. "
          "You decide what each one may do, mailbox by mailbox.")
 
@@ -237,16 +238,13 @@ def render(ctx: Ctx) -> None:
     with kit.section("Your agents", "Each agent has its own key. Open one to change what it may do "
                                     "or to see what it did.", id="agents-list"):
         if not agents:
-            kit.empty("No agents yet", "Add one below to let a program read or sort your mail.",
-                      lambda: kit.button("Add an agent", "primary",
-                                         on_click=lambda: ui.run_javascript(
-                                             "document.getElementById('agents-add').scrollIntoView()")))
+            kit.empty("No agents yet", "Add one below to let a program read or sort your mail.")
         else:
             with kit.card():
                 for a in agents:
                     _agent_row(ctx, a)
 
-    _add_form(ctx)
+    _add_form(ctx, open=not agents)
 
 
 def _agent_row(ctx: Ctx, a: Any) -> None:
@@ -267,40 +265,42 @@ def _agent_row(ctx: Ctx, a: Any) -> None:
                    on_click=lambda _e=None, i=a["id"]: ui.navigate.to(f"/settings/agents/agent/{quote(i)}"))
 
 
-def _add_form(ctx: Ctx) -> None:
+def _add_form(ctx: Ctx, *, open: bool = False) -> None:
     boxes = {m: m for m in _mailboxes(ctx)}
     form = kit.Form("newagent")
-    with kit.section("Add an agent", "You get its key once, after adding. Nothing is allowed until you "
-                                     "tick it: the preset only fills in the first ticks.", id="agents-add"):
-        with kit.card():
-            name_row = form.text("name", "Name", "What you will see in lists, for example Mail reader.",
-                                 placeholder="Mail reader")
-            id_row = form.text("id", "Short id", "Lowercase letters, digits, - and _. Leave empty to use the name.",
-                               placeholder="mail-reader")
-            preview = kit.result(id="newagent-id-preview").style(
-                "display: block; padding: 8px 16px 10px; font-size: 12.5px; color: var(--text-secondary)")
+    with kit.section("Add an agent" if open else "", "", id="agents-add"):
+        with kit.add_panel("Add agent", id="newagent", focus="newagent-name-c", open=open) as cancel:
+            with kit.card():
+                if not open:
+                    kit.tag("Add an agent", "h3", "mf-card-title")
+                name_row = form.text("name", "Name", "What you will see in lists, for example Mail reader.",
+                                     placeholder="Mail reader")
+                id_row = form.text("id", "Short id", "Lowercase letters, digits, - and _. Leave empty to use the name.",
+                                   placeholder="mail-reader")
+                preview = kit.result(id="newagent-id-preview").classes("mf-preview")
 
-            def show_preview(e: Any) -> None:
-                a = e.args or {}
-                kit.say(preview, id_preview(str(a.get("name") or ""), str(a.get("id") or "")), None)
+                def show_preview(e: Any) -> None:
+                    a = e.args or {}
+                    kit.say(preview, id_preview(str(a.get("name") or ""), str(a.get("id") or "")), None)
 
-            for part in (name_row, id_row):
-                list(part.control)[0].on(
-                    "input", show_preview, throttle=0.15, leading_events=False,
-                    js_handler="(e) => emit({name: document.getElementById('newagent-name-c').value, "
-                               "id: document.getElementById('newagent-id-c').value})")
-        with kit.section("Start from", "The preset only fills in the first ticks. You can change each one "
-                                       "afterwards.", id="agents-add-preset"):
-            form.radios("preset", "Start from", PRESET_CHOICES, "reader")
-        with kit.section("Mailboxes it may use", "Pick the mailboxes it gets the preset's ticks in.",
-                         id="agents-add-mailboxes"):
-            if boxes:
-                form.checks("mailboxes", "Mailboxes it may use", boxes, set())
-            else:
-                kit.empty("No mailbox yet", "Add a mailbox first (Settings, Mailboxes).")
-        res = kit.result(id="newagent-result")
-        with kit.actions():
-            kit.button("Add agent", "primary", on_click=lambda: _add())
+                for part in (name_row, id_row):
+                    next(c for c in part.control if c.tag == "input").on(
+                        "input", show_preview, throttle=0.15, leading_events=False,
+                        js_handler="(e) => emit({name: document.getElementById('newagent-name-c').value, "
+                                   "id: document.getElementById('newagent-id-c').value})")
+            with kit.section("Start from", "This only fills in the first ticks. You can change each one afterwards.", id="agents-add-preset"):
+                form.radios("preset", "Start from", PRESET_CHOICES, "reader")
+            with kit.section("Mailboxes it may use", "It gets those ticks in the mailboxes you pick.",
+                             id="agents-add-mailboxes"):
+                if boxes:
+                    form.checks("mailboxes", "Mailboxes it may use", boxes, set())
+                else:
+                    kit.empty("No mailbox yet", "Add a mailbox first (Settings, Mailboxes).")
+            res = kit.result(id="newagent-result")
+            kit.tag("You get its key once, after adding.", "p", "set-note")
+            with kit.actions():
+                kit.button("Add agent", "primary", on_click=lambda: _add())
+                cancel()
 
     async def _add() -> None:
         v = await form.values()
@@ -607,7 +607,7 @@ def _preset_section(ctx: Ctx, aid: str) -> None:
 
 def _limits(ctx: Ctx, aid: str) -> None:
     current = effective(astore.agent_limits(ctx.store, aid))
-    with kit.more("adv", "Advanced: limits", "How much the agent may do before it is slowed down.",
+    with kit.more("adv", "Limits", "How many calls, changes, drafts and exports are allowed before it is slowed down",
                   id="agent-limits"):
         with kit.card():
             for name, (label, hint) in LIMIT_LABELS.items():

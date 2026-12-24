@@ -55,7 +55,7 @@ embedding_key_env = ""            # variable with that server's key; the chat se
 # Against StudioForge both ids are `publisher/repo/stem`; run `mailforge llm-check` to verify them.
 ttl_seconds = 1800
 context_length = 8192
-primary = "local"                 # or "api": a hosted model does chat work (set in Settings → AI model)
+primary = "local"                 # or "api": a hosted model does chat work (set in Settings, AI)
 api_preset = ""                   # minimax | deepseek | openai | openrouter | custom
 api_base_url = ""                 # https (plain http only on loopback or a private network)
 api_model = ""

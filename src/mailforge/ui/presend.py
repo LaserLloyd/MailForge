@@ -967,10 +967,10 @@ async def _confirm_dialog(
     with ui.dialog().props("persistent") as dialog, ui.card().style(
         "gap: 10px; width: min(580px, 92vw); max-width: 92vw"
     ):
-        ui.label(title).style("font-weight: 800; font-size: 16px")
+        ui.label(title).style("font-weight: 700; font-size: 18px")
         if info is not None and info.agent:
             with ui.column().classes("w-full").style(
-                "gap: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, #f3f3f3)"
+                "gap: 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--surface-3, #f3f3f3)"
             ).props("data-testid=presend-agent"):
                 ui.label(f"Written by {info.agent}").style("font-size: 13.5px; font-weight: 700")
                 if not info.edited_by_you:
@@ -1043,13 +1043,20 @@ async def _confirm_dialog(
                     ):
                         ui.icon(icon, size="20px").style(f"color: {colour}")
                         with ui.column().style("gap: 0; min-width: 0"):
-                            ui.label(c.label).style(
-                                "font-size: 13.5px; font-weight: 600" if not c.passed
-                                else "font-size: 13px"
-                            )
+                            # A check is named after what it wants ("You've emailed this address
+                            # before"). When it fails, that name says the opposite of the truth,
+                            # so the row says what is wrong instead.
+                            if c.passed or not c.detail:
+                                ui.label(c.label).style(
+                                    "font-size: 13.5px; font-weight: 600" if not c.passed
+                                    else "font-size: 13px"
+                                )
                             if c.detail:
                                 ui.label(c.detail).style(
-                                    f"font-size: 12.5px; color: {colour}; overflow-wrap: anywhere"
+                                    "font-size: 13px; overflow-wrap: anywhere"
+                                    if c.passed else
+                                    f"font-size: 13.5px; font-weight: 600; color: {colour}; "
+                                    "overflow-wrap: anywhere"
                                 )
 
                 for c in hard + soft:

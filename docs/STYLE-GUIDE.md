@@ -30,10 +30,15 @@ If code and this guide disagree, fix whichever one is wrong.
   blocked/rejected states use the danger (`--danger*`) family with an icon
   (`gpp_maybe`) — never a quiet gray badge.
 - **Human-approval messaging stays visible.** `theme.shell()` renders
-  "human approval — nothing sends without you" in the header on every page
-  (hidden only below the 760px breakpoint, where space is the constraint).
+  "Human approval: nothing sends without you" in the header on every page
+  (below 1100px it is in the menu drawer, where it is always shown).
   Any new send/approve flow must keep restating what the AI can and
   cannot do (§8).
+
+- **One obvious next step.** One filled button in a view; the rest are outlined,
+  plain words, or under a **More** menu. No place or action is shown twice.
+- **Text is high on the screen.** One row of controls above a list, two short lines
+  above a mail. A bar that stays in view never covers what is under it.
 
 ---
 
@@ -94,6 +99,14 @@ tokens only**, never a literal colour:
 | `--radius-sm` / `--radius-md` / `--radius-lg` | Radii; `--radius-md` is the standard. |
 | `--font-sans` / `--font-mono` | UI text / code blocks, `.bb-mono`, `<code>`/`<pre>`. |
 
+The settings and setup pages also load the bundle's component layer (`ui-components.css`):
+`.ui-settings-page`, `.ui-setting` rows, `.ui-savebar`. The bundle's `ui-components.js` is not
+loaded: NiceGUI owns the DOM, so `settings_kit.py` writes the same markup and does the
+behaviour in Python.
+
+An outlined or text button uses `color=positive|negative|warning` as usual; `theme.py` gives
+it the `-text` shade there, because the fill shade is too light on Paper and Daylight.
+
 Pages that pass a status tone by name (`"warning"`, `"error"`, `"success"`,
 `"accent-hover"`, ...) resolve it with `theme.tone_text(tone)` for text or an
 icon and `theme.tone_border(tone)` for an edge, so light themes stay readable.
@@ -111,8 +124,7 @@ ones:
 
 | Size | Weight | Where |
 |---|---|---|
-| `18px` | `800` | Full-window reader title, and `mail.py`'s inline message-reader subject (`subject_label(..., full=True)`). |
-| `1.25rem` (20px) | `700` | Draft-detail page header subject — one step up since it's the page's single most important line. |
+| `18px`–`20px` | `700`–`800` | The subject of an open mail (`subject_label(..., full=True)`), the page's most important line. |
 | `16px`–`17px` | `700`–`800` | Dashboard card-section titles ("Needs a reply", etc.), empty-state headlines. |
 | `13px`–`13.5px` | `400`–`700` | Body: list-row subjects (`.bb-subject`), message body (`markdown.plain_text`), row sender names. |
 | `12px`–`12.5px` | `400`–`600` | Secondary descriptive text: reader notes, provenance rows, sender/time lines. |
@@ -137,17 +149,18 @@ with theme.shell("mail", title="Inbox", bridge=bridge, store=store):
 ```
 
 It applies the palette, builds the left drawer (from the module-level `NAV`
-list), builds the header (title, the permanent approval note, a live health
-dot when `bridge` is passed), then yields a centered content column
-(`bb-main-column`) clamped to `max(760, max_width)`px with `gap: 14px`.
-Page code only fills that column.
+list), builds the header (title, the approval note, when mail was last checked, a
+button to check now, whether the AI answers), then yields the content column
+(`bb-main-column`). The column is `PAGE_WIDTH` (1500px) on **every** page, so all pages
+start at the same left edge; `max_width` only narrows what is in it. Page code only
+fills that column, and sets no width of its own.
 
 ### Sidebar
 
-`ui.left_drawer(value=None, fixed=True).props(":breakpoint=760 :width=210")`
-— Quasar's `:breakpoint` collapses it to an overlay below 760px, toggled by
-the hamburger (`.bb-menu-btn`, hidden above 760px). Add pages to `NAV` in
-`theme.py`, not by hand-building a nav button in a page file.
+`ui.left_drawer(value=None, fixed=True).props(":breakpoint=1100 :width=210")`
+— below 1100px it is an overlay, toggled by the menu button (`.bb-menu-btn`). It is the
+only place that lists the pages. Add pages to `NAV` in `theme.py`, not by hand-building
+a nav button in a page file.
 
 ### Content column and card grid
 
@@ -166,22 +179,19 @@ basis and break the wrap.
 
 ### Mail workspace (split pane)
 
-`.bb-mail-workspace` is a CSS grid (`minmax(310px, 390px) minmax(0, 1fr)`)
-holding `.bb-mail-list` (scrolling rows) and `.bb-mail-pane` (scrolling
-reader), each scrolling to `calc(100vh - 160px)`.
+`.bb-mail-workspace` is one bordered grid (`minmax(300px, 400px) minmax(0, 1fr)`): the
+list column `.mf-listcol` with its selection bar and `.bb-mail-list`, and the reader
+`.bb-mail-pane`. Each scrolls on its own. When the page has less than 780px it becomes one
+pane: `mail.py` adds `.has-selection` when a mail is open, and CSS shows the list or the
+mail, never both. Whatever belongs to the list (`mf-listchrome`) goes with it.
 
-### 760px breakpoint
+### Widths
 
-One `@media (max-width: 760px)` block does all responsive work: the drawer
-becomes a slide-over (hamburger appears, header note hides), `.bb-toolbar`
-rows wrap/stack, stat chips shrink their min-width. Most notably, **the mail
-workspace collapses from two panes to one**: `mail.py` adds a
-`.has-selection` class to the workspace div whenever a `message_id` is
-selected, and CSS toggles visibility —
-`.has-selection .bb-mail-list { display: none }`,
-`:not(.has-selection) .bb-mail-pane { display: none }`. No selection shows
-the list; a selection shows the reader full-width with a "Back to inbox"
-button. Follow this pattern for any new split-pane view.
+- **1100px**: the sidebar becomes a drawer; every target is at least 44px high.
+- **Container widths** (`@container page`, 899px and 779px): the control row wraps, the
+  split pane becomes one pane. Prefer these to screen widths.
+- **760px**: list rows keep one action and **More**; the open mail's buttons become a bar at
+  the bottom edge (`.mf-reader-actions`), after the text in the page and never over it.
 
 ---
 
@@ -214,18 +224,25 @@ with ui.element("div").classes("bb-row w-full").on(
     ...
 ```
 
-**`.bb-stat`** — headline-number chip: big number (`.bb-stat-n`, 22px/700)
-over an uppercase label (`.bb-stat-l`, 11.5px). Use for a dashboard-style
-counter. Click affordance is manual — there's no built-in link variant.
+**One control row (`triage_view.view_tabs`, `tab_row`).** New mail, the tabs with their
+counts, **Filter**, search. A narrower view is picked in Filter and shown as a chip that
+can be closed. Other pages use `tab_row(name, options, current, url)` for their own tabs.
 
-```python
-chip = ui.element("div").classes("bb-stat").style("cursor: pointer").on(
-    "click", lambda: ui.navigate.to("/mail?filter=unread")
-)
-with chip:
-    ui.label(str(unread_n)).classes("bb-stat-n").style("color: var(--accent-hover)")
-    ui.label("Unread").classes("bb-stat-l")
-```
+**Open mail (`mail.py`, `_reader_triage`).** Reply, AI draft, Done, Until and **More**, then
+one quiet line (`.mf-quiet`) with what the mail needs and its tags. Entries of a menu are
+`TV.menu_entry(label, icon, on_click, hint=...)`, with the key on the right. Deleting always
+shows the Undo bar.
+
+**Page parts for the other pages** (all in `theme.py`):
+
+| Part | Use |
+|---|---|
+| `theme.note(text)` | One quiet line that explains a page. |
+| `theme.empty(icon, title, text)` | A page or list with nothing in it: say what will appear. |
+| `.mf-h`, `.mf-bar`, `.mf-bar__end` | A heading in a page; a row of controls, its end aligned right. |
+| `.mf-counts` | Numbers about a page on one quiet line, not as tiles. |
+| `.mf-list` with `.bb-row--still` | A plain list in one card, for rows that open nothing. |
+| `.mf-editor` | The reply being written: head, text, checks, one foot with its actions. |
 
 **`.bb-badge`** (+ `theme.badge()`, `theme.state_badge()`,
 `theme.risk_badge()`, `theme.quarantine_badge()`,
@@ -238,55 +255,52 @@ together.
 theme.badge("shop", "accent")
 theme.state_badge(draft["state"])   # PENDING/APPROVED/SENT/... -> colored pill
 theme.risk_badge(injection_score)   # "risk 0.42" green/amber/red, or None
-theme.quarantine_badge()            # always "QUARANTINED", error kind
+theme.quarantine_badge()            # always "Quarantined", error kind
 theme.screening_badge(status)        # content / questionable / spam state
 ```
 
 `risk_badge` returns `None` (renders nothing) for a missing score — no
 placeholder badge, no `if` guard needed at the call site.
 
-**`.bb-bubble`** — chat-style bubbles on the draft-detail page for the
-original-email/drafted-reply pair. `--bot` (inbound) squares the
-bottom-left corner; `--user` (outbound) squares the bottom-right and adds
-an accent border tint.
+**`.bb-bubble`** — the original mail on the draft-detail page
+(`bb-bubble--bot`). The reply is not a bubble but the editor card.
 
 ```python
 with ui.element("div").classes("bb-bubble bb-bubble--bot w-full"):
     markdown_ui.plain_text(sanitized_body)
 ```
 
-The AI assistant drawer (`assistant.py`) uses a **separate, parallel**
-pair — `.bb-chat-message` / `--user` / `--assistant` (adds
-`white-space: pre-wrap` for streaming text) — for its live chat transcript
-inside `.bb-chat-scroll`. Use `.bb-bubble` for the persistent
-original/draft pair on a page; use `.bb-chat-message` only inside the AI
-drawer's transcript.
+The AI assistant drawer (`assistant.py`) has its own pair,
+`.bb-chat-message` / `--user` / `--assistant`, inside `.bb-chat-scroll`.
 
-**`.bb-sticky-actions`** — pins a page's primary action row to the
-viewport bottom with a translucent-dark backdrop (`rgba(16,24,48,.96)`) so
-scrolled content doesn't show through.
+**`.bb-sticky-actions`** — keeps the last row of a long editor in view, on its own ground.
+Only on the draft's own page; inside the reader the foot scrolls with the text.
 
-```python
-with ui.row().classes("w-full justify-end bb-toolbar bb-sticky-actions").style("gap: 10px"):
-    reject_btn = ui.button("Reject", icon="close", on_click=_reject).props("outline color=negative")
-    approve_btn = ui.button("Approve & Send", icon="send", on_click=_approve_and_send).props(
-        "unelevated no-caps color=positive"
-    )
-```
+**Header status** — `_sync_widget` (mail) and `_health_dot` (AI) are a dot with words
+("Mail checked 2 min ago", "AI ready"); on a phone the dot alone, with its name for a
+screen reader. A press opens the full sentence. Pages get them by passing `bridge` and
+`store` to `shell()`.
 
-**Health dot** — `.bb-dot`, an 11px circle in the header: gray/idle
-default, `.bb-dot--up`/`--down` (glow) once `_health_dot()`'s async probe
-resolves. It's private to `theme.py` — pages get it for free by passing
-`bridge`/`store` into `shell()`, never by calling `_health_dot()` directly:
+### Settings
 
-```python
-with theme.shell("mail", title="Inbox", bridge=bridge, store=store):
-    ...
-```
+`settings_kit.py` holds the parts; `pages/settings/` one file per section; the section list,
+its icons, hints and the search entries are in `pages/settings/__init__.py`. Rules:
 
-Its tooltip carries the full status (`"AI drafting online (model-id);
-references: vector search ready"` / `"AI drafting OFFLINE — drafts
-deferred; …"`) since the dot alone can't say that much.
+- **A row is a name, one line of help and one control.** Use the kit's rows
+  (`switch_row`, `select_row`, `text_row`, `number_row`, `textarea_row`, `choices`).
+- **Switches and menus save at once** and say *Saved*. Text saves when the field is left.
+- **A refused value stays in the field**, with the reason under it and *Put back the saved
+  value*. The stored setting is not touched.
+- **Values that only work together are one group** (`kit.SaveGroup`): *Test connection*,
+  *Discard changes*, *Save changes*. Nothing is stored before Save.
+- **Facts are facts** (`kit.facts()`), not switched-off controls; a command to run is
+  `kit.command()`, with Copy.
+- **Adding something is behind its button** (`kit.add_panel`). Removing asks first or gives Undo.
+- A new setting needs a search entry in `INDEX`; `tests/unit/test_settings_standard.py`
+  checks the list.
+- Styles go in `static/mf-settings.css`, every selector under `#mf-settings`, tokens only.
+- A starting value goes in `defaultValue`: Vue puts a bound `value` back on every update and
+  would undo what is being typed.
 
 ---
 
@@ -345,7 +359,7 @@ kinds = {
 }
 ```
 
-(`DEFERRED_NO_LLM` displays as "DEFERRED".) Pending work is accent
+(States are shown in sentence case; `DEFERRED_NO_LLM` displays as "Deferred".) Pending work is accent
 ("needs you"); anything sent or explicitly approved is `--success`;
 anything that cannot proceed (rejected, or blocked by a guardrail) is
 `--danger`; anything waiting on an unavailable resource is `--warning`. `DRAFT` (untouched) gets the neutral badge — it hasn't earned a
@@ -359,12 +373,12 @@ explanation — never a silent badge:
 ```python
 with ui.card().classes("w-full bb-card").style("padding: 12px; border-color: var(--danger-border)"):
     ui.icon("gpp_maybe", size="22px").style("color: var(--danger-text)")
-    ui.label("Quarantined — suspected prompt injection").style(
+    ui.label("Quarantined: it tries to give orders to an AI").style(
         "font-weight: 800; color: var(--danger-text)"
     )
 ```
 
-`theme.quarantine_badge()` (`"QUARANTINED"`, error kind) is the compact
+`theme.quarantine_badge()` (`"Quarantined"`, error kind) is the compact
 list-row form; the full card treatment (reason + "Release" button) belongs
 in the message reader.
 
@@ -397,11 +411,11 @@ security actions, the user opens the provider's known site independently.
 
 ## 8. Voice & microcopy
 
-- **Sentence case** for body copy and headings (`"Nothing is waiting on a
-  response."`, `"Released from quarantine."`). The exceptions are short
-  imperative buttons.
-- **Buttons are verbs**: `"Approve & Send"`, `"Release"`, `"Reject"`,
-  `"Save Changes"`, `"Compose"`, `"Reply"`, `"AI draft"` / `"AI Revise"`.
+- **Sentence case everywhere**: headings, buttons, badges, table heads. No capitals for
+  weight.
+- **Buttons are verbs**: `"Reply"`, `"Release"`, `"Save changes"`, `"Change password"`.
+  A button that opens a dialog before it acts ends in "…" (`"Send…"`, `"Until…"`).
+- **Plain words.** Name what a person sees ("Incoming mail server"), not the config key.
 - **Security copy is short, factual, and names the mechanism**, not just
   the conclusion:
   - `"No AI (local, hosted or an agent) can read this message until you
@@ -413,10 +427,7 @@ security actions, the user opens the provider's known site independently.
   - `"Attachments are stored locally and are never read by any AI. Open
     them only if you trust the sender."`
 - **Always state what the AI can/cannot do.** The permanent header note
-  (`"human approval — nothing sends without you"`) is the anchor; the
-  dashboard's "how it works" panel spells out the pipeline (`"AI prepares a
-  draft; it **cannot send**. You review, revise..., and explicitly
-  approve."`), and success states echo it (`"Draft saved; guardrails
+  (`"Human approval: nothing sends without you"`) is the anchor, and success states echo it (`"Draft saved; guardrails
   passed. Nothing was sent."`).
 - **Errors state the resulting state, not just failure**:
   `"Send failed after approval: {e}. The draft is back in Pending for
@@ -439,18 +450,15 @@ security actions, the user opens the provider's known site independently.
   always attaches a `ui.tooltip(text)` with the untruncated subject in list
   form. Give any new clamped/truncated element the same treatment —
   clamping is a layout affordance, not a way to drop information. The
-  health dot follows the same idea: the visual state is binary, but its
-  tooltip always carries the full status sentence.
+  header's status follows the same idea.
 - **Icon-only buttons always get a `.tooltip(...)`** (e.g.
   `ui.button(icon="download", ...)`, `ui.button(icon="mark_email_unread",
   ...)`) — never ship an icon-only control without a hover/focus label.
 - **Keyboard/focus rides on Quasar's defaults** — buttons, inputs, tabs,
   the drawer toggle keep native focus rings and `Enter`/`Space`
   activation; don't add `outline: none` when reskinning a component. The
-  one manual keyboard binding is search's `Enter`-to-search
-  (`search.on("keydown.enter", ...)` in `mail.py`) — mirror that pattern
-  rather than relying on implicit form submission (NiceGUI pages aren't
-  real `<form>` elements).
+  mail page has keys of its own (`?` lists them; `/` is the search there and in
+  Settings). Escape closes what is on top first: a menu, a dialog, then the mail.
 - **Color is never the only signal.** `state_badge` always renders the
   state name as text alongside its color; quarantine always pairs red with
   the `gpp_maybe` icon and a sentence; unread mail pairs the accent color

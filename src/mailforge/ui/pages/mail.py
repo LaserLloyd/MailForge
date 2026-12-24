@@ -62,7 +62,7 @@ _VIEW_COVERED_TAGS = frozenset({"quarantined", "spam"})
 SPAM_VIEW_URL = "/mail?" + urlencode({"filter": "spam"})
 #: The Saved box: archived mail, kept out of the inbox and never auto-deleted.
 SAVED_VIEW_URL = "/mail?" + urlencode({"filter": "archived"})
-SAVED_NOTICE = "Saved — it is out of your inbox and kept under Saved."
+SAVED_NOTICE = "Saved: it is out of your inbox and kept under Saved."
 
 
 _TAG_LABELS = {
@@ -564,6 +564,20 @@ def _open_marks_seen(store: Any, message_id: int) -> None:
         store.mark_message_seen(message_id)  # type: ignore[attr-defined]
 
 
+def _who_line(msg: Any, sender: str) -> None:
+    """Who wrote it, with the real address always in view, when, and to whom."""
+    addr = _value(msg, "from_addr")
+    with ui.row().classes("items-center mf-who"):
+        theme.copyable_address(addr, sender, style="font-weight: 650; color: var(--text-primary)")
+        if addr and str(addr) != sender:
+            theme.copyable_address(addr, f"<{addr}>", style="color: var(--text-secondary)")
+        ui.label(_short_time(_value(msg, "received_at"))).classes("mf-who__time")
+    for prefix, name in (("To:", "to_addrs"), ("Cc:", "cc_addrs")):
+        raw = str(_value(msg, name, "") or "")
+        if raw:
+            theme.copyable_addresses(raw, prefix=prefix, style="overflow-wrap: anywhere").classes("mf-who")
+
+
 def _message_reader(
     store: object,
     settings: object,
@@ -753,13 +767,13 @@ def _message_reader(
                 # Like Delete: the message leaves the view and the person stays
                 # where they were (it is listed under Filtered spam).
                 _gone(
-                    "Marked as spam — it is out of your inbox (see Filtered spam). Similar "
+                    "Marked as spam: it is out of your inbox (see Spam and held). Similar "
                     "sender/subject patterns will be filtered locally; nothing was deleted "
                     "on the mail server."
                 )
             elif label == "CONTENT" and not learn_similar:
                 _notify_then_navigate(
-                    "Cleared — this message only. Reply and AI drafts are available for it; "
+                    "Cleared, this message only. Reply and AI drafts are available for it; "
                     "nothing was learned, so similar mail is screened as before.",
                     _message_url(message_id, **filters),
                 )
@@ -829,22 +843,14 @@ def _message_reader(
                 ),
             ).props("outline no-caps color=negative")
 
-    with ui.row().classes("w-full items-center bb-toolbar bb-reader-head").style("gap: 6px"):
+    with ui.row().classes("w-full items-start bb-reader-head").style("gap: 6px"):
         if full_page:
             ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to(back_url)).props(
-                "flat round dense"
-            )
-        with ui.column().classes("col").style("gap: 1px; min-width: 0"):
-            theme.subject_label(subject, full=True, style="font-size: 18px; font-weight: 800")
-            with ui.row().classes("items-center no-wrap").style("gap: 4px"):
-                theme.copyable_address(
-                    _value(msg, "from_addr"),
-                    str(sender),
-                    style="font-size: 12px; color: var(--text-secondary)",
-                )
-                ui.label(f"· {_short_time(_value(msg, 'received_at'))}").style(
-                    "font-size: 12px; color: var(--text-secondary)"
-                )
+                'flat round dense aria-label="Back to the list"'
+            ).tooltip("Back to the list")
+        with ui.column().classes("col").style("gap: 2px; min-width: 0"):
+            theme.subject_label(subject, full=True, style="font-size: 19px; font-weight: 700; line-height: 1.3")
+            _who_line(msg, str(sender))
         prev_id, next_id = neighbors
 
         def _step(target: int | None) -> None:
@@ -878,14 +884,8 @@ def _message_reader(
             ).props('flat round dense aria-label="Open in a new window"').classes(
                 "mf-wide-only").tooltip("Open in new window")
 
-    _reader_triage(
-        store, msg, message_id,
-        quick=_quick_reader, archive=_archive, trash=_trash, restore=_restore,
-        mark_unread=_mark_unread, record_screening=_ask_learn,
-        archived=archived, trashed=trashed, screening_status=screening_status,
-        on_changed=on_changed, hooks=hooks,
-        reply=(lambda: _reply()) if not (quarantined or screening_withheld) else None,
-    )
+    # Filled at the end, when everything it leads to exists (the translation, the draft).
+    actions_slot = ui.element("div").classes("contents")
 
     from ..agent_history import render_history
 
@@ -898,14 +898,14 @@ def _message_reader(
             with ui.row().classes("w-full items-center bb-notice").style("gap: 8px"):
                 ui.icon("gpp_maybe", size="22px").style("color: var(--danger-text)")
                 with ui.column().classes("col").style("gap: 1px"):
-                    ui.label("Quarantined — suspected prompt injection").style(
+                    ui.label("Quarantined: it tries to give orders to an AI").style(
                         "font-weight: 800; color: var(--danger-text)"
                     )
                     ui.label(
                         str(_value(msg, "quarantine_reason", "") or "")
-                        + " · No AI (local, hosted or an agent) can read this "
+                        + ". No AI (local, hosted or an agent) can read this "
                         "message until you release it. Reading it here is safe."
-                    ).style("font-size: 12px; color: var(--text-secondary)")
+                    ).style("font-size: 13px; color: var(--text-secondary)")
 
                 def _release() -> None:
                     try:
@@ -957,7 +957,7 @@ def _message_reader(
                 with ui.column().classes("col").style("gap: 2px"):
                     theme.screening_badge(screening_status)
                     ui.label(str(_value(msg, "screening_reason", "") or "")).style(
-                        "font-size: 12px; color: var(--text-secondary)"
+                        "font-size: 13px; color: var(--text-secondary)"
                     )
                     ui.label(
                         "Filed by a sender rule and kept out of the Inbox and away "
@@ -965,7 +965,7 @@ def _message_reader(
                         if filed else
                         "No AI can read this message in its current state. Review the "
                         "sanitized copy below, then mark it content-related or spam."
-                    ).style("font-size: 12px; color: var(--text-secondary)")
+                    ).style("font-size: 13px; color: var(--text-secondary)")
                 if screening_status != "SPAM":
                     ui.button(
                         "Spam & learn",
@@ -973,8 +973,8 @@ def _message_reader(
                         on_click=lambda: _ask_learn("SPAM"),
                     ).props("outline no-caps color=negative")
                 ui.button(
-                    "Not spam — this one only"
-                    if screening_status in {"SPAM", "POTENTIAL_SPAM"} else "Allow — this one only",
+                    "Not spam, this one only"
+                    if screening_status in {"SPAM", "POTENTIAL_SPAM"} else "Allow this one only",
                     icon="check_circle_outline",
                     on_click=lambda: _record_screening("CONTENT", False),
                 ).props("outline no-caps color=positive").tooltip(
@@ -989,39 +989,14 @@ def _message_reader(
                     "Clear this message and let similar mail from this sender through."
                 )
 
-    with ui.card().classes("w-full bb-card").style("padding: 12px; gap: 3px"):
-        with ui.row().classes("items-center").style("gap: 4px"):
-            ui.label("From:").style("font-size: 13px; font-weight: 700")
-            theme.copyable_address(
-                _value(msg, "from_addr"),
-                str(sender)
-                + (
-                    f" <{_value(msg, 'from_addr')}>"
-                    if _value(msg, "from_name") and _value(msg, "from_addr")
-                    else ""
-                ),
-                style="font-size: 13px; font-weight: 700; overflow-wrap: anywhere",
-            )
-        theme.copyable_addresses(
-            _value(msg, "to_addrs", ""),
-            prefix="To:",
-            style="font-size: 11.5px; color: var(--text-tertiary); overflow-wrap: anywhere",
-        )
-        if _value(msg, "cc_addrs", ""):
-            theme.copyable_addresses(
-                _value(msg, "cc_addrs", ""),
-                prefix="Cc:",
-                style="font-size: 11.5px; color: var(--text-tertiary); overflow-wrap: anywhere",
-            )
-
-        wants = str(_value(msg, "reply_to_addrs", "") or "")
-        if wants and not (quarantined or screening_withheld):
-            with ui.row().classes("items-center").style("gap: 6px").props("data-testid=reader-reply-to"):
-                ui.label(f"Asks for answers at {wants}, not at the sender's address.").style(
-                    "font-size: 12px; color: var(--warning-text); overflow-wrap: anywhere")
-                ui.button("Write there", icon="edit", on_click=lambda: ui.navigate.to(reply_compose_url(
-                    wants, reply_subject, account=store.account_username(_value(msg, "account_id")) or "",  # type: ignore[attr-defined]
-                    reply_to=message_id))).props("flat dense no-caps")
+    wants = str(_value(msg, "reply_to_addrs", "") or "")
+    if wants and not (quarantined or screening_withheld):
+        with ui.row().classes("items-center").style("gap: 6px").props("data-testid=reader-reply-to"):
+            ui.label(f"Asks for answers at {wants}, not at the sender's address.").style(
+                "font-size: 12px; color: var(--warning-text); overflow-wrap: anywhere")
+            ui.button("Write there", icon="edit", on_click=lambda: ui.navigate.to(reply_compose_url(
+                wants, reply_subject, account=store.account_username(_value(msg, "account_id")) or "",  # type: ignore[attr-defined]
+                reply_to=message_id))).props("flat dense no-caps")
 
     from .. import triage_view as TV
 
@@ -1095,7 +1070,7 @@ def _message_reader(
     elif working is not None and str(_value(working, "state", "") or "").upper() == "APPROVED":
         with ui.row().classes("w-full items-center").style("gap: 8px"):
             ui.icon("schedule_send", size="20px").style("color: var(--warning-text)")
-            ui.label("Sending, or not confirmed yet: see Outbox.").style(
+            ui.label("Sending, or not confirmed yet: see Sent.").style(
                 "color: var(--text-secondary)"
             ).props("data-testid=reader-approved")
     elif working is not None and str(_value(working, "state", "") or "").upper() == "SENT":
@@ -1120,68 +1095,78 @@ def _message_reader(
         ui.run_javascript("sessionStorage.setItem('mf-go-to-editor', '1')")
         ui.navigate.to(self_url)
 
-    if hooks is not None and not (quarantined or screening_withheld):
+    held = quarantined or screening_withheld
+    if hooks is not None and not held:
         hooks["reply"] = _reply
-    with ui.row().classes("w-full bb-sticky-actions bb-toolbar"):
-        if editable_draft:
-            ai_btn = None
-        elif int(_value(msg, "owner_private", 0) or 0):
-            ui.label("Private to you: no agent or model sees who wrote this.").props(
-                "data-testid=reader-private").style(
-                "font-size: 12px; color: var(--text-secondary); align-self: center")
-        elif quarantined or screening_withheld:
-            ai_btn = ui.button("AI draft", icon="auto_awesome").props(
-                "outline no-caps color=primary disable"
-            )
-            with ai_btn:
-                ui.tooltip("Unavailable until quarantine/screening review is cleared.")
-        else:
-            ui.button("AI draft", icon="auto_awesome", on_click=ai_drawer.show).props(
-                "outline no-caps color=primary"
-            )
+    private = bool(int(_value(msg, "owner_private", 0) or 0))
+
+    def _answer_buttons() -> None:
+        """Reply, and the AI's help with it where the pane has room for both."""
         reply_btn = ui.button("Reply", icon="reply", on_click=_reply).props(
-            "outline no-caps color=primary data-testid=reader-reply"
-        ).mark("reader-reply")
+            "outline no-caps dense color=none data-act=reply data-testid=reader-reply"
+        ).classes("mf-act").mark("reader-reply")
+        reply_btn.tooltip("Write a reply; you check it before anything is sent (a)")
         bar["reply_btn"] = reply_btn
         reply_btn.set_visibility("editing" not in bar)
-        template_btn = ui.button(
-            "Reply with template",
-            icon="content_copy",
-            on_click=lambda: ui.navigate.to(
-                "/settings/drafting/templates?"
-                + urlencode({"to": reply_to, "subject": reply_subject, "message_id": message_id})
-            ),
-        ).props("flat no-caps")
-        if quarantined or screening_withheld:
+        if held:
             reply_btn.props("disable")
-            template_btn.props("disable")
-            ui.label(
-                "Reply is off until quarantine/screening review is cleared. "
-                "Use New mail to write to this address."
-            ).style("font-size: 12px; color: var(--text-secondary); align-self: center").props(
-                "data-testid=reply-why"
-            )
-        if not (quarantined or screening_withheld):
+        if not (editable_draft or private):
+            ai_btn = ui.button("AI draft", icon="auto_awesome", on_click=ai_drawer.show).props(
+                "outline no-caps dense color=none data-act=ai-draft").classes("mf-act mf-roomy")
+            if held:
+                ai_btn.props("disable")
+            ai_btn.tooltip("Unavailable until quarantine/screening review is cleared." if held
+                           else "Ask the AI for a draft. Nothing is sent by itself")
+
+    def _more_entries() -> None:
+        """The rest of the reader's actions, for its More menu."""
+        if not (editable_draft or private):
+            TV.menu_entry("AI draft", "auto_awesome", ai_drawer.show, act="ai-draft",
+                          disabled=held, classes="mf-tight")
+        if not held:
             from .compose import everyone_on
 
             box = store.account_username(_value(msg, "account_id")) or ""  # type: ignore[attr-defined]
             all_of_them = everyone_on(msg, [box, *(a.username for a in getattr(settings, "imap_accounts", []) or [])])
             if len(all_of_them) > 1:
-                ui.button("Reply all", icon="reply_all", on_click=lambda: ui.navigate.to(reply_compose_url(
-                    ", ".join(all_of_them), reply_subject, account=box, reply_to=message_id))).props(
-                    "flat no-caps data-testid=reader-reply-all")
-            ui.button("Forward", icon="forward", on_click=lambda: ui.navigate.to(
-                f"/compose?forward={int(message_id)}")).props("flat no-caps data-testid=reader-forward")
-        if screening_status not in {"POTENTIAL_SPAM", "POTENTIAL_ISSUE"}:
-            ui.button("Flag for review", icon="flag", on_click=review_dialog.open).props(
-                "flat no-caps"
-            )
+                TV.menu_entry("Reply all", "reply_all", lambda: ui.navigate.to(reply_compose_url(
+                    ", ".join(all_of_them), reply_subject, account=box, reply_to=message_id)),
+                    act="reply-all", testid="reader-reply-all")
+            TV.menu_entry("Forward", "forward", lambda: ui.navigate.to(
+                f"/compose?forward={int(message_id)}"), act="forward", testid="reader-forward")
+        TV.menu_entry(
+            "Reply with template", "content_copy",
+            lambda: ui.navigate.to("/settings/drafting/templates?" + urlencode(
+                {"to": reply_to, "subject": reply_subject, "message_id": message_id})),
+            act="template", disabled=held)
+        ui.separator()
         if run_translation is not None:
             # Always on offer: the automatic pass only picks up mail its quick
             # language check flags, and only recent mail.
-            ui.button("Translate", icon="translate", on_click=run_translation).props(
-                "flat no-caps"
-            ).tooltip("Translate this message into English")
+            TV.menu_entry("Translate", "translate", run_translation, act="translate",
+                          hint="Into English, under the mail")
+        if screening_status not in {"POTENTIAL_SPAM", "POTENTIAL_ISSUE"}:
+            TV.menu_entry("Flag for review", "flag", review_dialog.open, act="flag",
+                          hint="Questionable: keep every AI away from it")
+
+    with actions_slot:
+        _reader_triage(
+            store, msg, message_id,
+            quick=_quick_reader, archive=_archive, trash=_trash, restore=_restore,
+            mark_unread=_mark_unread, record_screening=_ask_learn,
+            archived=archived, trashed=trashed, screening_status=screening_status,
+            on_changed=on_changed, hooks=hooks,
+            answer=_answer_buttons, more=_more_entries,
+            lead=not editable_draft,  # with a reply open, Send is the filled button
+        )
+        if held:
+            ui.label(
+                "Reply is off while this mail is held. "
+                "Use New mail to write to this address."
+            ).classes("mf-legend").props("data-testid=reply-why")
+        elif private and not editable_draft:
+            ui.label("Private to you: no agent or model sees who wrote this.").props(
+                "data-testid=reader-private").classes("mf-legend")
     return ai_drawer
 
 
@@ -1332,40 +1317,16 @@ def render(
 
     counts_refreshers: list[Callable[[], None]] = []
 
-    # ---- toolbar: compose, search, mailbox
-    with ui.row().classes("w-full items-center bb-toolbar bb-mail-filters"):
-        ui.button("New mail", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
-            'unelevated no-caps color=primary aria-label="New mail"'
-        ).classes("mf-compose")
-        search = (
-            ui.input(placeholder=TV.SEARCH_PLACEHOLDER, value=q)
-            .props('dense outlined clearable aria-label="Search all mail"')
-            .classes("bb-toolbar-grow")
-            .style("min-width: min(100%, 320px); flex: 1 1 320px")
-        )
-        search.on("keydown.enter", lambda: _go(q=str(search.value or "")))
-        # The ✕ only empties the field client-side; apply it to the list too.
-        search.on("clear", lambda: _go(q=""))
-        with search.add_slot("prepend"):
-            ui.icon("search").style("color: var(--text-tertiary)")
-        with search.add_slot("append"):
-            ui.icon("help_outline").style("cursor: help; color: var(--text-tertiary)").tooltip(
-                TV.SEARCH_HELP)
-        ui.button("Search", on_click=lambda: _go(q=str(search.value or ""))).props(
-            "outline no-caps color=primary").classes("mf-search-go")
-        if len(account_options) > 1:
+    # ---- one row of controls: compose, search, the views, Filter, mailbox
+    def _mailbox_select(classes: str) -> Any:
+        # The "(N new)" counts follow every action, like the tabs.
+        return ui.select(
+            with_new_counts(store, account_options),
+            value=account,
+            on_change=lambda e: _go(account=str(e.value or "")),
+        ).props('dense outlined aria-label="Mailbox"').classes(classes)
 
-            @ui.refreshable
-            def _account_picker() -> None:
-                # The "(N new)" counts follow every action, like the tabs.
-                ui.select(
-                    with_new_counts(store, account_options),
-                    value=account,
-                    on_change=lambda e: _go(account=str(e.value or "")),
-                ).props('dense outlined aria-label="Mailbox"').classes("w-48 bb-toolbar-grow")
-
-            _account_picker()
-            counts_refreshers.append(_account_picker.refresh)
+    one_box = len([k for k in account_options if k]) < 2 and not account
 
     try:
         from ...triage import needs_ai
@@ -1373,8 +1334,6 @@ def render(
         cap_notes = needs_ai.cap_notices(store, settings)
     except Exception:  # noqa: BLE001 - a quiet note must never block the inbox
         cap_notes = []
-
-    TV.sync_banner()
 
     @ui.refreshable
     def _tabs_bar() -> None:
@@ -1394,11 +1353,43 @@ def render(
                 "q": "", **({"filter": "new"} if filter == "now" else {}), **ch}),
             legacy_tags=c["legacy"],
             agents_changed=tab_state["agents"],
+            mailboxes=None if one_box else lambda: _mailbox_select("w-full"),
         )
 
     tab_state = {"agents": agent_count}
-    with ui.element("div").classes("w-full mf-listchrome"):
-        _tabs_bar()
+    TV.sync_banner()
+    with ui.element("div").classes("w-full mf-listchrome mf-topbar"):
+        ui.button("New mail", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
+            'unelevated no-caps color=primary aria-label="New mail"'
+        ).classes("mf-compose")
+        with ui.element("div").classes("mf-topbar__views"):
+            _tabs_bar()
+        search = (
+            ui.input(placeholder=TV.SEARCH_PLACEHOLDER, value=q)
+            .props('dense outlined clearable aria-label="Search all mail"')
+            .classes("mf-search")
+        )
+        search.on("keydown.enter", lambda: _go(q=str(search.value or "")))
+        # The ✕ only empties the field client-side; apply it to the list too.
+        search.on("clear", lambda: _go(q=""))
+        with search.add_slot("prepend"):
+            ui.button(icon="search", on_click=lambda: _go(q=str(search.value or ""))).props(
+                'flat round dense size=sm color=none aria-label="Search"').tooltip("Search (Enter)")
+        with search.add_slot("append"):
+            with ui.button(icon="help_outline").props(
+                    'flat round dense size=sm color=none aria-label="How to search" aria-haspopup="true"'):
+                with ui.menu().classes("mf-panel").props('max-width="min(360px, 92vw)"'):
+                    with ui.column().classes("mf-panel__body"):
+                        ui.label("How to search").classes("mf-panel__title")
+                        ui.label(TV.SEARCH_HELP).style("font-size: 13px")
+        if not one_box:
+
+            @ui.refreshable
+            def _account_picker() -> None:
+                _mailbox_select("mf-boxpick mf-wide-only")
+
+            _account_picker()
+            counts_refreshers.append(_account_picker.refresh)
     counts_refreshers.append(_tabs_bar.refresh)
 
     def _refresh_counts() -> None:
@@ -1498,9 +1489,8 @@ def render(
                 f"{len(rows)}{'+' if search_result.truncated else ''} result(s) in all mail "
                 f"({search_result.elapsed_ms:.0f} ms)"
             ).style("font-size: 12.5px; color: var(--text-secondary)")
-            ui.toggle({"relevance": "Best match", "newest": "Newest first"}, value=order,
-                      on_change=lambda e: _go(sort="" if e.value == "relevance" else "newest")
-                      ).props("dense no-caps")
+            TV.tab_row("Order", [("relevance", "Best match"), ("newest", "Newest first")], order,
+                       lambda o: _current_url(sort="" if o == "relevance" else "newest"))
             ui.space()
             ui.button("Clear search", icon="close", on_click=lambda: _go(q="")).props(
                 "flat no-caps dense")
@@ -1663,6 +1653,7 @@ def render(
         n = len(selection.ids)
         selection_label.set_text(f"{n} selected")
         selbar.set_visibility(bool(n))
+        select_all.parent_slot.parent.set_visibility(not n)
         for button in bulk_buttons:
             button.enable() if n else button.disable()
         if bool(select_all.value) != selection.all_selected:
@@ -2002,58 +1993,74 @@ def render(
     rows_by_id = {int(_value(r, "id")): r for r in rows}
     spam_on_page = sum(1 for mid in visible_ids if _is_spammy(mid))
 
-    # ---- select-all line (always) and the selection bar (only with a selection)
     with ui.dialog() as keys_dialog, ui.card().classes("bb-card").style(
             "width: min(420px, 94vw); padding: 18px; gap: 6px"):
-        ui.label("Keyboard").style("font-size: 17px; font-weight: 800")
+        ui.label("Shortcuts").style("font-size: 17px; font-weight: 700")
         for key, what in TV.KEYS:
             with ui.row().classes("w-full items-center no-wrap").style("gap: 12px"):
                 ui.html(f'<kbd class="mf-key">{TV.escape(key)}</kbd>').style("min-width: 64px")
                 ui.label(what).style("font-size: 13.5px")
+        ui.separator()
+        with ui.row().classes("w-full items-center no-wrap").style("gap: 10px"):
+            ui.element("div").classes("mf-dot").style("margin: 0 27px")
+            ui.label(TV.LEGEND).classes("mf-legend").style("font-size: 12.5px")
         with ui.row().classes("w-full justify-end"):
             ui.button("Close", on_click=keys_dialog.close).props("flat no-caps")
-    with ui.row().classes("w-full items-center mf-listchrome mf-selectline").style(
-            "gap: 8px; padding: 0 2px"):
-        select_all = ui.checkbox("Select all", on_change=_select_all).props("dense")
-        if spam_on_page:
-            ui.button(f"Select all Likely spam on this page ({spam_on_page})", icon="report",
-                      on_click=_select_spam).props("flat no-caps dense color=negative")
-        ui.space()
-        ui.button("Newsletters", icon="unsubscribe",
-                  on_click=lambda: ui.navigate.to("/senders")).props("flat no-caps dense").classes(
-            "mf-act").tooltip("Who sends you newsletters and ads, and how to stop them")
-        ui.button("Keys", icon="keyboard", on_click=keys_dialog.open).props(
-            "flat no-caps dense").classes("mf-act bb-header-note").tooltip("Keyboard shortcuts (?)")
-    with ui.row().classes("w-full items-center mf-selbar") as selbar:
-        selection_label = ui.label("0 selected").style("font-weight: 800; margin-right: 4px")
-        for act in (["restore", "leave"] if filter == "found" else
-                    [] if filter == "trash" else
-                    ["notspam", "later", "done", "archive", "delete"] if filter == "spam" else
-                    ["later", "done", "archive", "spam", "delete", "new", "file"]):
-            bulk_buttons.append(TV.action_button(act, lambda a=act: _quick(a, selection.ids)))
-        if filter not in {"trash", "found", "spam"}:
-            bulk_buttons.append(TV.remind_button(lambda day: _remind(selection.ids, day)))
-        if filter not in {"trash", "found"}:
-            with ui.button("Tag as…", icon="sell").props("unelevated no-caps dense").classes(
-                    "mf-act") as tag_btn:
-                with ui.menu():
-                    for key, t in TV.TAGS.items():
-                        ui.menu_item(t.label, on_click=lambda k=key: _tag_selected(k))
-            bulk_buttons.append(tag_btn)
-        if filter in {"archived", "trash"}:
-            bulk_buttons.append(
-                ui.button("Restore", icon="restore", on_click=lambda: _apply_bulk("restore")).props(
-                    "unelevated dense no-caps color=primary"
-                ).classes("mf-act")
-            )
-        if filter == "trash":
-            bulk_buttons.append(
-                ui.button(
-                    "Delete permanently", icon="delete_forever", on_click=_purge_selected
-                ).props("unelevated dense no-caps color=negative").classes("mf-act")
-            )
-        ui.space()
-        ui.button("Clear", icon="close", on_click=_clear_selection).props("flat no-caps dense")
+
+    def _list_head() -> tuple[Any, Any, Any]:
+        """The line on top of the list: select all, or (with a selection) what to do with it.
+        Both share one place, so the rows never jump."""
+        with ui.row().classes("items-center mf-listhead"):
+            pick_all = ui.checkbox("Select all", on_change=_select_all).props("dense")
+            ui.space()
+            if spam_on_page:
+                ui.button(f"Select likely spam ({spam_on_page})", on_click=_select_spam).props(
+                    "flat no-caps dense color=none").classes("mf-act mf-spampick").tooltip(
+                    "Select every mail on this page that looks like spam")
+            with ui.button(icon="more_horiz").props(
+                    'flat round dense color=none aria-label="More for this list" aria-haspopup="true"'
+            ).classes("mf-listmore"):
+                with ui.menu().classes("mf-menu"):
+                    TV.menu_entry("Newsletters", "unsubscribe", lambda: ui.navigate.to("/senders"),
+                                  hint="Who sends you newsletters and ads, and how to stop them")
+                    TV.menu_entry("Shortcuts", "keyboard", keys_dialog.open,
+                                  hint="Keys, and what the dot means")
+        with ui.row().classes("items-center mf-selbar") as bar:
+            label = ui.label("0 selected").classes("mf-selbar__n")
+            everything = (["restore", "leave"] if filter == "found" else
+                          [] if filter == "trash" else
+                          ["notspam", "done", "delete", "later", "archive"] if filter == "spam" else
+                          ["done", "delete", "later", "archive", "spam", "new", "file"])
+            if filter in {"archived", "trash"}:
+                bulk_buttons.append(
+                    ui.button("Restore", on_click=lambda: _apply_bulk("restore")).props(
+                        "flat dense no-caps color=none data-act=restore").classes("mf-act"))
+            if filter == "trash":
+                bulk_buttons.append(
+                    ui.button("Delete permanently", on_click=_purge_selected).props(
+                        "flat dense no-caps color=none data-act=delete").classes("mf-act"))
+            for act in everything[:2]:
+                bulk_buttons.append(TV.action_button(act, lambda a=act: _quick(a, selection.ids), quiet=True))
+            if filter not in {"trash", "found"}:
+                with ui.button("More", icon="expand_more").props(
+                        'flat no-caps dense color=none aria-haspopup="true" data-act=more').classes("mf-act") as more:
+                    with ui.menu().classes("mf-menu").props('max-height="80vh"'):
+                        for act in everything[2:]:
+                            TV.action_entry(act, lambda a=act: _quick(a, selection.ids))
+                        if filter != "spam":
+                            TV.menu_entry("Until…", "event", lambda: _pick_reminder(selection.ids), act="remind",
+                                          hint="Back in Today on a day you choose")
+                        ui.separator()
+                        ui.label("Tag as").classes("mf-panel__title mf-menu__title")
+                        with ui.row().classes("mf-menu__tags"):
+                            for key, t in TV.TAGS.items():
+                                ui.menu_item(t.label, on_click=lambda k=key: _tag_selected(k)).classes(
+                                    "mf-chip").props(f'data-tag-as="{key}"')
+                bulk_buttons.append(more)
+            ui.space()
+            ui.button(icon="close", on_click=_clear_selection).props(
+                'flat round dense color=none aria-label="Clear the selection"').tooltip("Clear the selection")
+        return pick_all, bar, label
 
     workspace_classes = "bb-mail-workspace bb-card w-full"
     if message_id is not None:
@@ -2096,6 +2103,8 @@ def render(
             selected=open_state["id"] is not None and int(open_state["id"]) == row_id,
             show_account=multi_account,
             actions=TV.row_actions_for(row, tags, filter, picks),
+            more=TV.row_actions_for(row, tags, filter, ["done", "later", "archive", "file", "spam", "delete"]),
+            on_remind=(lambda mid: _pick_reminder([mid])) if filter not in {"trash", "found"} else None,
             on_action=lambda a, mid: _quick(a, [mid]),
             on_open=_open,
             why=now_state["t"].why.get(row_id) if filter == "now" and not q else None,
@@ -2246,7 +2255,8 @@ def render(
     def _fill_pane(mid: int, *, seen: bool) -> None:
         with pane:
             with ui.row().classes("w-full bb-back-row"):
-                ui.button("Back to the list", icon="arrow_back", on_click=_close).props("flat no-caps")
+                ui.button("Back", icon="arrow_back", on_click=_close).props(
+                    'flat no-caps dense color=none aria-label="Back to the list"')
             open_state["drawer"] = _message_reader(
                 store, settings, mid, bridge,
                 filters=filters,
@@ -2305,7 +2315,7 @@ def render(
             f"document.querySelector('.bb-mail-pane')?.scrollTo(0, 0);"
             # a phone shows one thing at a time: keep the list's place for Back
             f"if ({'true' if before is None else 'false'}) window.__mfListY = window.scrollY;"
-            f"if (getComputedStyle(document.querySelector('.bb-mail-list')).display === 'none') "
+            f"if (getComputedStyle(document.querySelector('.mf-listcol')).display === 'none') "
             f"window.scrollTo(0, 0);"
             f"else document.querySelector('.bb-row[data-mid=\"{mid}\"]')"
             f"?.scrollIntoView({{block: 'nearest'}});")
@@ -2398,9 +2408,11 @@ def render(
 
     reader_hooks: dict[str, Callable[[], None]] = {}
     with ui.element("div").classes(workspace_classes) as workspace:
-        with ui.column().classes("bb-mail-list").style("gap: 7px; padding: 10px") as mail_list:
-            _paint_list()
-        with ui.column().classes("bb-mail-pane").style("gap: 12px") as pane:
+        with ui.element("div").classes("mf-listcol"):
+            select_all, selbar, selection_label = _list_head()
+            with ui.column().classes("bb-mail-list") as mail_list:
+                _paint_list()
+        with ui.column().classes("bb-mail-pane") as pane:
             if message_id is None:
                 _empty_pane()
             else:
@@ -2559,10 +2571,15 @@ def _reader_triage(
     screening_status: str,
     on_changed: Callable[[list[int]], None] | None = None,
     hooks: dict[str, Callable[[], None]] | None = None,
-    reply: Callable[[], None] | None = None,
+    answer: Callable[[], None] | None = None,
+    more: Callable[[], None] | None = None,
+    lead: bool = True,
 ) -> None:
-    """The reader's action row (solid, labelled), the New/Later/Done state,
-    the editable tags and the money facts.
+    """The reader's action row (Reply, Done, Until and a More menu) and one quiet line
+    under it: what the mail needs, where it is, its tags and the money facts.
+
+    ``answer`` draws the Reply button, ``more`` the entries of the More menu that belong
+    to the reader (forward, translate, flag).
 
     The action row and the state chip are drawn from the stored message each
     time, so after an action that keeps the mail in view (Done in All, Delete in
@@ -2613,39 +2630,42 @@ def _reader_triage(
 
     def _actions_for(state: str, archived: bool, trashed: bool, screening_status: str,
                      tagset: set[str], spammy: bool) -> None:
-        with ui.row().classes("w-full items-center mf-actions mf-reader-actions").style("gap: 6px"):
-            if reply is not None and not trashed:
-                # on a phone this row is the bottom bar: Reply belongs within reach there
-                ui.button("Reply", icon="reply", on_click=reply).props(
-                    "outline no-caps dense color=none data-act=reply").classes("mf-act mf-phone-only")
-            _action_buttons(state, archived, trashed, screening_status, tagset, spammy)
-
-    def _action_buttons(state: str, archived: bool, trashed: bool, screening_status: str,
-                        tagset: set[str], spammy: bool) -> None:
-        if trashed:
-            TV.action_button("restore", restore).tooltip("Back to the inbox")
-        else:
-            if spammy:
-                TV.action_button("notspam", (lambda: quick("notspam")) if in_list
-                                 else (lambda: record_screening("CONTENT", True)))
-            if state != "done":
-                TV.action_button("done", lambda: quick("done"))
-            if state == "done":
-                TV.action_button("later", lambda: quick("later"))
-            if screening_status != "SPAM":
-                TV.remind_button(lambda day: quick("remind", day=day), current=_stored_day())
-            if archived:
-                ui.button("Back to inbox", icon="restore", on_click=restore).props(
-                    "unelevated no-caps dense color=primary").classes("mf-act")
+        with ui.row().classes("w-full items-center mf-actions mf-reader-actions"):
+            if answer is not None and not trashed:
+                answer()
+            if trashed:
+                TV.action_button("restore", restore).tooltip("Back to the inbox")
             else:
-                TV.action_button("archive", archive)
+                if spammy:
+                    TV.action_button("notspam", (lambda: quick("notspam")) if in_list
+                                     else (lambda: record_screening("CONTENT", True)))
+                if state != "done":
+                    TV.action_button("done", lambda: quick("done"), lead=lead)
+                else:
+                    TV.action_button("later", lambda: quick("later"))
+                if screening_status != "SPAM":
+                    TV.remind_button(lambda day: quick("remind", day=day), current=_stored_day())
+            with ui.button("More", icon="more_horiz").props(
+                    'outline no-caps dense color=none aria-haspopup="true" data-act=more').classes("mf-act"):
+                with ui.menu().classes("mf-menu").props('max-height="80vh"'):
+                    _menu_entries(archived, trashed, screening_status, tagset)
+
+    def _menu_entries(archived: bool, trashed: bool, screening_status: str, tagset: set[str]) -> None:
+        if not trashed:
+            if archived:
+                TV.menu_entry("Back to inbox", "restore", restore, act="unsave")
+            else:
+                TV.action_entry("archive", archive)
             if {"receipt", "payment"} & tagset:
-                TV.action_button("file", lambda: quick("file"))
+                TV.action_entry("file", lambda: quick("file"))
+            TV.action_entry("new", mark_unread)
             if screening_status != "SPAM":
-                TV.action_button("spam", (lambda: quick("spam")) if in_list
-                                 else (lambda: record_screening("SPAM", True)))
-            TV.action_button("delete", trash)
-            TV.action_button("new", mark_unread)
+                TV.action_entry("spam", (lambda: quick("spam")) if in_list
+                                else (lambda: record_screening("SPAM", True)))
+            TV.action_entry("delete", trash)
+            ui.separator()
+        if more is not None:
+            more()
         kind, _target = unsubscribe_action(str(_value(msg, "unsubscribe", "") or ""))
         if kind:
             def _unsub() -> None:
@@ -2654,10 +2674,8 @@ def _reader_triage(
                 unsubscribe_dialog(store, str(_value(msg, "unsubscribe", "") or ""),
                                    str(_value(msg, "from_addr", "") or ""))
 
-            ui.button("Unsubscribe", icon="unsubscribe", on_click=_unsub).props(
-                "flat no-caps dense").classes("mf-act").tooltip(
-                "Opens the sender's unsubscribe page, or prepares an unsubscribe mail for you "
-                "to send. Nothing is sent by itself.")
+            TV.menu_entry("Unsubscribe", "unsubscribe", _unsub, act="unsubscribe",
+                          hint="Opens the sender's page, or prepares a mail for you to send")
 
     _action_row()
 
@@ -2669,21 +2687,31 @@ def _reader_triage(
             "SELECT needs, needs_source, needs_conf, needs_reason, subject, sanitized_text FROM messages WHERE id=?",
             (int(message_id),)).fetchone()
         label, source, conf, why = N.effective(row, store.tags_for([int(message_id)]).get(int(message_id), []))
-        with ui.row().classes("w-full items-center mf-needsbar").props('data-reader-needs="1"'):
-            ui.label("Needs").classes("mf-legend")
-            for key in N.NEEDS:
-                def _pick(k: str = key) -> None:
-                    store.set_needs(int(message_id), k, 1.0, "user", "set by you")
-                    _needs_row.refresh()
-                    _changed()  # its row's chip, the Needs counts, a filtered view
+        reason = f"{N.source_text(source, conf)}. {why}".strip()
 
-                on = key == label
-                ui.button(N.LABELS[key], on_click=_pick).props(
-                    "flat no-caps dense" + (' aria-selected="true"' if on else "")).classes(
-                    "mf-tab" + (" mf-tab--on" if on else "")).tooltip(N.HINTS[key])
-            ui.label(f"{N.source_text(source, conf)}. {why}".strip()).classes("mf-legend")
+        def _pick(k: str) -> None:
+            store.set_needs(int(message_id), k, 1.0, "user", "set by you")
+            _needs_row.refresh()
+            _changed()  # its row's chip, the Needs counts, a filtered view
 
-    _needs_row()
+        with ui.element("div").classes("mf-needsbar").props('data-reader-needs="1"'):
+            with ui.button(on_click=None).props('flat no-caps dense aria-haspopup="true"').classes(
+                    f"mf-pickchip mf-needs--{label}") as b:
+                ui.label(f"Needs: {N.LABELS.get(label, label)}")
+                ui.icon("expand_more", size="16px")
+                with ui.menu().classes("mf-menu"):
+                    ui.label("What does this mail need?").classes("mf-panel__title mf-menu__title")
+                    for key in N.NEEDS:
+                        on = key == label
+                        with ui.menu_item(on_click=lambda k=key: _pick(k)).classes(
+                                "mf-entry" + (" mf-entry--on" if on else "")).props(
+                                f'data-needs-pick="{key}"' + (' aria-current="true"' if on else "")):
+                            ui.icon("check" if on else "", size="20px")
+                            with ui.column().classes("mf-entry__text"):
+                                ui.label(N.LABELS[key])
+                                ui.label(N.HINTS[key]).classes("mf-legend")
+                    ui.label(f"Now: {reason}").classes("mf-legend mf-menu__foot")
+            b.tooltip(reason)
 
     @ui.refreshable
     def _tags() -> None:
@@ -2692,40 +2720,42 @@ def _reader_triage(
         except Exception:  # noqa: BLE001
             current = []
         state = _stored()[1]
-        with ui.row().classes("w-full items-center mf-tagsrow").style("gap: 5px; flex-wrap: wrap"):
-            label = {"new": "New", "later": "Later", "done": "Done"}.get(state, "")
-            if label:
-                ui.html(f'<span class="mf-chip" title="New = not opened; Later = opened, '
-                        f'kept; Done = handled">{label}</span>')
+        with ui.element("div").classes("mf-tagsrow"):
             for t in current:
                 key = str(t["tag"])
                 if key not in TAGS:
                     continue
-                chip = ui.element("span").classes(TV.tag_chip_class(key))
+                chip = ui.element("span").classes(TV.tag_chip_class(key) + " mf-chip--edit")
                 # Set as a value, never inside a props string: the reason can be an agent's
                 # own text, and a crafted one became an event handler on this page.
                 chip._props["title"] = str(t.get("reason") or "")
                 with chip:
                     ui.label(TAGS[key].label)
-                    ui.icon("close", size="13px").style("cursor: pointer").on(
-                        "click", lambda k=key: _set(k, False)).tooltip(
-                        "Remove this tag (remembered for this sender)")
-            with ui.button("Tag", icon="add").props("flat no-caps dense").classes("mf-act"):
-                with ui.menu():
+                    drop = ui.button(icon="close", on_click=lambda k=key: _set(k, False)).props(
+                        "flat round dense size=xs color=none").classes("mf-chip__x")
+                    drop._props["aria-label"] = f"Remove the tag {TAGS[key].label}"
+                    drop.tooltip("Remove this tag (remembered for this sender)")
+            with ui.button("Tag", icon="add").props(
+                    'flat no-caps dense aria-label="Add a tag" aria-haspopup="true"').classes("mf-act mf-addtag"):
+                with ui.menu().classes("mf-menu").props('max-height="60vh"'):
                     have = {str(t["tag"]) for t in current}
                     for key, t in TAGS.items():
                         if key not in have:
                             ui.menu_item(t.label, on_click=lambda k=key: _set(k, True))
-        if facts and (facts.get("amount") or facts.get("due_date")):
-            bits = []
+            words = []
+            where = {"new": "In New", "later": "In Later", "done": "Done"}.get(state, "")
+            if where:
+                words.append(where)
             if facts.get("amount"):
-                bits.append(f"Amount {facts['amount']}")
+                words.append(f"Amount {facts['amount']}")
             if facts.get("due_date"):
-                bits.append(f"due {facts['due_date']}")
-            if facts.get("vendor"):
-                bits.append(f"from {facts['vendor']}")
-            ui.label(" · ".join(bits) + " (read from the mail text, not verified)").classes(
-                "mf-legend")
+                words.append(f"due {facts['due_date']}")
+            if facts.get("vendor") and (facts.get("amount") or facts.get("due_date")):
+                words.append(f"from {facts['vendor']}")
+            if len(words) > (1 if where else 0):
+                words[-1] += " (read from the mail text, not verified)"
+            if words:
+                ui.label(" · ".join(words)).classes("mf-legend").props("data-reader-state=1")
 
     def _set(tag: str, on: bool) -> None:
         try:
@@ -2740,7 +2770,9 @@ def _reader_triage(
         _action_row.refresh()  # File appears with a Receipt or Payment tag
         _changed()  # its row's chips, the tag counts, a tag view it no longer belongs to
 
-    _tags()
+    with ui.row().classes("w-full items-center mf-quiet"):
+        _needs_row()
+        _tags()
     if hooks is not None:
         hooks.update(actions=_action_row.refresh, needs=_needs_row.refresh, tags=_tags.refresh)
 
@@ -2812,10 +2844,10 @@ def _translation_card(
             with ui.card().classes("w-full bb-card bb-translation").style(
                 "padding: 12px; gap: 6px; border-left: 3px solid var(--text-link)"
             ):
-                with ui.row().classes("w-full items-center").style("gap: 7px"):
+                with ui.row().classes("w-full items-center no-wrap").style("gap: 8px"):
                     ui.icon("translate", size="19px").style("color: var(--text-link)")
                     lang = str(_value(tr, "source_language", "") or "another language")
-                    ui.label(f"English translation · from {lang}").style("font-weight: 800")
+                    ui.label(f"English translation, from {lang}").classes("col").style("font-weight: 700")
                     ui.space()
                     theme.badge("AI", "accent")
                     ui.button(icon="refresh", on_click=_run).props(
@@ -2838,15 +2870,15 @@ def _translation_card(
                 if held:
                     ui.label(
                         "This message is held as suspicious. A clean translation does not "
-                        "make it trustworthy — do not open its links or attachments, reply "
+                        "make it trustworthy: do not open its links or attachments, reply "
                         "with personal details, or pay anything it asks for."
                     ).style("font-size: 12px; color: var(--danger-text); font-weight: 700")
                 ui.label(
                     f"Machine translation ({str(_value(tr, 'model', '') or 'AI model')}). It "
                     "can be wrong, and a hostile message can make it say something the "
-                    "original does not — check the original before acting on anything it "
+                    "original does not. Check the original before acting on anything it "
                     "asks. Links stay disabled."
-                ).style("font-size: 11.5px; color: var(--text-tertiary)")
+                ).classes("mf-legend")
             return
         if status == "english" or not (status == "failed" or looks_non_english(subject, body)):
             return
@@ -2869,9 +2901,9 @@ def _translation_card(
 
 def _empty_pane() -> None:
     with ui.column().classes("w-full items-center q-pa-xl"):
-        ui.icon("drafts", size="52px").style("color: var(--text-tertiary)")
+        ui.icon("drafts", size="40px").style("color: var(--text-tertiary)")
         ui.label("Select a message to read").style("font-size: 17px; font-weight: 700")
-        ui.label("On a phone or narrow window, the message opens full screen.").style(
+        ui.label("j and k step through the list. Press ? for every shortcut.").style(
             "color: var(--text-secondary)"
         )
 
@@ -2904,7 +2936,7 @@ def start_reply_draft(store: Any, settings: object, msg: Any) -> int | None:
         # approved but not confirmed sent: a second draft could send the reply twice
         raise RuntimeError(
             "A reply to this mail is being sent or is not confirmed yet. "
-            "Look in the Outbox before writing another."
+            "Look in Sent before writing another."
         )
     recipient = str(_value(msg, "from_addr") or "").strip()
     if not recipient or "@" not in recipient:
@@ -2966,10 +2998,11 @@ def render_detail(
         _refresh()
 
     undo_bar = TV.UndoBar(_undo)
-    _message_reader(
-        store, settings, message_id, bridge, full_page=True, open_draft=open_draft,
-        hooks=hooks, on_quick=_after_quick,
-    )
+    with ui.column().classes("w-full bb-mail-pane bb-mail-pane--page"):
+        _message_reader(
+            store, settings, message_id, bridge, full_page=True, open_draft=open_draft,
+            hooks=hooks, on_quick=_after_quick,
+        )
 
     def _digest() -> Any:
         m = store.get_message(int(message_id))  # type: ignore[attr-defined]

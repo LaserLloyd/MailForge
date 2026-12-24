@@ -1042,7 +1042,7 @@ def keys_list(ctx: typer.Context) -> None:
         typer.secho(f"{C.STATUS_WORDS[r.status]:<13} {r.id:<40} {seen if r.status != 'off' else ''}",
                     fg={"present": "green", "off": None}.get(r.status, "red"))
         typer.secho(f"{'':<13} {r.name}. {r.where}. {r.note}".rstrip(), fg="bright_black")
-    typer.echo("Set one: mailforge keys set <id>   Test: mailforge keys test <id>   Or Settings > Keys.")
+    typer.echo("Set one: mailforge keys set <id>   Test: mailforge keys test <id>   Or Settings > Passwords and keys.")
     if any(r.status in {"missing", "refused", "locked"} for r in rows if not r.id.startswith("agent:")):
         raise typer.Exit(code=1)
 

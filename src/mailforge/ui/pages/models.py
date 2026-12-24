@@ -33,12 +33,9 @@ def _down_banner() -> None:
     with ui.card().classes("bb-card w-full").style("border-color: var(--danger-text)"):
         with ui.row().classes("items-center").style("gap: 8px"):
             ui.icon("cloud_off", size="22px").style("color: var(--danger-text)")
-            ui.label("LM Studio is DOWN").classes("text-h6").style(
-                "color: var(--danger-text); font-weight: 700"
-            )
+            ui.label("The model server is not answering").classes("mf-h").style("color: var(--danger-text)")
         ui.label(
-            "Drafts will be deferred (DEFERRED_NO_LLM) until it returns — no mail "
-            "is lost. Start the runtime with one of:"
+            "Drafts wait until it is back, and no mail is lost. With LM Studio, start it with one of:"
         ).classes("text-body2")
         ui.code("lms server start").classes("w-full")
         ui.code("lms daemon up").classes("w-full")
@@ -67,9 +64,7 @@ def render(bridge: object | None) -> None:
     embed_id = getattr(bridge, "embed_id", None)
 
     with ui.card().classes("bb-card w-full"):
-        ui.label("Configured (loaded) models").classes("text-subtitle1 text-weight-bold").style(
-            "color: var(--text-link)"
-        )
+        ui.label("In use").classes("mf-h")
         if getattr(bridge, "use_cloud", False):
             ui.label(
                 f"Chat: {getattr(bridge, 'cloud_model', '?')} (API model, primary)"
@@ -80,18 +75,14 @@ def render(bridge: object | None) -> None:
             ui.label(f"Chat: {chat_id or '?'}")
         own = getattr(bridge, "embed_url", "") if getattr(bridge, "has_own_embed_server", False) else ""
         ui.label(f"Embedding: {embed_id or '?'} ({own or 'local server'})")
-        ui.label("Change the AI model in Settings > AI.").style(
-            "font-size: 12px; color: var(--text-secondary)"
-        )
+        ui.link("Change the model in AI", "/settings/ai#ai-model").style("font-size: 13px")
 
-    inventory = ui.card().classes("bb-card w-full q-mt-md")
+    inventory = ui.card().classes("bb-card w-full")
     with inventory:
-        ui.label("Downloaded / on-disk models").classes("text-subtitle1 text-weight-bold").style(
-            "color: var(--text-link)"
-        )
+        ui.label("On the server").classes("mf-h")
         with ui.row().classes("items-center").style("gap: 10px"):
             ui.spinner(size="20px")
-            ui.label("Loading the LM Studio inventory…").classes("text-grey")
+            ui.label("Asking the server which models it has…").classes("mf-note")
 
     async def _load_inventory() -> None:
         try:
@@ -118,11 +109,9 @@ def render(bridge: object | None) -> None:
         try:
             inventory.clear()
             with inventory:
-                ui.label("Downloaded / on-disk models").classes(
-                    "text-subtitle1 text-weight-bold"
-                ).style("color: var(--text-link)")
+                ui.label("On the server").classes("mf-h")
                 if not models:
-                    ui.label("No models reported by LM Studio.").classes("text-grey")
+                    ui.label("The server names no models.").classes("mf-note")
                     return
                 # Say so plainly when the configured ids are not served (a
                 # StudioForge server answers a short LM Studio id with 404).
@@ -132,7 +121,7 @@ def render(bridge: object | None) -> None:
                     note = describe_mismatch(str(wanted or ""), served_ids, role)
                     if note:
                         ui.label(note).classes("text-body2").style(
-                            "color: var(--warning-text); font-weight: 600"
+                            "color: var(--warning-text)"
                         )
                 loaded_keys = {str(chat_id), str(embed_id)}
                 rows: list[dict[str, Any]] = []
@@ -142,7 +131,7 @@ def render(bridge: object | None) -> None:
                         {
                             "model": key,
                             "type": (model.get("type") if isinstance(model, dict) else "") or "",
-                            "loaded": "loaded" if key in loaded_keys else "on-disk",
+                            "loaded": "loaded" if key in loaded_keys else "on disk",
                         }
                     )
                 ui.table(

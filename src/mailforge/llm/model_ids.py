@@ -51,5 +51,5 @@ def describe_mismatch(configured: str, served: list[str], role: str = "chat") ->
     if near:
         msg += " Closest served: " + ", ".join(near) + "."
     setting = "llm.chat_model" if role == "chat" else "llm.embedding_model"
-    msg += f" Set {setting} in config.toml (or on the Models page) to one of the served ids."
+    msg += f" Set {setting} in config.toml (or in Settings, AI) to one of the served ids."
     return msg

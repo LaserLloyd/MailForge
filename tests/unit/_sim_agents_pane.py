@@ -213,6 +213,8 @@ async def test_add_form_names_the_preset_and_mailbox_choices(tmp_path):
     store, settings, root = await _open(tmp_path, sub="", arg="")
     async with user_simulation(root) as user:
         await user.open("/")
+        await user.should_not_see("Start from")  # the form waits behind its button
+        fire(_by_id(user)["newagent-open"], "click", {})
         await user.should_see("Start from")
         await user.should_see("Mailboxes it may use")
         sections = [e for e in user.client.elements.values() if e._props.get("id") in ("agents-add-preset", "agents-add-mailboxes")]

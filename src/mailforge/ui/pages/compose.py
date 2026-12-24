@@ -497,13 +497,13 @@ def render(
 
     with ui.row().classes("w-full items-center no-wrap").style("gap: 8px"):
         ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to("/mail")).props(
-            "flat round dense"
+            'flat round dense aria-label="Back to the inbox"'
         )
         ui.label("New mail" if state["id"] is None else "Edit saved draft").style(
-            "font-weight: 800; font-size: 18px"
+            "font-weight: 700; font-size: 18px"
         )
         if state["id"] is not None:
-            theme.badge(f"DRAFT #{state['id']}", "accent")
+            theme.badge(f"Draft {state['id']}", "accent")
         author_lbl = None
         if presend.agent_label(state["author"]):
             author_lbl = ui.label(f"Written by {presend.agent_label(state['author'])}").style(
@@ -571,7 +571,7 @@ def render(
             template_sel = ui.select(
                 template_options,
                 value=selected_tid,
-                label="Response template",
+                label="Template",
             ).props("outlined dense clearable").classes("col bb-toolbar-grow")
 
             def _apply_template() -> None:
@@ -612,11 +612,11 @@ def render(
                 except Exception as e:  # noqa: BLE001
                     ui.notify(f"Template could not be applied: {e}", type="negative")
 
-            ui.button("Insert", icon="add", on_click=_apply_template).props(
+            ui.button("Insert", on_click=_apply_template).props(
                 "outline no-caps color=primary"
             )
             ui.button(
-                "Manage", icon="settings", on_click=lambda: ui.navigate.to("/settings/drafting/templates")
+                "Manage", on_click=lambda: ui.navigate.to("/settings/drafting/templates")
             ).props("flat no-caps")
 
         with ui.tabs(value="write").props("dense no-caps") as editor_tabs:
@@ -627,17 +627,17 @@ def render(
         ):
             with ui.tab_panel("write").classes("q-pa-none"):
                 body_in = ui.textarea(
-                    "Message (Markdown supported)",
+                    "Message",
                     value=state["body"],
                     on_change=lambda e: (
                         state.update(body=e.value or ""),
                         _preview.refresh(),
                     ),
-                ).props("outlined").classes("w-full").style("min-height: 270px")
+                ).props("outlined autogrow").classes("w-full mf-body")
                 ui.label(
-                    "Use headings, lists, links, emphasis, code blocks, and tables. "
-                    "Recipients receive plain text plus a safe formatted HTML version."
-                ).style("font-size: 11.5px; color: var(--text-tertiary)")
+                    "Markdown works: headings, lists, links, emphasis, code and tables. "
+                    "People get plain text and a formatted copy."
+                ).style("font-size: 12.5px; color: var(--text-tertiary)")
             with ui.tab_panel("preview").classes("q-pa-sm"):
                 @ui.refreshable
                 def _preview() -> None:
@@ -671,7 +671,7 @@ def render(
                 if allow and _domain(r) and _domain(r) not in allow
             ]
             warn.set_text(
-                f"⚠ '{', '.join(sorted(set(outside)))}' is outside the configured recipient domains."
+                f"'{', '.join(sorted(set(outside)))}' is outside the configured recipient domains."
                 if outside
                 else ""
             )
@@ -796,20 +796,20 @@ def render(
             if result is None:
                 return
             presend.notify_result(
-                client, result, sent_text=f"Sent to {to_addr}.", failed_prefix="Send FAILED"
+                client, result, sent_text=f"Sent to {to_addr}.", failed_prefix="Not sent"
             )
             if result.sent:
                 presend.safe_ui(client, _reset_form)
 
         with ui.row().classes("w-full justify-end bb-toolbar").style("gap: 8px"):
-            ui.label("Saved drafts stay local. Nothing auto-sends.").style(
-                "font-size: 11.5px; color: var(--text-tertiary); align-self: center"
+            ui.label("Drafts stay on this computer. Nothing sends by itself.").style(
+                "font-size: 12.5px; color: var(--text-tertiary); align-self: center"
             )
             ui.space()
-            ui.button("Save Draft", icon="save", on_click=_save).props(
+            ui.button("Save draft", icon="save", on_click=_save).props(
                 "outline no-caps color=primary"
             )
-            ui.button("Send...", icon="send", on_click=_confirm).props(
+            ui.button("Send…", icon="send", on_click=_confirm).props(
                 "unelevated no-caps color=primary data-testid=editor-send"
             )
 
@@ -823,9 +823,9 @@ def render(
         with ui.card().classes("w-full bb-card").style(
             "padding: 14px; max-width: 820px; gap: 8px"
         ):
-            ui.label("Saved drafts").style("font-weight: 800")
+            ui.label("Saved drafts").classes("mf-h")
             if not rows:
-                ui.label("No saved manual drafts.").style("color: var(--text-secondary)")
+                ui.label("No saved drafts.").style("color: var(--text-secondary)")
                 return
 
             def _delete(did: int) -> None:
@@ -848,7 +848,7 @@ def render(
                                 _draft_url(did),
                             ).classes("bb-subject").style("font-weight: 700")
                             with ui.row().classes("items-center no-wrap").style("gap: 4px"):
-                                small = "font-size: 11.5px; color: var(--text-tertiary)"
+                                small = "font-size: 12.5px; color: var(--text-tertiary)"
                                 ui.label("To:").style(small)
                                 theme.copyable_address(
                                     _value(row, "recipient", ""),
@@ -865,7 +865,7 @@ def render(
                                 "Its text is gone for good. This cannot be undone.",
                                 "Delete draft", lambda: _delete(i),
                             )
-                        ).props("flat round dense color=negative")
+                        ).props('flat round dense color=negative aria-label="Delete draft"')
 
     _saved_drafts()
 
@@ -877,10 +877,10 @@ def render(
             log.warning("could not list manual sent history: %s", e)
             rows = []
         with ui.expansion(
-            f"Manually sent — {len(rows)} retained message(s)", icon="outbox"
+            f"Sent by you ({len(rows)})", icon="outbox"
         ).classes("w-full bb-card").style("max-width: 820px"):
             if not rows:
-                ui.label("No manually sent messages recorded yet.").style(
+                ui.label("Nothing sent from here yet.").style(
                     "color: var(--text-secondary)"
                 )
                 return
@@ -892,12 +892,12 @@ def render(
                     theme.copyable_address(
                         _value(row, "recipient", ""),
                         str(_value(row, "recipient", "") or ""),
-                        style="font-size: 11.5px; color: var(--text-tertiary)",
+                        style="font-size: 12.5px; color: var(--text-tertiary)",
                     )
-                    theme.badge("SENT", "success")
+                    theme.badge("Sent", "success")
                     ui.label(
                         str(_value(row, "sent_at", "") or _value(row, "updated_at", ""))[:19]
                         .replace("T", " ")
-                    ).style("font-size: 11px; color: var(--text-tertiary)")
+                    ).style("font-size: 12.5px; color: var(--text-tertiary)")
 
     _sent_history()

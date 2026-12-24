@@ -49,17 +49,16 @@ def render(site_id: str, settings: object, *, full: bool = False) -> None:
         ui.button(
             "Response handbook",
             on_click=lambda: ui.navigate.to(f"/settings/drafting/knowledge/{site}"),
-        ).props("unelevated no-caps" if not full else "flat no-caps")
+        ).props("outline no-caps" if not full else "flat no-caps")
         ui.button(
             "Full site text",
             on_click=lambda: ui.navigate.to(f"/settings/drafting/knowledge/{site}?full=true"),
-        ).props("unelevated no-caps" if full else "flat no-caps")
+        ).props("outline no-caps" if full else "flat no-caps")
     ui.label(
         f"{site_name} {'full site text' if full else 'email response handbook'}"
-    ).style("font-size: 20px; font-weight: 800")
+    ).style("font-size: 18px; font-weight: 700")
     ui.label(
-        "This owner-only local page is generated from the canonical site repository. "
-        "The response bot receives the same managed content."
-    ).style("font-size: 12px; color: var(--text-secondary)")
+        "Made from the site's own files, on this computer only. The AI reads the same text."
+    ).classes("mf-note")
     with ui.card().classes("w-full bb-card").style("padding: 18px"):
         safe_markdown(text)

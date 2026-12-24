@@ -99,7 +99,7 @@ def test_send_record_lifecycle(tmp_path):
         assert row["smtp_message_id"] == "<x@example.test>"
         assert row["completed_at"]
         state, label, kind = status_of(row, "sent")
-        assert (state, kind) == ("SENT", "success") and label.startswith("SENT ")
+        assert (state, kind) == ("SENT", "success") and label.startswith("Sent ")
 
 
 def test_failed_send_is_red_and_keeps_the_reason(tmp_path):
@@ -162,7 +162,7 @@ def test_staged_authorization_is_amber_until_used(tmp_path):
         assert len(rows) == 1
         state, label, kind = status_of(rows[0], "staged")
         assert (state, kind) == ("STAGED", "warning")
-        assert "NOT SENT" in label
+        assert "Not sent" in label
         assert store.outbox_counts()["pending"] == 1
 
 
@@ -336,9 +336,9 @@ def test_outbox_page_renders_both_populations(tmp_path):
         with ui.column() as container:
             outbox_page.render(store, _settings())
         text = _rendered_text(container)
-        assert "NOT SENT" in text
-        assert "SENT " in text
-        assert "FAILED" in text
+        assert "Not sent, awaiting approval" in text
+        assert "Sent 20" in text
+        assert "Failed: " in text
 
 
 def test_outbox_page_empty_state(tmp_path):

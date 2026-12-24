@@ -36,7 +36,7 @@ Quarantined and held mail is never given to any AI. See [Safety](safety.md).
 ## Agents
 
 A program that works on your mail (a script, an assistant, another app) uses the agents API with its own key and only the permissions you tick, per mailbox, in
-Settings > Agents and permissions. Nothing is given by default, and no route sends mail. See [the API](api.md) and [accounts](accounts.md).
+Settings > Agents. Nothing is given by default, and no route sends mail. See [the API](api.md) and [accounts](accounts.md).
 
 ## Ports and keys
 
@@ -290,7 +290,7 @@ docker compose -f deploy/compose/compose.yml logs app | grep "MailForge UI"
   `mailforge restore <snapshot>`, start it again. The replaced database is set aside, and mail that arrived since the snapshot is collected
   again from the server; states, tags and drafts changed since then are in the file set aside. Snapshots hold no attachments and no passwords:
   include the whole data folder in your normal backup, and keep the snapshots as private as the mail itself. After moving to another
-  computer, set each password again under Settings > Keys (`mailforge keys` lists what is missing).
+  computer, set each password again under Settings > Passwords and keys (`mailforge keys` lists what is missing).
 - **systemd service:** after upgrading the tool run `systemctl --user restart mailforge`. To remove it:
   `systemctl --user disable --now mailforge && rm ~/.config/systemd/user/mailforge.service && rm -r ~/.config/systemd/user/mailforge.service.d`
   (the `.d` folder exists only if you made the key file), then `systemctl --user daemon-reload`. `mailforge service install` also wrote an app-drawer

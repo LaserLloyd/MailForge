@@ -8,29 +8,20 @@ from typing import Any
 
 from nicegui import run, ui
 
+from .... import credentials as C
 from ....db.store import DEFAULT_SITE_ID
 from ... import presend
 from ... import settings_kit as kit
+from . import keys
 from ._ctx import Ctx
 
 log = logging.getLogger(__name__)
 
 TITLE = "Mailboxes"
 ICON = "mail"
-INTRO = "The inboxes MailForge collects mail from, and the server it would send through."
-
-
-def _has_credential(account: Any) -> bool:
-    """Whether both keyring entries this mailbox needs exist (never the value)."""
-    try:
-        from ....secrets import credential_state
-
-        # "locked" is not "missing": the Keys page says which it is.
-        return "missing" not in (credential_state("imap", account.name),
-                                 credential_state("smtp", account.username))
-    except Exception as e:  # noqa: BLE001 - keyring backend may be unavailable
-        log.warning("could not check credential presence for %s: %s", account.name, e)
-        return True  # unknown: do not cry wolf
+HINT = "Passwords, signatures, mail servers"
+INTRO = "The inboxes MailForge reads, and the server it would send through."
+RESTART_NOTE = "Saved. Restart MailForge to use the new server details."
 
 
 def auth_servers_seen(store: Any, account: str, last: int = 300) -> list[tuple[str, int]]:
@@ -67,31 +58,53 @@ def render(ctx: Ctx) -> None:
                         "Add a mailbox below.")
     elif not accounts:
         kit.band("bad", "No mailbox is connected yet. Add one below.")
-    else:
-        kit.band("ok", f"{len(accounts)} mailbox{'es' if len(accounts) != 1 else ''} connected.")
-    ctx.restart_band = kit.band(
-        "warn", "Restart MailForge for this change to take effect.", hidden=True)
-
-    with kit.section("Your mailboxes", "Each mailbox keeps its own signature. Passwords live in the "
-                                        "system keyring and are never shown.", id="mailboxes-list"):
+    saved = {r.id: r for r in C.inventory(ctx.store, settings)} if accounts else {}
+    with kit.section("Your mailboxes", "", id="mailboxes-list"):
         if not accounts:
-            kit.empty("No mailbox yet", "Add your first mailbox in the next section.")
+            kit.empty("No mailbox yet", "Add your first mailbox below.")
         for acct in accounts:
-            _mailbox_card(ctx, acct, sites, default_site)
+            _mailbox_card(ctx, acct, sites, default_site, saved)
 
-    _add_form(ctx, sites, default_site)
+    _add_form(ctx, sites, default_site, open=not accounts)
     _smtp(ctx)
     _sites(settings)
 
 
-def _mailbox_card(ctx: Ctx, acct: Any, sites: dict[str, str], default_site: str) -> None:
+def non_empty(v: str) -> str:
+    v = (v or "").strip()
+    if not v:
+        raise ValueError("this cannot be empty")
+    return v
+
+
+def _save_together(settings: Any, target: Any, values: dict[str, Any]) -> None:
+    """Store the changed values of one mail server in one go, or none of them."""
+    old = {k: getattr(target, k) for k in values}
+
+    def put(vals: dict[str, Any]) -> None:
+        for k, v in vals.items():
+            setattr(target, k, v)
+
+    kit.persist(settings, lambda: put(values), lambda: put(old))
+
+
+def _saved_password(kind: str, account: str) -> str:
+    from .... import secrets as S
+
+    got = S.get_secret(kind, account)
+    if got is None:
+        raise ValueError("the password store is locked" if S.store_locked(kind, account)
+                         else "no password is saved for this yet: set one first")
+    return got.get_secret_value()
+
+
+def _mailbox_card(ctx: Ctx, acct: Any, sites: dict[str, str], default_site: str, saved: dict[str, Any]) -> None:
     settings = ctx.settings
     key = f"mb-{acct.name}".replace(" ", "-")
     with kit.card():
-        with kit.row(acct.username or acct.name, f"Label: {acct.name}", id=key,
-                     badges=(() if _has_credential(acct) else (("bad", "No password saved"),))):
-            ui.link("Password", "/settings/keys").classes("btn-secondary")
+        with kit.row(acct.username or acct.name, f"Called {acct.name} in your lists.", id=key):
             kit.button("Remove", "danger", on_click=lambda _e=None, a=acct: _confirm_remove(ctx, a))
+        _password_row(ctx, acct, key, saved)
 
         def set_sig(v: str, a: Any = acct) -> None:
             old = a.signature
@@ -99,78 +112,99 @@ def _mailbox_card(ctx: Ctx, acct: Any, sites: dict[str, str], default_site: str)
                         lambda: setattr(a, "signature", old))
 
         kit.textarea_row("Signature", "Added under mail sent from this mailbox. Leave empty to use "
-                         "the shared signature (Drafting).", id=f"{key}-sig",
+                         "the shared signature (Writing replies).", id=f"{key}-sig",
                          value=getattr(acct, "signature", "") or "", on_save=set_sig, rows=3)
-        with kit.more("adv", "Advanced: server and site", "Host, port, username and site."):
-            with kit.card():
-                _acct_rows(ctx, acct, key, sites, default_site)
+        names = "Server, port, username, checking server" + (", site" if len(sites) > 1 else "")
+        with kit.more("adv", "Incoming mail server", names, id=f"{key}-server"):
+            _server_group(ctx, acct, key, sites, default_site)
 
 
-def _acct_rows(ctx: Ctx, acct: Any, key: str, sites: dict[str, str], default_site: str) -> None:
+def _password_row(ctx: Ctx, acct: Any, key: str, saved: dict[str, Any]) -> None:
+    """The mailbox's own password, changed here. The same keys are listed under Passwords and keys."""
+    incoming, outgoing = saved.get(f"imap:{acct.name}"), saved.get(f"smtp:{acct.username}")
+    if incoming is None:
+        return
+    mine = [r for r in (incoming, outgoing) if r is not None]
+    # the worst of the two is what the owner needs to know; "locked" is not "missing"
+    worst = next((r for st in ("refused", "missing", "locked") for r in mine if r.status == st), incoming)
+    hint = "Kept in the system keyring and never shown."
+    if worst.status in {"refused", "missing"}:
+        which = "sending" if worst is outgoing else "reading"
+        hint = (f"The mail server refused it for {which} mail. Set the new one." if worst.status == "refused"
+                else f"None is saved for {which} mail yet.")
+    with kit.row("Password", hint, id=f"{key}-password",
+                 badges=((keys._PILL[worst.status], C.STATUS_WORDS[worst.status]),)):
+        kit.button("Set password" if worst.status == "missing" else "Change password", "secondary",
+                   on_click=lambda: keys.replace_dialog(ctx, incoming, ui.navigate.reload, also=outgoing))
+
+
+def _server_group(ctx: Ctx, acct: Any, key: str, sites: dict[str, str], default_site: str) -> None:
+    from ....accounts import test_imap_login
+
     settings = ctx.settings
+    attrs = {"host": "host", "port": "port", "user": "username", "authserv": "auth_server", "site": "site_id"}
 
-    def setter(attr: str, cast=lambda v: v):
-        def _set(v: Any, a: Any = acct) -> None:
-            old = getattr(a, attr)
-            kit.persist(settings, lambda: setattr(a, attr, cast(v)), lambda: setattr(a, attr, old))
-        return _set
+    def save(values: dict[str, Any]) -> None:
+        _save_together(settings, acct, {attrs[k]: v for k, v in values.items()})
 
-    def non_empty(v: str) -> str:
-        v = (v or "").strip()
-        if not v:
-            raise ValueError("this cannot be empty")
-        return v
+    def try_it(v: dict[str, Any]) -> str:
+        test_imap_login(v["host"], v["port"], v["user"], _saved_password("imap", acct.name), acct.auth_method)
+        return f"It works: {v['host']} accepted {v['user']}."
 
-    kit.text_row("Server (IMAP host)", "The address of the incoming mail server.", id=f"{key}-host",
-                 value=acct.host, on_save=setter("host", non_empty), restart=True, ctx=ctx)
-    kit.number_row("Port", "Usually 993.", id=f"{key}-port", value=acct.port, minimum=1, maximum=65535,
-                   on_save=setter("port", int), restart=True, ctx=ctx)
-    kit.text_row("Username", "What the server knows you as, usually the address.", id=f"{key}-user",
-                 value=acct.username, on_save=setter("username", non_empty), restart=True, ctx=ctx)
-    seen = auth_servers_seen(ctx.store, acct.name)
-    if seen or acct.auth_server:
-        options = {"": "Not set: the topmost header is believed"}
-        options.update({name: f"{name} ({n} of your last mails)" for name, n in seen})
-        options.setdefault(acct.auth_server, acct.auth_server)
-        kit.select_row("Your provider's checking server",
-                       "Providers write their name in front of the sender checks (SPF, DKIM, DMARC). Pick the one "
-                       "that is on nearly all your mail; then nobody else can vouch for a sender.",
-                       id=f"{key}-authserv", options=options, value=acct.auth_server,
-                       on_save=setter("auth_server"), restart=True, ctx=ctx)
-    if len(sites) > 1:
-        kit.select_row("Site", "Which site this mailbox belongs to.", id=f"{key}-site", options=sites,
-                       value=getattr(acct, "site_id", default_site), on_save=setter("site_id"),
-                       restart=True, ctx=ctx)
+    group = kit.SaveGroup(key, on_save=save, on_test=try_it, restart_note=RESTART_NOTE)
+    with kit.card():
+        group.text("host", "Incoming mail server", "Its address (IMAP), for example imap.example.com.",
+                   value=acct.host, check=non_empty)
+        group.number("port", "Port", "Usually 993.", value=acct.port, minimum=1, maximum=65535)
+        group.text("user", "Username", "What the server knows you as, usually the address.",
+                   value=acct.username, check=non_empty)
+        seen = auth_servers_seen(ctx.store, acct.name)
+        if seen or acct.auth_server:
+            options = {"": "Not set: the topmost header is believed"}
+            options.update({name: f"{name} ({n} of your last mails)" for name, n in seen})
+            options.setdefault(acct.auth_server, acct.auth_server)
+            group.select("authserv", "Your provider's checking server",
+                         "Providers write their name in front of the sender checks (SPF, DKIM, DMARC). Pick the "
+                         "one that is on nearly all your mail; then nobody else can vouch for a sender.",
+                         options=options, value=acct.auth_server)
+        if len(sites) > 1:
+            group.select("site", "Site", "Which site this mailbox belongs to.", options=sites,
+                         value=getattr(acct, "site_id", default_site))
+    group.footer()
 
 
-def _add_form(ctx: Ctx, sites: dict[str, str], default_site: str) -> None:
+def _add_form(ctx: Ctx, sites: dict[str, str], default_site: str, *, open: bool = False) -> None:
     settings = ctx.settings
     form = kit.Form("add")
     result_holder: dict[str, Any] = {}
 
-    with kit.section("Add a mailbox", "The password goes straight to the system keyring. Test first: "
-                                      "nothing is written until you add it.", id="mailboxes-add"):
-        with kit.card():
-            form.text("name", "Label", "A short name, for example support.", placeholder="support")
-            form.text("user", "Email address", "", placeholder="you@example.com")
-            form.text("host", "Server (IMAP host)", "", value="imap.example.com")
-            form.text("port", "Port", "", value="993", number=True)
-            form.text("secret", "Password or token", "Typed here, sent to the keyring, never shown again.",
-                      type_="password", stored_secret=False)
-            if len(sites) > 1:
-                form.select("site", "Site", "", sites, default_site)
-            form.select("auth", "Sign-in method", "", {"password": "Password", "xoauth2": "OAuth2 token"},
-                        "password")
-        with kit.more("adv", "Advanced: send through a different server",
-                      "Leave empty to use the shared outgoing server."):
+    with kit.section("Add a mailbox" if open else "", "", id="mailboxes-add"):
+        with kit.add_panel("Add mailbox", id="add", focus="add-name-c", open=open) as cancel:
             with kit.card():
-                form.text("smtp_host", "Outgoing server (SMTP host)", "", value="")
-                form.text("smtp_port", "Outgoing port", "", value="587", number=True)
-        res = kit.result(id="add-result")
-        result_holder["res"] = res
-        with kit.actions():
-            kit.button("Test connection", "secondary", on_click=lambda: _test())
-            kit.button("Add mailbox", "primary", on_click=lambda: _add())
+                if not open:
+                    kit.tag("Add a mailbox", "h3", "mf-card-title")
+                form.text("name", "Label", "A short name, for example support.", placeholder="support")
+                form.text("user", "Email address", "", placeholder="you@example.com")
+                form.text("host", "Incoming mail server", "Its address (IMAP).", value="imap.example.com")
+                form.text("port", "Port", "Usually 993.", value="993", number=True)
+                form.text("secret", "Password or token", "Goes straight to the system keyring and is never shown "
+                          "again.", type_="password", stored_secret=False)
+                if len(sites) > 1:
+                    form.select("site", "Site", "", sites, default_site)
+                form.select("auth", "Sign-in method", "", {"password": "Password", "xoauth2": "OAuth2 token"},
+                            "password")
+            with kit.more("adv", "Send through a different server", "Outgoing mail server and its port. Leave "
+                          "empty to use the shared one."):
+                with kit.card():
+                    form.text("smtp_host", "Outgoing mail server", "Its address (SMTP).", value="")
+                    form.text("smtp_port", "Outgoing port", "Usually 587.", value="587", number=True)
+            res = kit.result(id="add-result")
+            result_holder["res"] = res
+            kit.tag("Test it first: nothing is stored until you add it.", "p", "set-note")
+            with kit.actions():
+                kit.button("Add mailbox", "primary", on_click=lambda: _add(), id="add-save")
+                kit.button("Test connection", "secondary", on_click=lambda: _test(), id="add-test")
+                cancel()
 
     def _fields(v: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -275,49 +309,46 @@ def _do_remove(ctx: Ctx, account: Any, dialog: Any) -> None:
 
 
 def _smtp(ctx: Ctx) -> None:
+    from ....accounts import test_smtp_login
+
     settings = ctx.settings
     smtp = getattr(settings, "smtp", None)
-    with kit.section("Outgoing mail server", "Used when you approve a message to send. MailForge never "
-                                             "sends by itself.", id="mailboxes-smtp"):
+    with kit.more("adv", "Outgoing mail server", "Server, port, username, encryption", id="mailboxes-smtp"):
+        kit.tag("Used when you approve a mail to send. MailForge never sends by itself.", "p", "set-note")
         if smtp is None:
             kit.empty("No outgoing server", "Run mailforge setup-wizard to add one.")
             return
+        attrs = {"host": "host", "port": "port", "user": "username", "starttls": "starttls"}
 
-        def setter(attr: str, cast=lambda v: v):
-            def _set(v: Any) -> None:
-                old = getattr(smtp, attr)
-                kit.persist(settings, lambda: setattr(smtp, attr, cast(v)), lambda: setattr(smtp, attr, old))
-            return _set
+        def save(values: dict[str, Any]) -> None:
+            _save_together(settings, smtp, {attrs[k]: v for k, v in values.items()})
 
-        def non_empty(v: str) -> str:
-            v = (v or "").strip()
-            if not v:
-                raise ValueError("this cannot be empty")
-            return v
+        def try_it(v: dict[str, Any]) -> str:
+            test_smtp_login(v["host"], v["port"], v["user"], _saved_password("smtp", v["user"]), v["starttls"])
+            return f"It works: {v['host']} accepted {v['user']}. No mail was sent."
 
+        group = kit.SaveGroup("smtp", on_save=save, on_test=try_it, restart_note=RESTART_NOTE)
         with kit.card():
-            kit.text_row("Server (SMTP host)", "", id="smtp-host", value=smtp.host,
-                         on_save=setter("host", non_empty), restart=True, ctx=ctx)
-            kit.number_row("Port", "Usually 587.", id="smtp-port", value=smtp.port, minimum=1,
-                           maximum=65535, on_save=setter("port", int), restart=True, ctx=ctx)
-            kit.text_row("Username", "", id="smtp-user", value=smtp.username,
-                         on_save=setter("username", non_empty), restart=True, ctx=ctx)
-            kit.switch_row("Use STARTTLS", "Encrypts the connection after it opens. Leave on unless "
-                           "your provider says otherwise.", id="smtp-starttls", value=bool(smtp.starttls),
-                           on_change=lambda v: setter("starttls", bool)(v), restart=True, ctx=ctx)
+            group.text("host", "Outgoing mail server", "Its address (SMTP), for example smtp.example.com.",
+                       value=smtp.host, check=non_empty)
+            group.number("port", "Port", "Usually 587.", value=smtp.port, minimum=1, maximum=65535)
+            group.text("user", "Username", "What the server knows you as, usually the address.",
+                       value=smtp.username, check=non_empty)
+            group.switch("starttls", "Encrypt the connection (STARTTLS)", "Leave on unless your provider says "
+                         "otherwise.", value=bool(smtp.starttls))
+        group.footer()
 
 
 def _sites(settings: Any) -> None:
     sites_map = getattr(settings, "sites", None) or {}
-    with kit.section("Sites", "Add a site with a [sites.<id>] entry in the config file, then pick it "
-                              "when you add a mailbox.", id="mailboxes-sites"):
+    with kit.more("adv", "Sites", "What each site is about. Set in the config file.", id="mailboxes-sites"):
         if not sites_map:
-            kit.empty("No sites configured")
+            kit.empty("No sites configured", "Add a [sites.<id>] entry in the config file.")
             return
-        with kit.card():
+        with kit.facts():
             for sid, cfg in sites_map.items():
                 guidance = (getattr(cfg, "guidance", "") or "").strip()
                 snippet = guidance if len(guidance) <= 140 else guidance[:137] + "..."
-                with kit.row(getattr(cfg, "name", sid), snippet, id=f"site-{sid}",
-                             badges=(("info", sid),)):
-                    pass
+                kit.fact(getattr(cfg, "name", sid), sid, id=f"site-{sid}", hint=snippet)
+        kit.tag("Add a site with a [sites.<id>] entry in the config file, then pick it when you add a mailbox.",
+                "p", "set-note")

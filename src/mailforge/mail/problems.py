@@ -32,13 +32,13 @@ def explain(error: str | None) -> Problem:
     def has(*words: str) -> bool:
         return any(w in low for w in words)
 
-    refused = Problem("refused", "the mail server refused the password", "Set the new one in Settings, Keys.")
+    refused = Problem("refused", "the mail server refused the password", "Set the new one in Settings, Passwords and keys.")
     if LOCKED in low or "credential store did not answer" in low:
         return Problem("locked", "the password store is locked",
                        "Unlock it (sign in to the desktop once); MailForge tries again every half minute.")
     if MISSING in low or "no keyring secret" in low:
         return Problem("missing", "no password is saved for it",
-                       "Set it in Settings, Keys. After a restart of the computer the password store may "
+                       "Set it in Settings, Passwords and keys. After a restart of the computer the password store may "
                        "need a moment; MailForge keeps trying.")
     if has("authenticationfailed", "invalid credentials", "auth failed", "command: login", "not authenticated",
            "not accepted", "refused the address or password", "refused the login"):
