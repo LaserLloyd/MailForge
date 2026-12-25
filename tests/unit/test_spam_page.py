@@ -137,5 +137,8 @@ def test_page_is_registered_in_the_sidebar():
 
 
 def test_screening_badge_covers_every_box_status():
-    for _key, _title, _blurb, status, _tone in spam.SECTIONS:
-        assert theme.screening_badge(status) is not None
+    from nicegui import Client, ui
+
+    with Client(ui.page("/")):  # a page to draw on: none is left once a page test has run
+        for _key, _title, _blurb, status, _tone in spam.SECTIONS:
+            assert theme.screening_badge(status) is not None

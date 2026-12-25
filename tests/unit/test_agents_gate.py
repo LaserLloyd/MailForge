@@ -4,6 +4,7 @@ action log and the hash chain, and the draft rules."""
 
 from __future__ import annotations
 
+import os
 import json
 import logging
 
@@ -371,6 +372,7 @@ def test_agent_key_redacted_from_logs(tmp_path, caplog):
     assert "<AGENT_KEY>" in record.getMessage()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="folder modes are checked on POSIX only")
 def test_data_dir_must_be_private(tmp_path):
     import os
 
@@ -389,6 +391,7 @@ def test_data_dir_must_be_private(tmp_path):
         ensure_private_data_dir(link)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="folder modes are checked on POSIX only")
 def test_gate_checks_the_opened_store_folder_only(tmp_path):
     """The gate looks at the folder of the database it opened, never the
     configured default, and never chmods a folder that is not MailForge's data

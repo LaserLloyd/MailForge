@@ -41,8 +41,8 @@ async def test_every_row_has_one_needs_chip_and_a_line(tmp_path):
         assert {"pay", "file", "junk", "reply"} <= kinds
         lines = [e for e in user.client.elements.values()
                  if isinstance(e, ui.label) and "mf-line" in e.classes]
-        assert len(lines) == visible and all(l.text.strip() for l in lines)
-        texts = [l.text for l in lines]
+        assert len(lines) == visible and all(line.text.strip() for line in lines)
+        texts = [line.text for line in lines]
         assert any(t.startswith("Invoice") and "due 15 Jan" in t for t in texts)  # a bill shows amount and due date
         assert any("¥" in t or "円" in t or "JPY" in t for t in texts)
         await user.should_see("Draft ready")  # the chip row is present even with none ready (count 0)

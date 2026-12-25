@@ -108,3 +108,7 @@ target-version = "py312"
 # lock upgrade into a few hundred unrelated style findings. These are the
 # rules this codebase has always been checked against.
 select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Fixtures shared from other test files: a test's parameter has the imported fixture's name.
+"tests/unit/test_harden_followup.py" = ["F811"]

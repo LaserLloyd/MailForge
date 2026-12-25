@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import json
 
 import pytest
@@ -212,6 +213,7 @@ def test_l2_removing_a_mailbox_deletes_its_grants(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------- L3
+@pytest.mark.skipif(os.name != "posix", reason="folder modes are checked on POSIX only")
 def test_l3_db_folder_outside_data_dir_is_checked_never_chmodded(tmp_path):
     import os
     import stat
@@ -234,6 +236,7 @@ def test_l3_db_folder_outside_data_dir_is_checked_never_chmodded(tmp_path):
     assert ensure_db_folder_private(private) == private
 
 
+@pytest.mark.skipif(os.name != "posix", reason="folder modes are checked on POSIX only")
 def test_l3_gate_and_cli_do_not_chmod_a_foreign_folder(tmp_path, monkeypatch):
     import os
     import stat
