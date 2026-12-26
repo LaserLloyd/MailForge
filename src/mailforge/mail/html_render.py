@@ -595,11 +595,16 @@ def sanitize_display_html(
                 el.set("title", href[:500])
                 host = _host(href) if not href.lower().startswith("mailto:") else "email"
                 if host:
-                    label = etree.SubElement(el, "span")
-                    label.set("class", "mf-dest")
-                    # Inline and important: the mail's own CSS cannot hide it.
-                    label.set("style", _DEST_STYLE)
-                    label.text = f" ({host})"
+                    parent = el.getparent()
+                    if parent is not None:
+                        label = etree.Element("span")
+                        label.set("class", "mf-dest")
+                        # Inline and important: the mail's own CSS cannot hide it.
+                        label.set("style", _DEST_STYLE)
+                        label.text = f" ({host})"
+                        label.tail = el.tail
+                        el.tail = None
+                        parent.insert(parent.index(el) + 1, label)
             else:
                 el.set("class", ((el.get("class") or "") + " mf-inert").strip())
                 if href:

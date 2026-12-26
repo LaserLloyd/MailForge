@@ -37,6 +37,7 @@ def test_ordinary_css_is_kept():
 def test_the_destination_label_names_the_host_a_browser_opens():
     out, _ = sanitize_display_html('<a href="https://evil.test\\@good.test/">x</a>', show_links=True)
     assert "(evil.test)" in out and "(good.test)" not in out
+    assert out.index("</a>") < out.index('<span class="mf-dest"')  # label is outside the link
 
 
 def test_the_mails_css_cannot_hide_the_destination_label():
@@ -58,3 +59,13 @@ def test_too_deeply_nested_html_shows_its_text():
     assert extract_text(html).split() == ["first", "Pay", "now"]
     doc, _ = display_document(html)
     assert "Pay now" in doc and "<script" not in doc and "evil()" not in doc
+
+
+def test_l8_destination_label_is_outside_the_anchor_and_keeps_tail_text():
+    out, _ = sanitize_display_html(
+        '<p>Pay at <a href="https://evil.test/" style="font-size:0">bank</a> today</p>',
+        show_links=True)
+    anchor = out[out.index("<a "):out.index("</a>") + len("</a>")]
+    assert "mf-dest" not in anchor
+    assert "</a><span class=\"mf-dest\"" in out
+    assert "</span> today</p>" in out
