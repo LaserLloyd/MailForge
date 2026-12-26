@@ -78,6 +78,39 @@ def test_clean_name_removes_direction_controls_nul_and_surrogates():
     assert name == "abcd.pdf"
 
 
+@pytest.mark.parametrize("raw", [
+    "=?utf-8?B?ZXZpbC5leGU=?=", "=?utf-8?q?evil=2Eexe?=", "==?utf-8?B?ZQ==?=",
+    "=\u200b?utf-8?B?ZQ==?=",
+])
+def test_clean_name_breaks_encoded_words(raw):
+    name = clean_name(raw)
+    assert "=?" not in name
+    assert clean_name(name) == name
+
+
+def test_clean_name_looks_at_1000_characters_only():
+    assert clean_name("a" * 1000 + ".pdf") == "a" * 120
+
+
+def test_send_refuses_bytes_that_do_not_parse_back_to_the_given_files(sink):
+    files = (OutFile("=?utf-8?B?ZXZpbC5leGU=?=", "0" * 64, b"x"),)
+    with pytest.raises(RuntimeError, match="Nothing was sent"):
+        smtp_sender.send_email(
+            SMTPAccount(host="127.0.0.1", port=9, starttls=False, username=ME), SecretStr("p"),
+            ME, "bob@example.test", "s", "b", attachments=files)
+
+
+@pytest.mark.parametrize("name", [
+    'Plan "final".pdf', "a; b = c.txt", "見積書 " * 14 + ".pdf", "100% sure?.pdf", "it's (1).png",
+    "x" * 116 + ".pdf", "= ?utf-8.txt",
+])
+def test_odd_names_parse_back_as_built(name):
+    f = OutFile(clean_name(name), "", b"data\r\n\x00")
+    msg = smtp_sender._build_message(ME, "bob@example.test", "s", "b", None, None,
+                                     attachments=(f,))
+    smtp_sender._check_built(msg.as_bytes(), (f,))
+
+
 def test_clean_name_keeps_japanese_and_long_extension():
     assert clean_name("見積書.pdf") == "見積書.pdf"
     long = clean_name("x" * 200 + ".pdf")

@@ -42,10 +42,13 @@ class OutFile:
 
 
 def clean_name(raw):
-    name = str(raw or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = str(raw or "")[:1000].replace("\\", "/").rsplit("/", 1)[-1]
     name = "".join(" " if c in "\t\r\n" else c for c in name
                    if c in "\t\r\n" or unicodedata.category(c)[0] != "C")
     name = " ".join(unicodedata.normalize("NFC", name).split()).strip(" .")
+    # An RFC 2047 encoded word in a file name is decoded by the recipient's mail
+    # program ("=?utf-8?B?...?=" can read as "evil.exe"), so the opener is broken.
+    name = name.replace("=?", "= ?")
     if len(name) > 120:
         stem, dot, ext = name.rpartition(".")
         name = stem[: 119 - len(ext)] + "." + ext if dot and len(ext) <= 10 else name[:120]

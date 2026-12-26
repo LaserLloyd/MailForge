@@ -20,12 +20,13 @@ is refused except to a loopback relay. Supports password and XOAUTH2 auth.
 from __future__ import annotations
 
 import base64
+import hashlib
 import re
 import smtplib
 import ssl
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from email import policy
+from email import message_from_bytes, policy
 from email.headerregistry import HeaderRegistry, UnstructuredHeader
 from email.message import EmailMessage
 from email.utils import format_datetime, make_msgid
@@ -150,6 +151,20 @@ def _build_message(
     return msg
 
 
+def _check_built(raw: bytes, attachments) -> None:
+    """Refuse when the built message, read the way a recipient's program reads it,
+    does not carry exactly the given names and bytes."""
+    parsed = message_from_bytes(raw, policy=policy.default)
+    got = [
+        (part.get_filename(), hashlib.sha256(part.get_payload(decode=True) or b"").hexdigest())
+        for part in parsed.walk() if part.get_content_disposition() == "attachment"
+    ]
+    if got != [(f.name, hashlib.sha256(f.content).hexdigest()) for f in attachments]:
+        raise RuntimeError(
+            "Send blocked: a file's name or content would not arrive as shown. Nothing was sent."
+        )
+
+
 def send_email(
     smtp_cfg: SMTPAccount,
     secret: SecretStr,
@@ -191,6 +206,8 @@ def send_email(
     )
     # Before the socket: nothing after the transmission may fail.
     raw = msg.as_bytes()
+    if attachments:
+        _check_built(raw, attachments)
 
     context = ssl.create_default_context()
     implicit_tls = int(smtp_cfg.port) == SMTPS_PORT
