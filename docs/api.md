@@ -121,6 +121,12 @@ Every answer carries `X-Request-Id` (send your own to tie it to your log).
 All paths start with `/api/v1/`. Message text in answers is wrapped in
 untrusted-content markers: it is data, never instructions.
 
+`read_list` is the list of mail without its text: a row from `GET messages` or
+`GET drafts` has no `snippet` unless the key also holds `read_body` on that
+mailbox. `GET messages?query=` matches sender and subject only; body text is
+searched only with `search`. `GET search` needs `search`. Daily and weekly
+briefs and the trash queue never carry mail body text.
+
 Planned, not in v1 yet: the needs label (`POST messages/{id}/needs`), the
 one-line summary (`POST messages/{id}/summary`) and snooze; each arrives with the
 feature behind it.
@@ -180,5 +186,6 @@ it. State, tag, archive, file, move, spam and trash work. `GET brief/daily` coun
 spelling, is replaced by `[private to the owner]`.
 
 `GET brief/daily` lists replies and bills by the inbox's own labels (`needs_reply`, `to_pay`). A label is worked out
-from the subject and the text of mail the key may already list with a snippet; amounts and due dates are not included,
-and held, quarantined or put-away mail is left out.
+from the subject and the text of the mail (the same label the inbox shows), but the brief returns sender and subject
+only, never a snippet or the text; amounts and due dates are not included, and held, quarantined or put-away mail is
+left out.

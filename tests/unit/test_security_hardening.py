@@ -52,3 +52,58 @@ def test_m2_bare_links_after_paren_or_uppercase_in_text_and_html():
         ne = normalize_email(raw, is_html=False)
         assert ne.text.count("[link_0]") == 1 and "[link_1]" not in ne.text, (raw, ne.text)
         assert len(ne.links) == 1 and ne.links[0][1].lower() == "https://evil.example/a", (raw, ne.links)
+
+
+def test_m3_read_list_gets_no_snippet_and_no_body_search(tmp_path):
+    from mailforge.agents import store as astore
+    from mailforge.agents.ops import OPS, Ctx
+    from mailforge.config import Settings
+    from mailforge.db.store import open_store
+
+    with open_store(tmp_path / "m3.db") as store:
+        account = store.upsert_account("sales", "imap", "imap.example", 993,
+                                       "sales@example.test", "main")
+        mid = store.insert_message(
+            account_id=account, folder="INBOX", uid=1, message_id="<m3@example.test>",
+            thread_id="t3", from_addr="customer@example.test", from_name="Customer",
+            to_addrs="sales@example.test", cc_addrs="", subject="Invoice 42",
+            received_at="2026-11-02T00:00:00+00:00", raw_html=b"",
+            sanitized_text="The word zebra stands only in the mail body.",
+            has_attachments=0, link_count=0,
+        )
+        did = store.create_draft(
+            mid, "t3", "customer@example.test", "Re: Invoice 42",
+            "Draft text has a draftzebra only here.", "DRAFT",
+        )
+        astore.add_agent(store, "reader")
+        astore.grant(store, "reader", "sales", ["read_list"], known_mailboxes=["sales"])
+        ctx = Ctx(store=store, settings=Settings(imap_accounts=[]), agent_id="reader",
+                  key_id="k1", mailbox="sales", site="main",
+                  account_username="sales@example.test")
+
+        listed = OPS["list"].handler(ctx, {})
+        assert [m["id"] for m in listed["messages"]] == [mid]
+        assert "snippet" not in listed["messages"][0]
+        assert "zebra" not in str(listed)
+
+        drafts = OPS["drafts"].handler(ctx, {})
+        assert [d["draft_id"] for d in drafts["drafts"]] == [did]
+        assert "snippet" not in drafts["drafts"][0]
+        assert "draftzebra" not in str(drafts)
+
+        assert OPS["list"].handler(ctx, {"query": "zebra"})["messages"] == []
+        assert [m["id"] for m in OPS["list"].handler(ctx, {"query": "Invoice"})["messages"]] == [mid]
+        assert [m["id"] for m in OPS["list"].handler(
+            ctx, {"query": "customer@example.test"})["messages"]] == [mid]
+        for op in ("daily-brief", "weekly-summary", "notes", "trash-queue"):
+            assert "zebra" not in str(OPS[op].handler(ctx, {})), op
+
+        astore.grant(store, "reader", "sales", ["read_body"], known_mailboxes=["sales"])
+        listed = OPS["list"].handler(ctx, {})
+        assert "zebra" in listed["messages"][0]["snippet"]
+        drafts = OPS["drafts"].handler(ctx, {})
+        assert "draftzebra" in drafts["drafts"][0]["snippet"]
+
+        astore.grant(store, "reader", "sales", ["search"], known_mailboxes=["sales"])
+        assert [m["id"] for m in OPS["list"].handler(
+            ctx, {"query": "zebra"})["messages"]] == [mid]

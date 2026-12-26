@@ -43,7 +43,9 @@ and your knowledge library). "Nothing yet" starts empty.
 
 | Permission | What it allows |
 |---|---|
-| `read_list`, `read_body`, `search` | See the mail list, read text and attachment names, search. Quarantined and held mail shows metadata only. |
+| `read_list` | See the mail list: sender, subject, date, state and tags. No text snippet. |
+| `read_body` | Read mail text and attachment names, and the first lines of mail and drafts in the list. |
+| `search` | Search mail, including its text. Without it, a list search matches sender and subject only. |
 | `read_attachments` | Download attached files. |
 | `tag` | Add tags from MailForge's own list. It can remove only tags it added itself; your tags always win. |
 | `annotate` | Write notes about a message. |
