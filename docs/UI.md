@@ -21,10 +21,10 @@ looks and words; read it before a visible change.
 Try it: `python scripts/scratch-instance.py` starts a throwaway copy with made-up mail. Test it:
 `uv run pytest -q tests/unit/test_settings_standard.py tests/unit/test_ui_features.py`.
 
-<!-- themeforge:start 2.2.0, generated: change ThemeForge, not this -->
+<!-- themeforge:start 2.4.3, generated: change ThemeForge, not this -->
 ## Shared parts in this repository
 
-Copied from ThemeForge 2.2.0 into `src/mailforge/ui/static/ui-theme/`. **Never edit files there.**
+Copied from ThemeForge 2.4.3 into `src/mailforge/ui/static/ui-theme/`. **Never edit files there.**
 
 | Part | Use it for | Directions |
 |---|---|---|
