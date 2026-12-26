@@ -149,6 +149,7 @@ def _do_send(
     draft_id: int | None = None,
     author: str | None = None,
     read_tick: bool = False,
+    files=(),
 ) -> int | None:
     """Privileged SMTP transmit called only after the pre-send dialog."""
     sec = getattr(settings, "security", None)
@@ -190,23 +191,31 @@ def _do_send(
     # The approval record is the evidence a human authorised this transmit, so
     # it is written BEFORE the socket opens and its failure aborts the send
     # (fail closed) — a send with no approval row must be impossible.
+    approval_detail = {
+        "kind": "manual_compose",
+        "from": from_addr,
+        "to": to_addr,
+        "subject_chars": len(subject),
+        "chars": len(body),
+        "in_reply_to": in_reply_to,
+        "body_sha256": presend.body_digest(body),
+        "author": str(author or ""),
+        "read_tick": bool(read_tick),
+    }
+    if files:
+        approval_detail["files"] = [
+            {"sha256": f.sha256, "size": len(f.content)} for f in files
+        ]
     AuditLog(store).record(
         actor="user",
         event="approval",
         subject_table=None,
         subject_id=None,
-        detail={
-            "kind": "manual_compose",
-            "from": from_addr,
-            "to": to_addr,
-            "subject_chars": len(subject),
-            "chars": len(body),
-            "in_reply_to": in_reply_to,
-            "body_sha256": presend.body_digest(body),
-            "author": str(author or ""),
-            "read_tick": bool(read_tick),
-        },
+        detail=approval_detail,
     )
+    send_kwargs: dict[str, Any] = {}
+    if files:
+        send_kwargs["files"] = files
     record_id = transmit_and_record(
         store,
         settings,
@@ -222,6 +231,7 @@ def _do_send(
         origin="ui_compose",
         site_id=_site_for_sender(settings, from_addr),
         draft_id=draft_id,
+        **send_kwargs,
     )
 
     try:
@@ -282,6 +292,7 @@ def send_manual(
     expect_hash: str | None = None,
     author: str | None = None,
     read_tick: bool = False,
+    expect_files=(),
 ) -> int | None:
     """Everything up to and including the transmit; any failure means not sent.
     ``expect_hash`` = fingerprint of the text the Send confirm showed."""
@@ -294,6 +305,7 @@ def send_manual(
         row = store.get_manual_draft(draft_id)  # type: ignore[attr-defined]
         if row is None or str(_value(row, "state", "") or "").upper() != "DRAFT":
             raise RuntimeError("This draft was already sent, so it was not sent again.")
+        files = presend.confirmed_files(store, draft_id, expect_files)
         ids = presend.record_override(  # fails closed: no audit row, no send
             store, draft_id=draft_id, recipient=to_addr, overridden=overridden
         )
@@ -306,9 +318,13 @@ def send_manual(
         presend.refuse_if_delivered(store, draft_id)
         presend.require_attempt_ack(store, draft_id, overridden)
         try:
+            send_kwargs: dict[str, Any] = {}
+            if files:
+                send_kwargs["files"] = files
             return _do_send(
                 store, settings, frm, to_addr, subject, body, in_reply_to, draft_id,
                 author=author, read_tick=read_tick,
+                **send_kwargs,
             )
         except Exception as e:
             presend.raise_if_unknown(e)
@@ -721,6 +737,15 @@ def render(
                 ui.notify(f"Save draft failed: {e}", type="negative")
 
         async def _confirm() -> None:
+            held = presend.held_files(store, state["id"])
+            if held:
+                who = ", ".join(dict.fromkeys(
+                    presend.agent_label(f.added_by) or "an agent" for f in held
+                ))
+                ui.notify(
+                    f"Allow or remove the files that {who} added first.", type="warning"
+                )
+                return
             client = ui.context.client  # captured before any await: the page may be gone later
             frm, to_addr, subject_v, body_v = _values()
             seen: dict[str, Any] = {"flags": {}}
@@ -736,6 +761,7 @@ def render(
                     bool(state["edited"]) or body_v.strip() != state["loaded"]
                     if state["author"] else True
                 ),
+                draft_id=state["id"],
             )
 
             def _collect() -> list[presend.Check]:
@@ -757,6 +783,7 @@ def render(
                     send_manual, store, settings, state["id"], frm, to_addr, subject_v,
                     body_v, state.get("in_reply_to"), seen["flags"], overridden,
                     info.body_hash, state["author"], bool(ticks.get("read_tick")),
+                    expect_files=info.files,
                 )
 
             def _persist(_record_id: Any) -> None:

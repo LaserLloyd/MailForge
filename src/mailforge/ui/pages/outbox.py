@@ -29,6 +29,7 @@ new send-triggering control exists here.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime
 from typing import Any
@@ -36,6 +37,7 @@ from urllib.parse import urlencode
 
 from nicegui import ui
 
+from ...mail.draft_files import size_label
 from .. import theme
 from .. import triage_view as TV
 from .mail import _value
@@ -147,6 +149,30 @@ def _from_addr(kind: str, row: Any) -> str:
 
 def _body(kind: str, row: Any) -> str:
     return str(_value(row, "body", "") or "")
+
+
+def _files_label(raw: Any) -> str:
+    if not raw:
+        return ""
+    try:
+        items = json.loads(raw)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(items, list):
+        return ""
+    parts: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("filename") or "").strip()
+        if not name:
+            continue
+        try:
+            size = int(item.get("size") or item.get("size_bytes") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        parts.append(f"{name} ({size_label(size)})")
+    return ", ".join(parts)
 
 
 def _origin_label(kind: str, row: Any) -> str:
@@ -341,6 +367,15 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
                 ui.label(str(value)).style("font-size: 12.5px; overflow-wrap: anywhere")
 
         if kind == "sent":
+            files_text = _files_label(_value(row, "files_json"))
+            if files_text:
+                with ui.row().classes("w-full no-wrap bb-kv").style("gap: 8px"):
+                    ui.label("Files").style(
+                        "font-size: 12.5px; color: var(--text-tertiary); min-width: 168px"
+                    )
+                    ui.label(files_text).style(
+                        "font-size: 12.5px; overflow-wrap: anywhere"
+                    )
             for caption, value in (
                 ("Completed", _local(_value(row, "completed_at")) or "—"),
                 ("SMTP Message-ID", str(_value(row, "smtp_message_id", "") or "—")),

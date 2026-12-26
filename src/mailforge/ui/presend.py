@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -34,6 +35,7 @@ from typing import Any, Awaitable, Callable, Iterable
 from nicegui import run, ui
 
 from ..llm.frames import strip_format_chars
+from ..mail.draft_files import DraftFile, OutFile, size_label
 from ..security import run_output_guardrails
 from ..security.inbound_screening import ai_may_read
 
@@ -842,6 +844,7 @@ class ConfirmInfo:
     agent: str = ""  # who wrote the draft, "" for the owner
     edited_by_you: bool = True
     needs_read_tick: bool = False
+    files: tuple[DraftFile, ...] = ()
 
 
 def make_confirm_info(
@@ -853,10 +856,12 @@ def make_confirm_info(
     participants: Iterable[str] = (),
     author: str | None = None,
     edited_by_you: bool = True,
+    draft_id: int | None = None,
 ) -> ConfirmInfo:
     addrs = split_recipients(recipients)
     first = first_time_recipients(store, addrs, participants)
     agent = agent_label(author)
+    files = tuple(store.list_draft_attachments(int(draft_id))) if draft_id is not None else ()
     return ConfirmInfo(
         recipients=tuple(addrs),
         first_time=frozenset(a.lower() for a in first),
@@ -869,6 +874,7 @@ def make_confirm_info(
         # An agent's text to someone the owner never wrote to is the way a
         # message could carry data out unread: it needs one more tick.
         needs_read_tick=bool(agent and first),
+        files=files,
     )
 
 
@@ -897,6 +903,34 @@ def check_body_hash(body: str, expected: str | None) -> None:
         raise PermissionError(
             "Send blocked: the text changed after you confirmed it. Nothing was sent."
         )
+
+
+def confirmed_files(store, draft_id, expected=()):
+    """The bytes to send, read once. Refuses unless they are exactly the files the owner confirmed.
+    ``expected`` is empty by default: a caller that forgets it cannot send a draft with files."""
+    got = store.draft_attachments_content(int(draft_id))
+    for meta, content in got:
+        if hashlib.sha256(content).hexdigest() != meta.sha256:
+            raise PermissionError(
+                f"Send blocked: the stored copy of {meta.name} is damaged. Nothing was sent."
+            )
+    if any(not m.allowed for m, _ in got):
+        raise PermissionError(
+            "Send blocked: a file that an agent added is not allowed yet. Nothing was sent."
+        )
+    if tuple(m for m, _ in got) != tuple(expected):
+        raise PermissionError(
+            "Send blocked: the files on this draft changed after you confirmed it. "
+            "Nothing was sent. Press Send again to see them."
+        )
+    return tuple(OutFile(m.name, m.sha256, c) for m, c in got)
+
+
+def held_files(store, draft_id) -> list[DraftFile]:
+    """Files an agent added that the owner has not allowed yet."""
+    if draft_id is None:
+        return []
+    return [m for m in store.list_draft_attachments(int(draft_id)) if not m.allowed]
 
 
 # --------------------------------------------------------------------------- #
@@ -1004,9 +1038,34 @@ async def _confirm_dialog(
                 "border-left: 3px solid var(--border, #bbb); overflow-wrap: anywhere"
                 + ("; max-height: 40vh; overflow-y: auto" if info.agent else "")
             ).props(f"data-testid=presend-body data-body-hash={info.body_hash}")
+        if info is not None and info.files:
+            total = sum(f.size for f in info.files)
+            with ui.column().classes("w-full").style("gap: 3px").props(
+                "data-testid=presend-files"
+            ):
+                count = len(info.files)
+                ui.label(
+                    f"{count} file{'s' if count != 1 else ''}, {size_label(total)}"
+                ).style("font-size: 13px; font-weight: 700")
+                for f in info.files:
+                    with ui.row().classes("w-full items-center no-wrap").style("gap: 8px"):
+                        ui.label(f.name).style(
+                            "font-size: 13px; overflow-wrap: anywhere"
+                        )
+                        ui.label(size_label(f.size)).style(
+                            "font-size: 12.5px; color: var(--text-tertiary)"
+                        )
+                        if f.added_by.startswith("agent:"):
+                            ui.label(f"added by {agent_label(f.added_by)}").style(
+                                "font-size: 12.5px; color: var(--text-tertiary)"
+                            )
         box = ui.column().classes("w-full").style("gap: 6px").props("data-testid=presend-checks")
         ack = ui.checkbox("I've read these warnings").props("data-testid=presend-ack")
-        read_tick = ui.checkbox("I have read this draft").props("data-testid=presend-read-tick")
+        read_tick = ui.checkbox(
+            "I have read this draft and checked its files"
+            if info is not None and info.files
+            else "I have read this draft"
+        ).props("data-testid=presend-read-tick")
         read_tick.set_visibility(bool(info is not None and info.needs_read_tick))
         with ui.row().classes("w-full justify-end").style("gap: 8px"):
             back_btn = ui.button(

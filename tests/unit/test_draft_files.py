@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import email
 import email.policy
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from pydantic import SecretStr
 
-from mailforge.config import IMAPAccount, SMTPAccount
+from mailforge.config import IMAPAccount, Settings, SMTPAccount
 from mailforge.db.store import open_store, register_sites
 from mailforge.mail import draft_files, smtp_sender
 from mailforge.mail.draft_files import (
@@ -21,6 +22,8 @@ from mailforge.mail.draft_files import (
     content_type,
 )
 from mailforge.mail.outbox import transmit_and_record
+from mailforge.ui import presend
+from mailforge.ui.pages import compose, detail
 
 from fakes import smtp_sink
 
@@ -327,3 +330,238 @@ def test_sent_append_uses_the_long_timeout_only_for_big_messages(monkeypatch):
     sent_append.append_to_sent(account, b"x" * 1024)
     sent_append.append_to_sent(account, b"x" * (1024 * 1024 + 1))
     assert seen == [{}, {"timeout": 180}]
+
+
+# --- Task 3: confirm and send on both pages --------------------------------
+def _settings(port):
+    return Settings(
+        imap_accounts=[{
+            "name": "sales", "site_id": "main", "host": "imap.example",
+            "username": ME,
+        }],
+        smtp={"host": "127.0.0.1", "port": port, "username": ME, "starttls": False},
+    )
+
+
+def _reply_draft(store, body="hello", author=None):
+    acc = store.upsert_account("sales", "imap", "imap.example", 993, ME, "main")
+    mid = store.insert_message(
+        account_id=acc, folder="INBOX", uid=1, message_id="<q@example.test>",
+        thread_id="t", from_addr="bob@example.test", from_name="Bob",
+        to_addrs=ME, cc_addrs="", subject="Q",
+        received_at="2026-12-01T00:00:00+00:00", raw_html=None,
+        sanitized_text="Question?", has_attachments=0, link_count=0,
+    )
+    did = store.create_draft(mid, "t", "bob@example.test", "Re: Q", body, "PENDING")
+    if author:
+        store.conn.execute("UPDATE drafts SET author=? WHERE id=?", (author, did))
+        store.conn.commit()
+    return did
+
+
+def _info(store, did, body, mode, author=None):
+    return presend.make_confirm_info(
+        store,
+        recipients="bob@example.test",
+        subject="Subject" if mode == "compose" else "Re: Q",
+        body=body,
+        author=author,
+        draft_id=did,
+    )
+
+
+def _attempt(mode, store, settings, did, body, *, expect_files=(), author=None):
+    if mode == "compose":
+        return compose.send_manual(
+            store, settings, did, ME, "bob@example.test", "Subject", body, None, {}, [],
+            presend.body_digest(body), author, False, expect_files=expect_files,
+        )
+    draft = store.get_draft(did)
+    return detail.approve_and_transmit(
+        store, settings, draft, body, draft["recipient"], {}, [],
+        presend.body_digest(body), False, expect_files=expect_files,
+    )
+
+
+def _make_draft(store, mode, body="hello", author=None):
+    if mode == "compose":
+        did = store.create_manual_draft(ME, "bob@example.test", "Subject", body)
+        if author:
+            store.conn.execute("UPDATE drafts SET author=? WHERE id=?", (author, did))
+            store.conn.commit()
+        return did
+    return _reply_draft(store, body=body, author=author)
+
+
+def test_make_confirm_info_lists_files_without_changing_the_body_hash(store):
+    did = _draft(store)
+    f = store.add_draft_attachment(did, "a.txt", b"one")
+    info = presend.make_confirm_info(
+        store, recipients="bob@example.test", subject="Hi", body="hello", draft_id=did
+    )
+    assert info.files == (f,)
+    assert info.body_hash == presend.body_digest("hello")
+    plain = presend.make_confirm_info(
+        store, recipients="bob@example.test", subject="Hi", body="hello"
+    )
+    assert plain.files == () and plain.body_hash == presend.body_digest("hello")
+
+
+def test_held_files_lists_only_files_waiting_for_the_owner(store):
+    did = _agent_draft(store, "agent:bot")
+    held = store.add_draft_attachment(did, "bot.txt", b"bot", added_by="agent:bot")
+    store.add_draft_attachment(did, "mine.txt", b"mine")
+    assert presend.held_files(store, did) == [held]
+    assert presend.held_files(store, None) == []
+
+
+@pytest.mark.parametrize("mode", ["compose", "detail"])
+def test_send_without_expect_files_refuses_and_sends_nothing(store, sink, mode):
+    body = "hello"
+    did = _make_draft(store, mode, body)
+    store.add_draft_attachment(did, "a.txt", b"secret")
+    with pytest.raises(PermissionError, match="files on this draft changed"):
+        _attempt(mode, store, _settings(sink.port), did, body)
+    assert sink.messages == [] and sink.connections == []
+    assert store.list_sent_messages() == []
+    assert store.get_draft(did)["state"] == ("DRAFT" if mode == "compose" else "PENDING")
+
+
+@pytest.mark.parametrize("mode", ["compose", "detail"])
+@pytest.mark.parametrize("mutation", ["added", "removed", "renamed", "content"])
+def test_files_changed_after_the_confirm_are_refused(store, sink, mode, mutation):
+    body = "hello"
+    did = _make_draft(store, mode, body)
+    f = store.add_draft_attachment(did, "a.txt", b"one")
+    info = _info(store, did, body, mode)
+    if mutation == "added":
+        store.add_draft_attachment(did, "late.txt", b"two")
+    elif mutation == "removed":
+        assert store.remove_draft_attachment(did, f.id) is True
+    elif mutation == "renamed":
+        assert store.rename_draft_attachment(did, f.id, "renamed.txt") is True
+    else:
+        store.conn.execute(
+            "UPDATE draft_attachments SET content=? WHERE id=?", (b"tampered", f.id)
+        )
+        store.conn.commit()
+    expected = "damaged" if mutation == "content" else "files on this draft changed"
+    with pytest.raises(PermissionError, match=expected):
+        _attempt(mode, store, _settings(sink.port), did, body, expect_files=info.files)
+    assert sink.messages == [] and sink.connections == []
+    assert store.list_sent_messages() == []
+    assert store.get_draft(did)["state"] == ("DRAFT" if mode == "compose" else "PENDING")
+
+
+def test_held_file_refused_in_confirm_and_outbox_then_sent_after_allow(store, sink):
+    body = "hello"
+    did = _make_draft(store, "compose", body, author="agent:bot")
+    held = store.add_draft_attachment(did, "bot.txt", b"bot bytes", added_by="agent:bot")
+    info = _info(store, did, body, "compose", author="agent:bot")
+    with pytest.raises(PermissionError, match="not allowed yet"):
+        presend.confirmed_files(store, did, info.files)
+    with pytest.raises(PermissionError, match="not allowed yet"):
+        transmit_and_record(
+            store, _settings(sink.port), smtp_cfg=_smtp_cfg(sink.port),
+            secret=SecretStr("pw"), from_addr=ME, to_addr="bob@example.test",
+            subject="Subject", body=body, origin="ui_compose", site_id="main",
+            draft_id=did, files=(OutFile(held.name, held.sha256, b"bot bytes"),),
+        )
+    assert sink.messages == [] and sink.connections == []
+    assert store.list_sent_messages() == []
+
+    assert store.allow_draft_attachment(did, held.id, held.sha256) is True
+    info2 = _info(store, did, body, "compose", author="agent:bot")
+    _attempt(
+        "compose", store, _settings(sink.port), did, body,
+        expect_files=info2.files, author="agent:bot",
+    )
+    assert len(sink.messages) == 1
+
+
+@pytest.mark.parametrize("mode", ["compose", "detail"])
+def test_unchanged_files_reach_do_send_with_the_same_names_and_bytes(
+    store, monkeypatch, mode
+):
+    body = "hello"
+    did = _make_draft(store, mode, body)
+    store.add_draft_attachment(did, "a.txt", b"one")
+    store.add_draft_attachment(did, "b.pdf", b"two")
+    info = _info(store, did, body, mode)
+    captured: list = []
+
+    def fake_do_send(*a, **k):
+        captured.append(k.get("files"))
+        return 1
+
+    if mode == "compose":
+        monkeypatch.setattr(compose, "_do_send", fake_do_send)
+    else:
+        monkeypatch.setattr(detail, "_do_send", fake_do_send)
+    _attempt(mode, store, _settings(1025), did, body, expect_files=info.files)
+    files = captured[0]
+    stored = store.draft_attachments_content(did)
+    assert [(f.name, f.sha256, f.content) for f in files] == [
+        (m.name, m.sha256, c) for m, c in stored
+    ]
+
+
+@pytest.mark.parametrize("mode", ["compose", "detail"])
+def test_end_to_end_files_go_out_and_are_recorded(store, sink, mode):
+    body = "hello"
+    did = _make_draft(store, mode, body)
+    store.add_draft_attachment(did, "見積書.pdf", b"PDF content")
+    store.add_draft_attachment(did, "note.txt", b"second file")
+    info = _info(store, did, body, mode)
+    settings = _settings(sink.port)
+    rec = _attempt(mode, store, settings, did, body, expect_files=info.files)
+    if mode == "compose":
+        compose.mark_manual_sent(store, did)
+    else:
+        detail.mark_sent(store, did, body, "bob@example.test")
+    assert rec and len(sink.messages) == 1
+    msg = _parse(sink.messages[0]["data"])
+    stored = store.draft_attachments_content(did)
+    assert [
+        (p.get_filename(), p.get_payload(decode=True)) for p in _attachments(msg)
+    ] == [(m.name, c) for m, c in stored]
+    row = store.get_sent_message(rec)
+    saved = json.loads(row["files_json"])
+    assert [(x["name"], x["size"], x["sha256"]) for x in saved] == [
+        (m.name, m.size, m.sha256) for m, _ in stored
+    ]
+    approvals = [
+        json.loads(r["detail_json"])
+        for r in store.conn.execute(
+            "SELECT detail_json FROM audit_log WHERE event='approval' ORDER BY id"
+        ).fetchall()
+    ]
+    with_files = [d for d in approvals if d.get("files")]
+    assert with_files
+    assert with_files[-1]["files"] == [
+        {"sha256": m.sha256, "size": m.size} for m, _ in stored
+    ]
+
+
+def test_outbox_detail_shows_sent_file_names_and_sizes(store):
+    from nicegui import ui
+
+    from mailforge.ui.pages import outbox as outbox_page
+
+    rid = store.begin_send_record(
+        ME, "bob@example.test", "Subject", "Body", origin="ui_compose", site_id="main",
+        files_json=json.dumps([
+            {"name": "見積書.pdf", "size": 2048, "sha256": "a" * 64},
+            {"name": "note.txt", "size": 12, "sha256": "b" * 64},
+        ], ensure_ascii=False),
+    )
+    store.finish_send_record(rid, "SENT")
+    with ui.column() as container:
+        outbox_page.render_detail(store, _settings(1025), "sent", rid)
+    text = "\n".join(
+        str(getattr(e, "_text", "") or "")
+        for e in container.descendants()
+    )
+    assert "Files" in text
+    assert "見積書.pdf (2.0 KB)" in text
+    assert "note.txt (12 B)" in text

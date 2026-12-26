@@ -162,7 +162,12 @@ def source_account_for_draft(store: object, draft: Any) -> Any:
 
 
 def _do_send(
-    store: object, settings: object, draft: Any, body: str, approval: ApprovalRecord
+    store: object,
+    settings: object,
+    draft: Any,
+    body: str,
+    approval: ApprovalRecord,
+    files=(),
 ) -> int | None:
     """Privileged SMTP transmit — gated by an explicit human-approval record.
 
@@ -227,6 +232,9 @@ def _do_send(
     except Exception:
         pass
 
+    send_kwargs: dict[str, Any] = {}
+    if files:
+        send_kwargs["files"] = files
     return transmit_and_record(
         store,
         settings,
@@ -242,6 +250,7 @@ def _do_send(
         origin="ui_draft",
         site_id=str(_value(account, "site_id", "") or "") or None,
         draft_id=int(_value(draft, "id")),
+        **send_kwargs,
     )
 
 
@@ -286,6 +295,7 @@ def approve_and_transmit(
     overridden: list[presend.Check],
     expect_hash: str | None = None,
     read_tick: bool = False,
+    expect_files=(),
 ) -> int | None:
     """Approve and send one draft. Everything in here happens BEFORE or DURING
     the transmit, so any failure means "not sent" and the draft may go back to
@@ -306,6 +316,7 @@ def approve_and_transmit(
             raise RuntimeError(
                 f"This draft is {state_now.lower() or 'gone'}, so it was not sent again."
             )
+        files = presend.confirmed_files(store, draft_id, expect_files)
         presend.refuse_if_delivered(store, draft_id)
         presend.require_attempt_ack(store, draft_id, overridden)
         saved_flags = dict(flags or {})
@@ -337,14 +348,22 @@ def approve_and_transmit(
         # Not :func:`_audit` (best effort): no approval in the log, no send.
         from ...audit.log import AuditLog
 
-        AuditLog(store).record("user", "approval", "drafts", draft_id, {
+        approval_detail = {
             "recipient": recipient,
             "body_sha256": presend.body_digest(body),
             "author": presend.draft_author(current) or "",
             "read_tick": bool(read_tick),
-        })
+        }
+        if files:
+            approval_detail["files"] = [
+                {"sha256": f.sha256, "size": len(f.content)} for f in files
+            ]
+        AuditLog(store).record("user", "approval", "drafts", draft_id, approval_detail)
         try:
-            return _do_send(store, settings, draft, body, approval)
+            send_kwargs: dict[str, Any] = {}
+            if files:
+                send_kwargs["files"] = files
+            return _do_send(store, settings, draft, body, approval, **send_kwargs)
         except Exception as e:
             presend.raise_if_unknown(e)
             raise
@@ -854,6 +873,13 @@ def render(
         return people
 
     async def _approve_and_send() -> None:
+        held = presend.held_files(store, draft["id"])
+        if held:
+            who = ", ".join(dict.fromkeys(
+                presend.agent_label(f.added_by) or "an agent" for f in held
+            ))
+            ui.notify(f"Allow or remove the files that {who} added first.", type="warning")
+            return
         if not _sendable():
             ui.notify("This draft is not ready to send. Revise and save it first.", type="warning")
             return
@@ -876,6 +902,7 @@ def render(
             participants=people,
             author=presend.draft_author(draft),
             edited_by_you=edited,
+            draft_id=int(draft["id"]),
         )
 
         def _collect() -> list[presend.Check]:
@@ -903,6 +930,7 @@ def render(
                 approve_and_transmit,
                 store, settings, draft, body, recipient, seen["flags"], overridden,
                 info.body_hash, bool(ticks.get("read_tick")),
+                expect_files=info.files,
             )
 
         def _persist(_record_id: Any) -> None:
