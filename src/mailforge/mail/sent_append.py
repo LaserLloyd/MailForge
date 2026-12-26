@@ -40,7 +40,11 @@ def append_to_sent(account: IMAPAccount, raw: bytes) -> tuple[str, str, str]:
     if not raw:
         return ("SKIPPED", "", "no raw message bytes to append")
     try:
-        with open_mailbox(account.host, account.port) as mailbox:
+        if len(raw) > 1024 * 1024:
+            mailbox_ctx = open_mailbox(account.host, account.port, timeout=180)
+        else:
+            mailbox_ctx = open_mailbox(account.host, account.port)
+        with mailbox_ctx as mailbox:
             _login(mailbox, account)
             folder = _find_sent_folder(mailbox) or FALLBACK_SENT_FOLDER
             mailbox.append(

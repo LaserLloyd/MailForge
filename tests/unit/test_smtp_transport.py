@@ -9,6 +9,7 @@ from pydantic import SecretStr
 
 from mailforge.config import SMTPAccount
 from mailforge.mail import smtp_sender
+from mailforge.mail.draft_files import OutFile
 
 
 class FakeSMTP:
@@ -16,6 +17,7 @@ class FakeSMTP:
 
     def __init__(self, host, port, timeout=None, context=None):
         self.host, self.port, self.context = host, port, context
+        self.timeout = timeout
         self.calls: list[str] = []
         FakeSMTP.instances.append(self)
 
@@ -99,3 +101,14 @@ def test_a_bad_reply_to_quit_does_not_turn_a_delivered_mail_into_a_failure(monke
     assert result.message_id
     (conn,) = FakeSMTP.instances
     assert "send" in conn.calls and "close" in conn.calls
+
+
+def test_timeout_is_thirty_without_files_and_180_with_them():
+    cfg = SMTPAccount(host="smtp.example.test", port=587, username="u", starttls=True)
+    _send(cfg)
+    assert FakeSMTP.instances[-1].timeout == 30
+    smtp_sender.send_email(
+        cfg, SecretStr("pw"), "me@example.test", "you@example.test", "s", "b",
+        attachments=(OutFile("a.txt", "x" * 64, b"body"),),
+    )
+    assert FakeSMTP.instances[-1].timeout == 180

@@ -2,19 +2,29 @@
 
 from __future__ import annotations
 
+import email
+import email.policy
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from pydantic import SecretStr
 
+from mailforge.config import IMAPAccount, SMTPAccount
 from mailforge.db.store import open_store, register_sites
-from mailforge.mail import draft_files
+from mailforge.mail import draft_files, smtp_sender
 from mailforge.mail.draft_files import (
     MAX_FILES,
     MAX_TOTAL_BYTES,
     DraftFileError,
+    OutFile,
     clean_name,
     content_type,
 )
+from mailforge.mail.outbox import transmit_and_record
+
+from fakes import smtp_sink
+
+ME = "sales@example.test"
 
 
 @pytest.fixture
@@ -225,3 +235,95 @@ def test_begin_send_record_stores_files_json(store):
         "me@example.test", "bob@example.test", "s", "b", files_json='[{"sha256":"x"}]'
     )
     assert store.get_sent_message(rid)["files_json"] == '[{"sha256":"x"}]'
+
+
+# --- Task 2: message building, SMTP timeout and outbox ---------------------
+@pytest.fixture
+def sink(monkeypatch):
+    monkeypatch.setattr("mailforge.secrets.get_smtp_secret", lambda _u: SecretStr("test-only"))
+    monkeypatch.setattr("mailforge.mail.outbox._append_copy", lambda *a, **k: None)
+    with smtp_sink.SmtpSink() as s:
+        yield s
+
+
+def _smtp_cfg(port):
+    return SMTPAccount(host="127.0.0.1", port=port, username=ME, starttls=False)
+
+
+def _parse(raw):
+    return email.message_from_bytes(raw, policy=email.policy.default)
+
+
+def _attachments(msg):
+    return [p for p in msg.walk() if p.get_content_disposition() == "attachment"]
+
+
+def test_no_files_keeps_the_plain_and_html_alternative():
+    msg = smtp_sender._build_message(
+        ME, "bob@example.test", "Subject", "hello", None, None, html_body="<p>hello</p>"
+    )
+    assert [p.get_content_type() for p in msg.walk()] == [
+        "multipart/alternative", "text/plain", "text/html",
+    ]
+
+
+def test_files_are_mixed_after_the_alternative_in_order(sink):
+    files = (
+        OutFile("見積書.pdf", "a" * 64, b"pdf-one"),
+        OutFile("with space (1).pdf", "b" * 64, b"pdf-two"),
+        OutFile('q"uo.pdf', "c" * 64, b"pdf-three"),
+    )
+    result = smtp_sender.send_email(
+        _smtp_cfg(sink.port), SecretStr("pw"), ME, "bob@example.test", "Subject", "hello",
+        html_body="<p>hello</p>", attachments=files,
+    )
+    msg = _parse(sink.messages[0]["data"])
+    assert msg.get_content_type() == "multipart/mixed"
+    assert msg.get_payload()[0].get_content_type() == "multipart/alternative"
+    parts = _attachments(msg)
+    assert [p.get_filename() for p in parts] == [f.name for f in files]
+    assert [p.get_payload(decode=True) for p in parts] == [f.content for f in files]
+    assert [p.get_content_type() for p in parts] == ["application/pdf"] * 3
+    raw_msg = _parse(result.raw)
+    assert [p.get_filename() for p in _attachments(raw_msg)] == [f.name for f in files]
+
+
+def test_transmit_without_the_confirmed_files_refuses_before_connecting(store, sink):
+    did = _draft(store)
+    store.add_draft_attachment(did, "a.txt", b"launch codes")
+    with pytest.raises(PermissionError, match="not the files that were confirmed"):
+        transmit_and_record(
+            store, None, smtp_cfg=_smtp_cfg(sink.port), secret=SecretStr("pw"),
+            from_addr=ME, to_addr="bob@example.test", subject="Subject", body="hello",
+            origin="ui_compose", site_id="main", draft_id=did, files=(),
+        )
+    assert sink.connections == []
+    assert store.list_sent_messages() == []
+
+
+def test_sent_append_uses_the_long_timeout_only_for_big_messages(monkeypatch):
+    from mailforge.mail import imap_listener, sent_append
+
+    seen: list[dict] = []
+
+    class Box:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def append(self, *a, **k):
+            pass
+
+    def fake_open(host, port, **kwargs):
+        seen.append(kwargs)
+        return Box()
+
+    monkeypatch.setattr(imap_listener, "open_mailbox", fake_open)
+    monkeypatch.setattr(imap_listener, "_login", lambda *a: None)
+    monkeypatch.setattr(imap_listener, "_find_sent_folder", lambda *a: "Sent")
+    account = IMAPAccount(name="a", host="h", port=993, username=ME)
+    sent_append.append_to_sent(account, b"x" * 1024)
+    sent_append.append_to_sent(account, b"x" * (1024 * 1024 + 1))
+    assert seen == [{}, {"timeout": 180}]

@@ -27,8 +27,11 @@ no-autosend invariant.
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any
+from typing import Any, Sequence
+
+from .draft_files import OutFile
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +62,7 @@ def transmit_and_record(
     draft_id: int | None = None,
     authorization_id: int | None = None,
     append_to_sent_folder: bool = True,
+    files: Sequence[OutFile] = (),
 ) -> int:
     """Send one message and record it. Returns the ``sent_messages`` row id.
 
@@ -68,20 +72,38 @@ def transmit_and_record(
     # monkeypatch the module attribute, as they do for the direct callers.
     from . import smtp_sender
 
+    files = tuple(files)
+    if draft_id is not None:
+        stored = store.list_draft_attachments(draft_id)
+        if [(m.name, m.sha256) for m in stored] != [(f.name, f.sha256) for f in files]:
+            raise PermissionError(
+                "Send blocked: the files on this draft are not the files that were "
+                "confirmed. Nothing was sent."
+            )
+        if any(not m.allowed for m in stored):
+            raise PermissionError(
+                "Send blocked: a file on this draft is not allowed yet. Nothing was sent."
+            )
+
     record_id = 0
     try:
-        record_id = int(
-            store.begin_send_record(
-                from_addr,
-                to_addr,
-                subject,
-                body,
-                origin=origin,
-                site_id=site_id,
-                draft_id=draft_id,
-                authorization_id=authorization_id,
-            )
+        record_kwargs: dict[str, Any] = dict(
+            origin=origin,
+            site_id=site_id,
+            draft_id=draft_id,
+            authorization_id=authorization_id,
         )
+        if files:
+            record_kwargs["files_json"] = json.dumps(
+                [
+                    {"name": f.name, "sha256": f.sha256, "size": len(f.content)}
+                    for f in files
+                ],
+                ensure_ascii=False,
+            )
+        record_id = int(store.begin_send_record(
+            from_addr, to_addr, subject, body, **record_kwargs,
+        ))
     except Exception as e:
         # Without the row a crash during the send would leave no trace of it.
         log.exception("could not open the outbox record; nothing was sent")
@@ -91,7 +113,7 @@ def transmit_and_record(
         ) from e
 
     try:
-        result = smtp_sender.send_email(
+        send_kwargs: dict[str, Any] = dict(
             smtp_cfg=smtp_cfg,
             secret=secret,
             from_addr=from_addr,
@@ -102,6 +124,9 @@ def transmit_and_record(
             references=references,
             html_body=html_body,
         )
+        if files:
+            send_kwargs["attachments"] = files
+        result = smtp_sender.send_email(**send_kwargs)
     except Exception as e:
         if record_id:
             try:

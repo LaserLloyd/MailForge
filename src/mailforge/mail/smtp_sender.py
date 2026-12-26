@@ -33,6 +33,7 @@ from email.utils import format_datetime, make_msgid
 from pydantic import SecretStr
 
 from ..config import SMTPAccount
+from .draft_files import content_type
 
 
 #: Implicit-TLS submission port (RFC 8314): TLS from the first byte.
@@ -121,6 +122,7 @@ def _build_message(
     in_reply_to: str | None,
     references: str | None,
     html_body: str | None = None,
+    attachments=(),
 ) -> EmailMessage:
     msg = EmailMessage(policy=_POLICY)
     msg["From"] = from_addr
@@ -140,6 +142,11 @@ def _build_message(
     msg.set_content(body)
     if html_body:
         msg.add_alternative(html_body, subtype="html")
+    for f in attachments:
+        maintype, subtype = content_type(f.name)
+        msg.add_attachment(
+            f.content, maintype=maintype, subtype=subtype, filename=f.name
+        )
     return msg
 
 
@@ -153,6 +160,7 @@ def send_email(
     in_reply_to: str | None = None,
     references: str | None = None,
     html_body: str | None = None,
+    attachments=(),
 ) -> SendResult:
     """Send one email over SMTP submission with STARTTLS.
 
@@ -179,6 +187,7 @@ def send_email(
         in_reply_to,
         references,
         html_body,
+        attachments=attachments,
     )
     # Before the socket: nothing after the transmission may fail.
     raw = msg.as_bytes()
@@ -191,10 +200,15 @@ def send_email(
         raise RuntimeError(
             "Refusing plaintext SMTP AUTH: enable STARTTLS or use port 465 (implicit TLS)."
         )
+    # The wait for the server's answer after a large message is inside this
+    # timeout, and a timeout there reads as "outcome unknown".
+    timeout = 180 if attachments else 30
     if implicit_tls:
-        connection = smtplib.SMTP_SSL(smtp_cfg.host, smtp_cfg.port, timeout=30, context=context)
+        connection = smtplib.SMTP_SSL(
+            smtp_cfg.host, smtp_cfg.port, timeout=timeout, context=context
+        )
     else:
-        connection = smtplib.SMTP(smtp_cfg.host, smtp_cfg.port, timeout=30)
+        connection = smtplib.SMTP(smtp_cfg.host, smtp_cfg.port, timeout=timeout)
     server = connection
     try:
         server.ehlo()
