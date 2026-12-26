@@ -33,7 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from ..agents import store as astore
-from ..agents.gate import GateError, authenticate, call
+from ..agents.gate import GateError, _chain, authenticate, call
 from ..agents.limits import LIMITER, RateLimited, effective
 from . import registry
 from .auth import bearer_key, header_lists, transport_refusal
@@ -137,6 +137,23 @@ def _body_limit(agent_id: str, spec: registry.RouteSpec) -> int:
     normal one, so that a small request still reaches the gate and its logged 403."""
     grants = astore.grants_for(_store(), agent_id)
     return spec.max_body if any(spec.capability in g for g in grants.values()) else MAX_BODY_BYTES
+
+
+def _check_rate(agent_id: str, spec: registry.RouteSpec, request_id: str) -> None:
+    """Refuse a rate-limited agent before its large body is read. Only asks:
+    the gate counts the call."""
+    store = _store()
+    limits = effective(astore.agent_limits(store, agent_id))
+    try:
+        LIMITER.take(agent_id, "requests", limits["requests_per_min"], count=False)
+        LIMITER.take(agent_id, "writes", limits["writes_per_min"], count=False)
+    except RateLimited as e:
+        err = GateError(429, "rate_limited", str(e), retry_after=e.retry_after)
+        astore.record_action(store, agent_id=agent_id, key_id="", op=str(spec.op), mailbox="",
+                             request_id=request_id, capability=spec.capability,
+                             outcome="refused", reason=f"429 {err.message}")
+        _chain(store, agent_id, str(spec.op), spec.capability, "", None, "refused", err.message)
+        raise err from None
 
 
 async def _payload(request: Request, spec: registry.RouteSpec,
@@ -320,6 +337,7 @@ def make_handler(spec: registry.RouteSpec):
                 payload, hint, site = await _payload(request, spec)
             async with _agent_lock(agent_id):
                 if spec.max_body:  # one large body per agent at a time is held in memory
+                    await loop.run_in_executor(_EXEC, _check_rate, agent_id, spec, rid)
                     payload, hint, site = await _payload(request, spec, limit)
                 out = await loop.run_in_executor(_EXEC, _run, spec, key, peer, payload, hint,
                                                  site, rid)

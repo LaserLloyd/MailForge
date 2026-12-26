@@ -7,6 +7,7 @@ import base64
 import json
 import logging
 
+import pytest
 from _agentkit import _registry_and_limits  # noqa: F401  (autouse fixture)
 from _agentkit import agent, inbound, ok, refused, settings
 
@@ -268,6 +269,33 @@ def test_large_bodies_only_for_an_agent_that_may_attach(tmp_path):
         # no other route takes a large body, whatever the agent holds
         assert_error_shape(c.patch(f"/api/v1/drafts/{did}", headers=bearer(key),
                                    json={"body": "x" * (2 * 1024 * 1024)}), 413)
+
+
+@pytest.mark.parametrize("limit", ["requests_per_min", "writes_per_min"])
+def test_a_large_body_is_not_read_for_a_rate_limited_agent(tmp_path, limit):
+    from _apikit import api_client, assert_error_shape, bearer
+
+    from mailforge.agents.limits import LIMITER
+    from mailforge.agents.store import set_agent_limit
+
+    s = settings()
+    with open_store(tmp_path / "rl.db") as store:
+        key = agent(store, "bot", {"sales": ["draft_new", "draft_attach"]})
+        did = _compose(store, s, key)
+        c = api_client(store, s)
+        url = f"/api/v1/drafts/{did}/attachments"
+        LIMITER.reset()
+        set_agent_limit(store, "bot", limit, 1)
+        ok_call = c.post(url, headers=bearer(key), json={"name": "a.txt", "content_base64": B64})
+        assert ok_call.status_code == 200, ok_call.text  # counted once, not twice
+        # not JSON: a 422 would mean the body had been read and parsed
+        r = c.post(url, headers={**bearer(key), "Content-Type": "application/json"},
+                   content=b"not json")
+        assert_error_shape(r, 429)
+        assert r.headers["retry-after"]
+        row = store.conn.execute(
+            "SELECT op,outcome FROM agent_actions ORDER BY id DESC LIMIT 1").fetchone()
+        assert (row["op"], row["outcome"]) == ("draft-attach", "refused")
 
 
 def test_over_the_cap_is_413_with_and_without_content_length(tmp_path, monkeypatch):

@@ -91,8 +91,9 @@ class Limiter:
         while q and q[0] <= now - window:
             q.popleft()
 
-    def take(self, agent_id: str, kind: str, limit: int) -> None:
-        """Count one call of ``kind`` (requests | writes); RateLimited when over."""
+    def take(self, agent_id: str, kind: str, limit: int, *, count: bool = True) -> None:
+        """Count one call of ``kind`` (requests | writes); RateLimited when over.
+        ``count=False`` only asks."""
         now = self.clock()
         with self._lock:
             q = self._calls[(agent_id, kind)]
@@ -100,7 +101,8 @@ class Limiter:
             if len(q) >= max(0, int(limit)):
                 retry = int(q[0] + 60 - now) + 1 if q else 60
                 raise RateLimited(f"rate limit: at most {limit} {kind} per minute", retry)
-            q.append(now)
+            if count:
+                q.append(now)
 
     # ---- bad keys
     def check_lockout(self, key_id: str) -> None:
