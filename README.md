@@ -81,7 +81,7 @@ To use your own mail, run `mailforge setup-wizard`, then `mailforge llm-check`, 
 
 <img src="docs/screenshots/readme/keys.png" alt="Settings, Passwords and keys: each password and key by name with its status, and buttons to replace, test and remove it">
 
-What it cannot do: send attachments, fill in Cc, or work without an IMAP mailbox. More under [known limits](docs/known-limits.md).
+What it cannot do: fill in Cc, or work without an IMAP mailbox. More under [known limits](docs/known-limits.md).
 
 ## Documentation
 

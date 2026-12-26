@@ -45,6 +45,7 @@ and your knowledge library). "Nothing yet" starts empty.
 |---|---|
 | `read_list`, `read_body`, `search` | See the mail list, read text and attachment names, search. Quarantined and held mail shows metadata only. |
 | `read_attachments` | Download attached files. |
+| `draft_attach` | Add files to drafts it wrote, and remove them, until you open the draft. Each file is held until you allow it. No preset includes it, and no existing agent gets it. |
 | `tag` | Add tags from MailForge's own list. It can remove only tags it added itself; your tags always win. |
 | `annotate` | Write notes about a message. |
 | `change_state`, `archive` | Move mail between New, Later and Done; Save it out of the inbox. |

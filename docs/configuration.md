@@ -161,7 +161,8 @@ fully functional on your local LLM server. When one is present:
   the agent's grants (per mailbox, per capability), not by the command: the
   actions are the same as before (`status`, `list`, `get`, `propose`, `revise`,
   `daily-brief`, `weekly-summary`, `reference-search`, `notes`, `note-add`, the
-  draft actions, `mark-read`, `archive`, `trash`, `flag`, `attachments`, `outbox`,
+  draft actions (also `draft-attach` with `--file` and `--name`, and
+  `draft-detach`), `mark-read`, `archive`, `trash`, `flag`, `attachments`, `outbox`,
   `sent`, `trash-queue`, `config-summary`, `activity` and the site guidance), and
   `author` is ignored: the key says who is acting. `--site` limits a call to that
   site's mailboxes; on a site with several granted mailboxes the mailbox-wide

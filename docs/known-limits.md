@@ -6,8 +6,13 @@
 - **"No answer yet" knows only mail sent from MailForge**, not mail you wrote in
   another program, and any later mail from the same company counts as an answer.
 - **Only the first configured folder is watched** per account (`folders[0]`).
-- **There is no Cc field**: Reply all puts everybody in To. **Attachments cannot be
-  sent**, so Forward passes on the text only and names the files left behind.
+- **There is no Cc field**: Reply all puts everybody in To.
+- **Files you can send.** A draft carries at most 10 files, 18 MB together. Forward
+  still passes on the text only and names the files left behind.
+- **Files on a draft are not scanned** by the checks. Look at them before you send.
+- Files of a sent or discarded draft are kept 7 days, then removed.
+- **Previews** are for PDF, PNG, JPEG, GIF, WebP and plain text. Other files can be
+  downloaded.
 - **Mail answered in another program is noticed only when that program marks it
   answered on the server** (most do), in the watched folder.
 - **Agents cannot send.** The bridge has no send action; every email is sent by

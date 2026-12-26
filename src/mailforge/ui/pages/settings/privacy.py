@@ -125,7 +125,8 @@ def _backups(store: Any) -> None:
 
     db = getattr(store, "db_path", None)
     with kit.section("Backups", "A checked copy of the mail database, made once a day and before every new "
-                     "version, kept beside the database. Attachments and passwords are not in it. Mail you erased "
+                     "version, kept beside the database. Files on drafts are in it; attachments of "
+                     "received mail and passwords are not. Mail you erased "
                      "for good stays in older copies until they rotate out (about a week).", id="privacy-backups-s"):
         with kit.card():
             snaps = backup.list_snapshots(db) if db else []

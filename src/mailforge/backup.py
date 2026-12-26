@@ -8,10 +8,10 @@ the service keeps running and a half-written page can never be copied:
 * ``manual``  from ``mailforge backup`` or Settings; also written before a restore.
 
 Each copy passes SQLite's own integrity check before it gets its final name; a copy that fails is
-deleted and reported, never kept. Attachments are files beside the database and are NOT in a
-snapshot, and neither are passwords (they stay in the system keyring): back up the whole data
-folder with your normal backup for those. Mail you erase for good stays in older snapshots until
-they rotate out.
+deleted and reported, never kept. Files on drafts are in the database and so in a snapshot.
+Attachments of received mail are files beside the database and are NOT, and neither are passwords
+(they stay in the system keyring): back up the whole data folder with your normal backup for those.
+Mail you erase for good stays in older snapshots until they rotate out.
 """
 
 from __future__ import annotations

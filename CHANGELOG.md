@@ -5,6 +5,15 @@ Published by Laser Lloyd — https://www.laserlloyd.com
 
 ## Unreleased
 
+**Files on drafts**
+
+- **You can send files.** New mail and replies have a Files block: add files or drop them on it, then download, rename or remove them. A draft carries at most 10 files, 18 MB together.
+- **A preview panel** shows PDF, PNG, JPEG, GIF, WebP and plain text beside the page, in a locked frame that runs nothing from the file.
+- The send dialog lists the files. Exactly those go out, or nothing does.
+- **An agent may add and remove files on its own draft** with the new permission `draft_attach`, until you open the draft. **No existing agent gets it**, and no preset includes it. It can never send.
+- **A file an agent added is held** until you allow it.
+- Forward still passes on the text only. Files of a sent or discarded draft are kept 7 days.
+
 **A clearer look for the whole web UI.** Nothing was taken away: every setting saves the same key with the same value, and every action is still there.
 
 **Mail**

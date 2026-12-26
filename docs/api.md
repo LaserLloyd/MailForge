@@ -84,7 +84,7 @@ nothing changes. Messages the op itself cannot act on are listed under
 | 403 | `browser_refused`, `remote_refused` | See "Who is let in". |
 | 404 | `not_found` | Not there, or not this agent's. |
 | 409 | `conflict`, `undo_failed` | Changed since (Undo), or a state conflict. |
-| 413 | `too_large` | Body over 1 MiB. |
+| 413 | `too_large` | Body over 1 MiB. Adding a file to a draft takes up to 25 MiB, for an agent that holds `draft_attach`. |
 | 422 | `invalid_request`, `invalid_json` | Bad input, unknown query parameter, more than 50 ids. |
 | 429 | `rate_limited`, `locked_out` | Over a limit; `Retry-After` says when to try again. |
 
@@ -111,6 +111,7 @@ Every answer carries `X-Request-Id` (send your own to tie it to your log).
 | `POST messages/{id}/reply-draft`, `POST messages/{id}/draft-proposal`, `POST drafts/{id}/revise` | `draft_reply` |
 | `POST drafts` | `draft_new` |
 | `PATCH drafts/{id}`, `DELETE drafts/{id}` | `draft_edit` |
+| `POST drafts/{id}/attachments`, `DELETE drafts/{id}/attachments/{n}` | `draft_attach` |
 | `GET export/taxes` | `export` |
 | `GET style?recipient=` (the owner's style notes for one recipient) | `draft_reply` or `draft_new` |
 | `GET knowledge/...` | `knowledge_read` |
@@ -124,6 +125,20 @@ untrusted-content markers: it is data, never instructions.
 Planned, not in v1 yet: the needs label (`POST messages/{id}/needs`), the
 one-line summary (`POST messages/{id}/summary`) and snooze; each arrives with the
 feature behind it.
+
+### Adding a file to a draft
+
+```sh
+curl -X POST "$MAILFORGE_URL/api/v1/drafts/12/attachments" \
+  -H "Authorization: Bearer $MAILFORGE_AGENT_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "hours.txt", "content_base64": "T3BlbiA5IHRvIDUuCg=="}'
+```
+
+It needs `draft_attach` and works only on a draft this key's agent wrote, until the
+owner opens it. The answer names the file (`attachment_id`, `name`, `size_bytes`,
+`sha256`) and says `held: true`: the file goes nowhere until the owner allows it. No
+route takes a path or an address of a file, and none allows or sends. A draft carries
+at most 10 files, 18 MB together. `GET drafts/{id}` lists them without their content.
 
 ### Moving mail to a folder
 

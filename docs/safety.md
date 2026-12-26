@@ -36,6 +36,11 @@ bypassed, the worst case stays bounded — the only thing the model can do is
   can restore it, and only then destroyed. Whether the provider's copy goes too
   is yours to set: `server_delete_mode` is `trash` (server-side move into the
   account's Trash folder, recoverable there), `expunge`, or `off`.
+- **The confirm covers the files.** The send dialog lists every file on the draft, and
+  exactly those bytes go out, or nothing does. A file an agent added is held until you
+  allow it, and no agent can allow one.
+- **A preview treats every file as hostile.** It is drawn in a sandboxed frame without
+  an origin of its own (PDF with pdf.js), and no script from a file runs.
 - **You confirm what cannot be undone.** Sending, deleting for good, releasing mail
   from quarantine, teaching the spam filter, discarding a reply draft and deleting a
   saved draft or template ask first. The inbox's one-tap actions do not, because
