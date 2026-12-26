@@ -276,7 +276,7 @@ def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _draft_get(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
-    out = _bridge(bc._draft_get)(ctx, p)
+    out = _bridge(bc._draft_get)(ctx, {**p, "_actor": ctx.actor})  # ours, never the caller's
     draft = ctx.store.get_draft(bc._required_int(p, "draft_id"))
     return privacy.as_written(out) if privacy.own_words(ctx.store, draft, ctx.actor) else out
 

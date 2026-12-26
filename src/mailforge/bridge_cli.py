@@ -588,7 +588,7 @@ def _source_state(store: Any, message_id: Any) -> str:
     return "trashed" if source["trashed"] else ""
 
 
-def _draft_row(draft: Any, store: Any, *, full: bool) -> dict[str, Any]:
+def _draft_row(draft: Any, store: Any, *, full: bool, actor: str = "") -> dict[str, Any]:
     source_state = _source_state(store, draft["message_id"])
     out: dict[str, Any] = {
         "active": not source_state,
@@ -615,11 +615,15 @@ def _draft_row(draft: Any, store: Any, *, full: bool) -> dict[str, Any]:
     body = str(draft["body"] or "")
     if full:
         out["body"] = body
+        # An agent gets details of the files it added itself; the rest are only counted.
+        files = store.list_draft_attachments(int(draft["id"]))
+        own = [f for f in files if actor and f.added_by == actor]
         out["attachments"] = [
             {"id": f.id, "name": f.name, "size_bytes": f.size, "sha256": f.sha256,
              "added_by": f.added_by, "allowed": f.allowed}
-            for f in store.list_draft_attachments(int(draft["id"]))
+            for f in own
         ]
+        out["other_files"] = len(files) - len(own)
     else:
         out["snippet"] = " ".join(body.split())[:200]
     return out
@@ -654,7 +658,7 @@ def _draft_get(data: dict[str, Any], site: str, store: Any, settings: Any) -> di
     draft = store.get_draft_for_site(_required_int(data, "draft_id"), site)
     if draft is None:
         raise BridgeInputError("draft_id not found for site")
-    out = _draft_row(draft, store, full=True)
+    out = _draft_row(draft, store, full=True, actor=str(data.get("_actor") or ""))
     if data.get("history"):
         if "body_withheld" in out:
             out["history"] = []

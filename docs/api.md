@@ -138,7 +138,8 @@ It needs `draft_attach` and works only on a draft this key's agent wrote, until 
 owner opens it. The answer names the file (`attachment_id`, `name`, `size_bytes`,
 `sha256`) and says `held: true`: the file goes nowhere until the owner allows it. No
 route takes a path or an address of a file, and none allows or sends. A draft carries
-at most 10 files, 18 MB together. `GET drafts/{id}` lists them without their content.
+at most 10 files, 18 MB together. `GET drafts/{id}` lists the files this agent added,
+without their content; any others are only counted, as `other_files`.
 
 ### Moving mail to a folder
 

@@ -298,6 +298,21 @@ def test_a_large_body_is_not_read_for_a_rate_limited_agent(tmp_path, limit):
         assert (row["op"], row["outcome"]) == ("draft-attach", "refused")
 
 
+def test_an_agent_sees_details_of_its_own_files_only(tmp_path):
+    s = settings()
+    with open_store(tmp_path / "own.db") as store:
+        key = agent(store, "bot", {"sales": ["read_body", "draft_new", "draft_attach"]})
+        other = agent(store, "other", {"sales": ["read_body"]})
+        did = _compose(store, s, key)
+        store.add_draft_attachment(did, "owner-salary.pdf", b"mine")
+        ok(store, s, key, "draft-attach", "sales", _add(did))
+        data = ok(store, s, key, "draft", "sales", {"draft_id": did})["data"]
+        assert [f["name"] for f in data["attachments"]] == ["notes.txt"]
+        assert data["other_files"] == 1 and "owner-salary" not in json.dumps(data)
+        seen = ok(store, s, other, "draft", "sales", {"draft_id": did})["data"]
+        assert seen["attachments"] == [] and seen["other_files"] == 2
+
+
 def test_over_the_cap_is_413_with_and_without_content_length(tmp_path, monkeypatch):
     import dataclasses
 
