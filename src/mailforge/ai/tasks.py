@@ -120,11 +120,11 @@ def tag_system() -> str:
 def get_task(name: str) -> Task:
     """The task called ``name`` (prompt loaded per call: owner overrides apply)."""
     if name == "tag":
-        return Task("tag", tag_system(), TagOut, max_items=8, max_output_tokens=2000)
+        return Task("tag", tag_system(), TagOut, max_items=1, max_output_tokens=2000)
     if name == "needs":
         return Task("needs", load("task_needs"), NeedsOut, max_items=8, max_output_tokens=2000)
     if name == "summary":
-        return Task("summary", load("task_summary"), SummaryOut, max_items=8, max_output_tokens=2000)
+        return Task("summary", load("task_summary"), SummaryOut, max_items=1, max_output_tokens=2000)
     if name == "draft":
         return Task("draft", load("task_draft"), DraftOut, max_items=1, max_output_tokens=3000, temperature=0.3)
     if name == "learn":

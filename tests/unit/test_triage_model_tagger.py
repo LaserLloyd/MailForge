@@ -58,17 +58,20 @@ def test_consent_off_means_no_call(store):
 
 
 def test_batch_sends_minimum_and_never_held_mail(store):
-    seen = {}
+    seen = []
 
     async def post(messages, schema):
-        seen["text"] = messages[1]["content"]
+        seen.append(messages[1]["content"])
         return {"items": [{"id": store.ids["u1"], "tags": [{"tag": "receipt", "confidence": 0.95},
                                                             {"tag": "payment", "confidence": 0.6}]},
                           {"id": store.ids["u2"], "tags": []}]}
 
-    res = run(M.run_batch(store, _settings(True), post=post, model_name="fake"))
-    assert res.status == "done" and res.tagged == 2 and res.sent == 2
-    text = seen["text"]
+    first = run(M.run_batch(store, _settings(True), post=post, model_name="fake"))
+    second = run(M.run_batch(store, _settings(True), post=post, model_name="fake"))
+    assert first.status == second.status == "done"
+    assert first.tagged == first.sent == second.tagged == second.sent == 1
+    assert len(seen) == 2 and all(text.count("<UNTRUSTED_EMAIL id=") == 1 for text in seen)
+    text = "\n".join(seen)
     assert "scan.pdf" in text and "a@vendor.example" in text  # scrub-check: allow (sample)
     assert "x" * (M.EXCERPT_CHARS + 1) not in text  # body trimmed
     assert "c@vendor.example" not in text  # scrub-check: allow (held mail never sent)
@@ -89,9 +92,15 @@ def test_failure_keeps_mail_queued_with_backoff(store):
     row = store.conn.execute("SELECT status, attempts, next_try_at FROM tag_queue WHERE message_id=?",
                              (store.ids["u1"],)).fetchone()
     assert row["status"] == "pending" and row["attempts"] == 1 and row["next_try_at"]
-    # Not retried before the back-off ends.
+    # Not retried before the back-off ends: the next mail is tried instead.
     res2 = run(M.run_batch(store, _settings(True), post=busy))
-    assert res2.status == "idle"
+    assert res2.status == "busy"
+    row = store.conn.execute("SELECT status, attempts FROM tag_queue WHERE message_id=?",
+                             (store.ids["u1"],)).fetchone()
+    assert row["status"] == "pending" and row["attempts"] == 1
+    other = store.conn.execute("SELECT status, attempts FROM tag_queue WHERE message_id=?",
+                               (store.ids["u2"],)).fetchone()
+    assert other["status"] == "pending" and other["attempts"] == 1
 
 
 def test_user_tags_are_never_overwritten_by_model(store):
@@ -107,5 +116,24 @@ def test_user_tags_are_never_overwritten_by_model(store):
 
 def test_estimate_counts_only_eligible_mail(store):
     est = M.estimate(store)
-    assert est["eligible"] == 2 and est["batches"] == 1
+    assert est["eligible"] == 2 and est["batches"] == 2
     assert est["prompt_tokens"] > M.PROMPT_OVERHEAD_TOKENS
+
+
+def test_m5_one_mail_per_request_and_other_ids_are_ignored(store):
+    sent = []
+
+    async def post(messages, schema):
+        sent.append(messages[1]["content"])
+        # A hostile answer naming another mail must not tag that mail.
+        return {"items": [{"id": store.ids["u1"], "tags": [{"tag": "receipt", "confidence": 0.9}]},
+                          {"id": store.ids["u2"], "tags": [{"tag": "newsletter", "confidence": 0.9}]}]}
+
+    res = run(M.run_batch(store, _settings(True), post=post, model_name="fake"))
+    assert M.BATCH == 1
+    assert res.sent == res.tagged == 1 and len(sent) == 1
+    assert sent[0].count("<UNTRUSTED_EMAIL id=") == 1
+    assert store.ids["u2"] in {r[0] for r in store.conn.execute(
+        "SELECT message_id FROM tag_queue WHERE status='pending'")}
+    tags = store.tags_for([store.ids["u2"]])[store.ids["u2"]]
+    assert "newsletter" not in {t["tag"] for t in tags if t["source"] == "model"}

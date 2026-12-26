@@ -323,10 +323,10 @@ def test_summaries_off_by_default_and_capped_when_on(tmp_path):
         s2.ai.local.base_url = ai.url + "/v1"
         assert run(needs_ai.run_summary_pass(store, s2)).status == "done"
         assert run(needs_ai.run_summary_pass(store, s2)).status == "cap"
-        assert len(ai.requests) == 1 and len(describe(ai.requests[0]["body"])["ids"]) == 8
+        assert len(ai.requests) == 1 and len(describe(ai.requests[0]["body"])["ids"]) == 1
         # the summary is plain text: no link, capped; and it shows on the row
         done = store.conn.execute("SELECT id, summary FROM messages WHERE summary IS NOT NULL").fetchall()
-        assert len(done) == 8 and all("http" not in r["summary"] and len(r["summary"]) <= 140 for r in done)
+        assert len(done) == 1 and all("http" not in r["summary"] and len(r["summary"]) <= 140 for r in done)
         row = store.list_received(limit=50, include_spam=True)
         got = next(r for r in row if int(r["id"]) == int(done[0]["id"]))
         assert N.row_line(got, "fyi", None).startswith("Summary of")
@@ -594,4 +594,92 @@ def test_local_backend_is_never_counted_or_capped(tmp_path):
         run(g.process_message(mid))
     assert len(bridge.calls) == 4 and store.ai_calls_today("arrival") == 0
     assert not any("new-mail handling" in n for n in needs_ai.cap_notices(store, s))
+    store.close()
+
+
+# ------------------------------------------------------------------ one mail per prompt
+def _trigger_store(tmp_path, n=3):
+    store, ids = _unsure_store(tmp_path, n)
+    store.conn.execute("UPDATE messages SET sanitized_text=? WHERE id=?",
+                       ("TRIGGERWORD " * 20, ids["odd0"]))
+    store.conn.commit()
+    return store, ids
+
+
+def test_m5_junk_from_a_batch_is_asked_again_alone(tmp_path):
+    store, ids = _trigger_store(tmp_path, 3)
+
+    def respond(body):
+        d = describe(body)
+        text = str(body["messages"][-1]["content"])
+        if "TRIGGERWORD" in text:
+            return {"items": [{"id": i, "label": "junk", "confidence": 0.8,
+                               "reason": "batch says junk"} for i in d["ids"]]}
+        return {"items": [{"id": i, "label": "fyi", "confidence": 0.2,
+                           "reason": "unsure"} for i in d["ids"]]}
+
+    with FakeAI() as ai:
+        ai.answer_with(respond)
+        s = settings()
+        s.ai.local.base_url = ai.url + "/v1"
+        res = run(needs_ai.run_needs_pass(store, s))
+        assert res.status == "done"
+        assert label_of(store, ids["odd0"])[:2] == ("junk", "model")
+        for key in ("odd1", "odd2"):
+            assert label_of(store, ids[key])[:2] == ("fyi", "rule"), key
+        # the batch came first, then one request per mail whose junk came from it
+        first = describe(ai.requests[0]["body"])["ids"]
+        assert len(first) == 3
+        later = [describe(r["body"])["ids"] for r in ai.requests[1:]]
+        assert later == [[ids[k]] for k in ("odd0", "odd1", "odd2")]
+        assert res.requests == len(ai.requests) == 4
+        assert store.ai_calls_today("needs") == 4
+    store.close()
+
+
+def test_m5_junk_at_the_daily_cap_keeps_the_rule_label(tmp_path):
+    store, ids = _trigger_store(tmp_path, 2)
+
+    def respond(body):
+        d = describe(body)
+        return {"items": [{"id": i, "label": "junk", "confidence": 0.8, "reason": "x"}
+                          for i in d["ids"]]}
+
+    with FakeAI() as ai:
+        ai.answer_with(respond)
+        s = settings(needs_daily_cap=1)
+        s.ai.local.base_url = ai.url + "/v1"
+        res = run(needs_ai.run_needs_pass(store, s))
+        assert res.status == "done" and len(ai.requests) == 1
+        assert store.ai_calls_today("needs") == 1
+        for key in ("odd0", "odd1"):
+            assert label_of(store, ids[key])[:2] == ("fyi", "rule"), key
+    store.close()
+
+
+def test_m5_summary_asks_about_one_mail_at_a_time(tmp_path):
+    store, ids = _trigger_store(tmp_path, 3)
+
+    def respond(body):
+        d = describe(body)
+        if d["task"] == "summary":
+            # even a model that names every id cannot label other mails' summaries
+            return {"items": [{"id": i, "summary": f"Summary of {i}"}
+                              for i in ids.values()]}
+        return {"items": [{"id": i, "label": "fyi", "confidence": 0.2, "reason": "x"}
+                          for i in d["ids"]]}
+
+    with FakeAI() as ai:
+        ai.answer_with(respond)
+        s = settings(summaries=True)
+        s.ai.local.base_url = ai.url + "/v1"
+        res = run(needs_ai.run_summary_pass(store, s))
+        assert res.status == "done" and len(ai.requests) == 1
+        asked = describe(ai.requests[0]["body"])["ids"]
+        assert len(asked) == 1
+        done = {int(r["id"]) for r in store.conn.execute(
+            "SELECT id FROM messages WHERE summary IS NOT NULL")}
+        assert done <= set(asked)
+        others = [v for k, v in ids.items() if k.startswith("odd") and v not in asked]
+        assert others and all(v not in done for v in others)
     store.close()
