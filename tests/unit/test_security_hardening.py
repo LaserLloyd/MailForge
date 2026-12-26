@@ -281,3 +281,34 @@ def test_r3_addresses_glued_to_non_ascii_letters_digits_or_underscore_are_replac
                          is_html=False)
     assert [t for _s, t, _d in ne.links][0] == "https://evil.example/b?u=https://c.example"
     assert "c.example" not in ne.text
+
+
+def test_r4_api_search_gives_no_snippet_without_read_body(tmp_path):
+    from mailforge.agents import store as astore
+    from mailforge.agents.ops import OPS, Ctx
+    from mailforge.config import Settings
+    from mailforge.db.store import open_store
+
+    with open_store(tmp_path / "s.db") as store:
+        account = store.upsert_account("sales", "imap", "imap.example", 993,
+                                       "sales@example.test", "main")
+        mid = store.insert_message(
+            account_id=account, folder="INBOX", uid=1, message_id="<s@example.test>",
+            thread_id="ts", from_addr="customer@example.test", from_name="Customer",
+            to_addrs="sales@example.test", cc_addrs="", subject="Hello",
+            received_at="2026-11-02T00:00:00+00:00", raw_html=b"",
+            sanitized_text="The searchzebra is only in the body.",
+            has_attachments=0, link_count=0,
+        )
+        store.conn.execute("UPDATE messages SET screening_status='CONTENT'")
+        store.index_message(mid)
+        astore.add_agent(store, "seek")
+        astore.grant(store, "seek", "sales", ["read_list", "search"], known_mailboxes=["sales"])
+        ctx = Ctx(store=store, settings=Settings(imap_accounts=[]), agent_id="seek", key_id="k",
+                  mailbox="sales", site="main", account_username="sales@example.test")
+        hits = OPS["search"].handler(ctx, {"q": "searchzebra"})["messages"]
+        assert len(hits) == 1 and "snippet" not in hits[0]
+        assert "searchzebra is only" not in str(hits)
+        astore.grant(store, "seek", "sales", ["read_body"], known_mailboxes=["sales"])
+        hits = OPS["search"].handler(ctx, {"q": "searchzebra"})["messages"]
+        assert "searchzebra" in hits[0]["snippet"]

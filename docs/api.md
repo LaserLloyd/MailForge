@@ -124,7 +124,8 @@ untrusted-content markers: it is data, never instructions.
 `read_list` is the list of mail without its text: a row from `GET messages` or
 `GET drafts` has no `snippet` unless the key also holds `read_body` on that
 mailbox. `GET messages?query=` matches sender and subject only; body text is
-searched only with `search`. `GET search` needs `search`. Daily and weekly
+searched only with `search`. `GET search` needs `search`, and its rows have a
+`snippet` only with `read_body` too. Daily and weekly
 briefs and the trash queue never carry mail body text.
 
 Planned, not in v1 yet: the needs label (`POST messages/{id}/needs`), the

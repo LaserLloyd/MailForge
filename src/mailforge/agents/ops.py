@@ -316,6 +316,7 @@ def _search(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         raise OpInputError("q is required, at most 300 characters")
     limit = bc._bounded_int(p, "limit", 25, 1, 50)
     result = search(ctx.store, text, account=ctx.mailbox, order="newest", limit=300)
+    read_body = astore.has_grant(ctx.store, ctx.agent_id, ctx.mailbox, C.READ_BODY)
     out: list[dict[str, Any]] = []
     for mid in result.ids:
         row = message_in_mailbox(ctx, mid)
@@ -324,7 +325,10 @@ def _search(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         # Nor private mail: a match would say who wrote it.
         if row is None or row["trashed"] or _readable(row) or privacy.is_private(row):
             continue
-        out.append(bc._message_json(row))
+        item = bc._message_json(row)
+        if not read_body:
+            item.pop("snippet", None)  # search alone finds mail, it does not show its text
+        out.append(item)
         if len(out) >= limit:
             break
     return {"q": privacy.AsWritten(text), "mailbox": ctx.mailbox, "messages": out}

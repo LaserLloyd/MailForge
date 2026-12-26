@@ -45,7 +45,7 @@ and your knowledge library). "Nothing yet" starts empty.
 |---|---|
 | `read_list` | See the mail list: sender, subject, date, state and tags. No text snippet. |
 | `read_body` | Read mail text and attachment names, and the first lines of mail and drafts in the list. |
-| `search` | Search mail, including its text. Without it, a list search matches sender and subject only. |
+| `search` | Search mail, including its text. Without it, a list search matches sender and subject only. Search results show the first lines of a mail only with `read_body` too. |
 | `read_attachments` | Download attached files. |
 | `tag` | Add tags from MailForge's own list. It can remove only tags it added itself; your tags always win. |
 | `annotate` | Write notes about a message. |
