@@ -55,7 +55,8 @@ def test_own_compose_and_reply_drafts(tmp_path):
     s = settings()
     with open_store(tmp_path / "b.db") as store:
         mid = inbound(store)
-        key = agent(store, "bot", {"sales": ["draft_new", "draft_reply", "draft_attach"]})
+        key = agent(store, "bot",
+                    {"sales": ["read_body", "draft_new", "draft_reply", "draft_attach"]})
         for did in (_compose(store, s, key), _reply(store, s, key, mid)):
             data = ok(store, s, key, "draft-attach", "sales", _add(did))["data"]
             assert data["name"] == "notes.txt" and data["size_bytes"] == len(SECRET)
@@ -63,8 +64,9 @@ def test_own_compose_and_reply_drafts(tmp_path):
             [f] = _files(store, did)
             assert (f.added_by, f.allowed, f.id) == ("agent:bot", False, data["attachment_id"])
             assert f.sha256 == data["sha256"]
-            shown = ok(store, s, agent_reader(store), "draft", "sales",
-                       {"draft_id": did})["data"]["attachments"]
+            seen = ok(store, s, agent_reader(store), "draft", "sales", {"draft_id": did})["data"]
+            assert seen["attachments"] == [] and seen["other_files"] == 1
+            shown = ok(store, s, key, "draft", "sales", {"draft_id": did})["data"]["attachments"]
             assert shown == [{"id": f.id, "name": "notes.txt", "size_bytes": len(SECRET),
                               "sha256": f.sha256, "added_by": "agent:bot", "allowed": False}]
             ok(store, s, key, "draft-detach", "sales",
