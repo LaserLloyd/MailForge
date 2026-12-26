@@ -152,6 +152,9 @@ def _call_plan(mid: int, mid2: int, mid3: int, did: int) -> dict[str, tuple[str,
         "reference-delete": ("/knowledge/references/999", {}),
         "reference-reindex": ("/knowledge/references/999/reindex", {}),
         "undo": ("/actions/1/undo", {}),
+        "draft-attach": (f"/drafts/{did}/attachments",
+                         {"json": {"name": "notes.txt", "content_base64": "aGVsbG8="}}),
+        "draft-detach": (f"/drafts/{did}/attachments/999", {}),
     }
 
 

@@ -44,6 +44,7 @@ class RouteSpec:
     query: tuple[Param, ...] = ()
     body: tuple[Param, ...] = ()
     bulk: str | None = None  # payload key that a body ``ids`` list fills
+    max_body: int = 0        # bytes; 0 = the normal cap (a larger one only with the capability)
 
     @property
     def write(self) -> bool:
@@ -60,7 +61,7 @@ _IDS = ("ids", "int[]", "More message ids to act on with the one in the path (at
 
 def _r(method: str, path: str, op: str | None, target: str, summary: str,
        *, path_params: tuple[tuple[str, str], ...] = (), query: tuple[Param, ...] = (),
-       body: tuple[Param, ...] = (), bulk: str | None = None) -> RouteSpec:
+       body: tuple[Param, ...] = (), bulk: str | None = None, max_body: int = 0) -> RouteSpec:
     cap = OP_CAPABILITY[op] if op is not None else IMPLICIT
     if target == "mailbox":
         query = _MBX + query
@@ -71,7 +72,7 @@ def _r(method: str, path: str, op: str | None, target: str, summary: str,
     if bulk:
         body = body + (_IDS,)
     return RouteSpec(method, PREFIX + path, op, cap, target, summary, path_params, query,
-                     body, bulk)
+                     body, bulk, max_body)
 
 
 _MSG = (("id", "message_id"),)
@@ -165,6 +166,15 @@ ROUTES: tuple[RouteSpec, ...] = (
     _r("DELETE", "/drafts/{id}", "withdraw-draft", "draft",
        "Withdraw a draft this agent wrote, until a person opens it.",
        path_params=(("id", "draft_id"),)),
+    _r("POST", "/drafts/{id}/attachments", "draft-attach", "draft",
+       "Add a file to a draft this agent wrote, until a person opens it. It is held until "
+       "a person allows it.",
+       path_params=(("id", "draft_id"),),
+       body=(("name", "str", "File name."), ("content_base64", "str", "The file as base64.")),
+       max_body=25 * 1024 * 1024),
+    _r("DELETE", "/drafts/{id}/attachments/{n}", "draft-detach", "draft",
+       "Remove a file this agent added to its draft, until a person opens it.",
+       path_params=(("id", "draft_id"), ("n", "attachment_id"))),
     _r("POST", "/drafts/{id}/revise", "revise", "draft",
        "Ask MailForge's own model to revise a draft.", path_params=(("id", "draft_id"),),
        body=(("feedback", "str", ""),)),

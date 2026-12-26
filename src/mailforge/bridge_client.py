@@ -17,6 +17,7 @@ JSON object on stdout (``{"ok": true, "data": ...}`` or ``{"ok": false, "error":
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -33,6 +34,10 @@ KEY_ENV = "MAILFORGE_AGENT_KEY"
 URL_ENV = "MAILFORGE_URL"
 DEFAULT_TIMEOUT_S = 30.0
 MAX_ANSWER_BYTES = 32 * 1024 * 1024
+MAX_FILE_BYTES = 18 * 1024 * 1024  # the server's limit for one draft's files
+ATTACH_TIMEOUT_S = 120.0
+#: Actions of the API only: ``bridge_cli.OPS`` is the pinned list of the old bridge.
+FILE_OPS = {"draft-attach", "draft-detach"}
 _KEY_RE = re.compile(r"^mfk_[A-Za-z0-9_-]{8}_[A-Za-z0-9_-]{43}$")
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
@@ -284,18 +289,46 @@ def run(action: str, site: str, payload: dict[str, Any], *, key: str, base: str,
                                       "message": f"unexpected answer, HTTP {status}"}}
 
 
+def _file_payload(file: str, name: str | None) -> dict[str, str]:
+    """``--file`` for draft-attach: only a regular file, checked before it is read."""
+    path = Path(file).expanduser()
+    try:
+        st = path.stat()
+        if not stat.S_ISREG(st.st_mode):
+            raise ClientError("invalid_request", f"{path} is not a regular file")
+        if st.st_size > MAX_FILE_BYTES:
+            raise ClientError("invalid_request", f"{path} is larger than 18 MB")
+        with path.open("rb") as fh:
+            data = fh.read(MAX_FILE_BYTES + 1)
+    except OSError:
+        raise ClientError("invalid_request", f"{path} cannot be read") from None
+    if len(data) > MAX_FILE_BYTES:
+        raise ClientError("invalid_request", f"{path} is larger than 18 MB")
+    return {"content_base64": base64.b64encode(data).decode("ascii"), "name": name or path.name}
+
+
 def main(action: str, site: str, *, key_file: str | None = None, url: str | None = None,
-         timeout: float = DEFAULT_TIMEOUT_S, send: Sender | None = None) -> int:
+         timeout: float = DEFAULT_TIMEOUT_S, send: Sender | None = None,
+         file: str | None = None, name: str | None = None) -> int:
     """Entry point of ``mailforge bridge``: stdin JSON in, one JSON line out."""
     from .bridge_cli import OPS, BridgeInputError, _read_input
 
     try:
         action = action.strip().lower()
-        if action not in OPS:
-            raise BridgeInputError(f"unsupported action; choose one of {sorted(OPS)}")
+        if action not in OPS and action not in FILE_OPS:
+            raise BridgeInputError(f"unsupported action; choose one of {sorted({*OPS, *FILE_OPS})}")
+        if (file or name) and action != "draft-attach":
+            raise BridgeInputError("--file and --name go with draft-attach only")
         key = read_key(key_file)  # refuse early, before stdin or the network
         base = base_url(url)
+        attached = _file_payload(file, name) if file else None
         payload = _read_input()
+        if attached:
+            payload.update(attached)
+        elif name:
+            payload["name"] = name
+        if action == "draft-attach":
+            timeout = max(timeout, ATTACH_TIMEOUT_S)
         code, out = run(action, site, payload, key=key, base=base, timeout=timeout, send=send)
         print(json.dumps(out, ensure_ascii=False, default=str))
         return code

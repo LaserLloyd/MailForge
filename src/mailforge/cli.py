@@ -961,11 +961,14 @@ def bridge_command(
     url: str = typer.Option(
         "", "--url", help="MailForge address (else MAILFORGE_URL, else 127.0.0.1 on the UI port)."
     ),
+    file: str = typer.Option("", "--file", help="draft-attach: the file to add (at most 18 MB)."),
+    name: str = typer.Option("", "--name", help="draft-attach: its name on the draft (else the file's)."),
 ) -> None:
     """JSON stdin/stdout client of the agent API (/api/v1), as the agent whose key it is given."""
     from .bridge_cli import run_bridge
 
-    raise typer.Exit(code=run_bridge(action, site, key_file or None, url or None))
+    raise typer.Exit(code=run_bridge(action, site, key_file or None, url or None,
+                                    file or None, name or None))
 
 
 @app.command()

@@ -132,19 +132,27 @@ def _cast(name: str, typ: str, raw: str) -> Any:
     return raw
 
 
-async def _payload(request: Request, spec: registry.RouteSpec) -> tuple[dict[str, Any], str, str]:
+def _body_limit(agent_id: str, spec: registry.RouteSpec) -> int:
+    """The route's own cap for an agent that holds its capability somewhere; else the
+    normal one, so that a small request still reaches the gate and its logged 403."""
+    grants = astore.grants_for(_store(), agent_id)
+    return spec.max_body if any(spec.capability in g for g in grants.values()) else MAX_BODY_BYTES
+
+
+async def _payload(request: Request, spec: registry.RouteSpec,
+                   limit: int = MAX_BODY_BYTES) -> tuple[dict[str, Any], str, str]:
     """(payload for the op, mailbox hint, site hint)."""
     payload: dict[str, Any] = {}
     if spec.method in ("POST", "PATCH"):
         declared = request.headers.get("content-length")
         if declared is not None and (re.fullmatch(r"[0-9]{1,15}", declared) is None
-                                     or int(declared) > MAX_BODY_BYTES):
-            raise GateError(413, "too_large", f"the body is limited to {MAX_BODY_BYTES} bytes")
-        raw = b""
+                                     or int(declared) > limit):
+            raise GateError(413, "too_large", f"the body is limited to {limit} bytes")
+        raw = bytearray()
         async for chunk in request.stream():
             raw += chunk
-            if len(raw) > MAX_BODY_BYTES:
-                raise GateError(413, "too_large", f"the body is limited to {MAX_BODY_BYTES} bytes")
+            if len(raw) > limit:
+                raise GateError(413, "too_large", f"the body is limited to {limit} bytes")
         if raw.strip():
             try:
                 body = json.loads(raw)
@@ -306,8 +314,13 @@ def make_handler(spec: registry.RouteSpec):
             loop = asyncio.get_running_loop()
             # Authenticate before anything else says anything about this route.
             agent_id = await loop.run_in_executor(_EXEC, _auth, key, peer)
-            payload, hint, site = await _payload(request, spec)
+            if spec.max_body:
+                limit = await loop.run_in_executor(_EXEC, _body_limit, agent_id, spec)
+            else:
+                payload, hint, site = await _payload(request, spec)
             async with _agent_lock(agent_id):
+                if spec.max_body:  # one large body per agent at a time is held in memory
+                    payload, hint, site = await _payload(request, spec, limit)
                 out = await loop.run_in_executor(_EXEC, _run, spec, key, peer, payload, hint,
                                                  site, rid)
         except GateError as e:

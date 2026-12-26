@@ -224,3 +224,127 @@ def test_a_held_file_stays_held_whatever_an_agent_calls(tmp_path):
             c.request(spec.method, url, headers=bearer(key), **kw)
             assert held(), spec.op
         assert all(not f.allowed for f in _files(store, did)) and _files(store, did)
+
+
+# ------------------------------------------------------------------ routes and bridge
+def test_routes_add_show_and_remove(tmp_path):
+    from _apikit import api_client, bearer
+
+    s = settings()
+    with open_store(tmp_path / "w.db") as store:
+        key = agent(store, "bot", {"sales": ["read_body", "draft_new", "draft_attach"]})
+        did = _compose(store, s, key)
+        c = api_client(store, s)
+        url = f"/api/v1/drafts/{did}/attachments"
+        r = c.post(url, headers=bearer(key), json={"name": "notes.txt", "content_base64": B64})
+        assert r.status_code == 200, r.text
+        fid = r.json()["data"]["attachment_id"]
+        got = c.get(f"/api/v1/drafts/{did}", headers=bearer(key))
+        [shown] = got.json()["data"]["attachments"]
+        assert shown["name"] == "notes.txt" and shown["allowed"] is False
+        assert B64[:40] not in got.text and SECRET[:20].decode() not in got.text
+        assert c.delete(f"{url}/{fid}", headers=bearer(key)).status_code == 200
+        assert _files(store, did) == []
+
+
+def test_large_bodies_only_for_an_agent_that_may_attach(tmp_path):
+    from _apikit import api_client, assert_error_shape, bearer
+
+    s = settings()
+    big = {"name": "big.bin", "content_base64": base64.b64encode(bytes(2 * 1024 * 1024)).decode()}
+    with open_store(tmp_path / "l.db") as store:
+        key = agent(store, "bot", {"sales": ["draft_new", "draft_edit", "draft_attach"]})
+        without = agent(store, "bot2", {"sales": ["draft_new"]})
+        did = _compose(store, s, key)
+        theirs = _compose(store, s, without)
+        c = api_client(store, s)
+        r = c.post(f"/api/v1/drafts/{did}/attachments", headers=bearer(key), json=big)
+        assert r.status_code == 200, r.text[:300]
+        url = f"/api/v1/drafts/{theirs}/attachments"
+        assert_error_shape(c.post(url, headers=bearer(without), json=big), 413)
+        small = {"name": "a.txt", "content_base64": B64}
+        e = assert_error_shape(c.post(url, headers=bearer(without), json=small), 403)
+        assert e["capability"] == "draft_attach"
+        # no other route takes a large body, whatever the agent holds
+        assert_error_shape(c.patch(f"/api/v1/drafts/{did}", headers=bearer(key),
+                                   json={"body": "x" * (2 * 1024 * 1024)}), 413)
+
+
+def test_over_the_cap_is_413_with_and_without_content_length(tmp_path, monkeypatch):
+    import dataclasses
+
+    from _apikit import api_client, assert_error_shape, bearer
+
+    from mailforge.api import registry
+
+    spec = next(r for r in registry.ROUTES if r.op == "draft-attach")
+    assert spec.max_body == 25 * 1024 * 1024
+    cap = 2 * 1024 * 1024
+    monkeypatch.setattr(registry, "ROUTES", tuple(
+        dataclasses.replace(r, max_body=cap) if r is spec else r for r in registry.ROUTES))
+    s = settings()
+    with open_store(tmp_path / "o.db") as store:
+        key = agent(store, "bot", {"sales": ["draft_new", "draft_attach"]})
+        did = _compose(store, s, key)
+        c = api_client(store, s)
+        url = f"/api/v1/drafts/{did}/attachments"
+        head = {**bearer(key), "Content-Type": "application/json"}
+        r = c.post(url, headers={**head, "Content-Length": str(cap + 1)}, content=b"{}")
+        assert_error_shape(r, 413)
+
+        def chunks():
+            for _ in range(5):
+                yield b" " * (512 * 1024)
+
+        r = c.post(url, headers=head, content=chunks())
+        assert "content-length" not in {k.lower() for k in r.request.headers}
+        assert_error_shape(r, 413)
+        assert _files(store, did) == []
+
+
+def test_bridge_sends_the_file_and_refuses_what_is_not_one(tmp_path, monkeypatch, capsys):
+    import io
+
+    from _apikit import BASE, api_client
+    from test_bridge_client import _Wire
+
+    from mailforge import bridge_client as bcl
+
+    s = settings()
+    path = tmp_path / "offer.txt"
+    path.write_bytes(SECRET)
+    with open_store(tmp_path / "br.db") as store:
+        key = agent(store, "bot", {"sales": ["draft_new", "draft_attach"]})
+        did = _compose(store, s, key)
+        monkeypatch.setenv(bcl.KEY_ENV, key)
+
+        def run(action, payload, **kw):
+            wire = _Wire(api_client(store, s))
+            timeouts = []
+
+            def send(method, url, headers, body, timeout):
+                timeouts.append(timeout)
+                return wire(method, url, headers, body, timeout)
+
+            monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+            code = bcl.main(action, "main", url=BASE, send=send, **kw)
+            return code, json.loads(capsys.readouterr().out), wire.calls, timeouts
+
+        code, out, calls, timeouts = run("draft-attach", {"draft_id": did}, file=str(path))
+        assert code == 0, out
+        assert timeouts == [120.0] and calls[0][0] == "POST"
+        [(f, data)] = store.draft_attachments_content(did)
+        assert (f.name, data) == ("offer.txt", SECRET)
+        code, out, _, _ = run("draft-attach", {"draft_id": did}, file=str(path), name="Other.txt")
+        assert code == 0 and out["data"]["name"] == "Other.txt"
+
+        big = tmp_path / "big.bin"
+        with big.open("wb") as fh:
+            fh.truncate(18 * 1024 * 1024 + 1)
+        for bad in (tmp_path, tmp_path / "missing.txt", big):
+            code, out, calls, _ = run("draft-attach", {"draft_id": did}, file=str(bad))
+            assert code == 2 and out["ok"] is False and calls == [], bad
+        code, out, calls, _ = run("status", {}, file=str(path))
+        assert code == 2 and "--file" in out["error"]["message"] and calls == []
+        code, out, calls, _ = run("draft-detach", {"draft_id": did, "attachment_id": f.id})
+        assert code == 0 and calls[0][0] == "DELETE", out

@@ -1034,7 +1034,7 @@ def _dispatch(action: str, site: str, data: dict[str, Any], store: Any, settings
 
 
 def run_bridge(action: str, site_id: str, key_file: str | None = None,
-               url: str | None = None) -> int:
+               url: str | None = None, file: str | None = None, name: str | None = None) -> int:
     """``mailforge bridge``: one op as one call to the agent API (see :mod:`.bridge_client`).
 
     The handlers above are no longer run from here: they serve the API, behind
@@ -1042,4 +1042,4 @@ def run_bridge(action: str, site_id: str, key_file: str | None = None,
     """
     from .bridge_client import main
 
-    return main(action, site_id, key_file=key_file, url=url)
+    return main(action, site_id, key_file=key_file, url=url, file=file, name=name)

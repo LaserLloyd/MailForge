@@ -730,6 +730,165 @@
     "x-mailforge-op": "edit-draft"
    }
   },
+  "/api/v1/drafts/{id}/attachments": {
+   "post": {
+    "operationId": "draft_attach",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "content_base64": {
+          "description": "The file as base64.",
+          "type": "string"
+         },
+         "name": {
+          "description": "File name.",
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      }
+     },
+     "required": false
+    },
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Add a file to a draft this agent wrote, until a person opens it. It is held until a person allows it.",
+    "x-mailforge-capability": "draft_attach",
+    "x-mailforge-op": "draft-attach"
+   }
+  },
+  "/api/v1/drafts/{id}/attachments/{n}": {
+   "delete": {
+    "operationId": "draft_detach",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "n",
+      "required": true,
+      "schema": {
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Optional; when given, it must be the item's mailbox.",
+      "in": "query",
+      "name": "mailbox",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional; when given, the item's mailbox must be on this site.",
+      "in": "query",
+      "name": "site",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "$ref": "#/components/responses/Ok"
+     },
+     "401": {
+      "$ref": "#/components/responses/E401"
+     },
+     "403": {
+      "$ref": "#/components/responses/E403"
+     },
+     "404": {
+      "$ref": "#/components/responses/E404"
+     },
+     "409": {
+      "$ref": "#/components/responses/E409"
+     },
+     "422": {
+      "$ref": "#/components/responses/E422"
+     },
+     "429": {
+      "$ref": "#/components/responses/E429"
+     }
+    },
+    "security": [
+     {
+      "agentKey": []
+     }
+    ],
+    "summary": "Remove a file this agent added to its draft, until a person opens it.",
+    "x-mailforge-capability": "draft_attach",
+    "x-mailforge-op": "draft-detach"
+   }
+  },
   "/api/v1/drafts/{id}/revise": {
    "post": {
     "operationId": "revise",
