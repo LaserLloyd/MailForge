@@ -19,6 +19,8 @@
 - **Agents cannot send.** The bridge has no send action; every email is sent by
   a person in the web UI.
 - Attachments are stored and downloadable but are never read by any model.
+- **In the Formatted view a mail's own styling can still clip the "(host)" label**
+  after a link. The warning shown before links are turned on lists every address.
 - Threading is heuristic (`In-Reply-To`/`References`, then normalized subject).
 - **Retrieval covers your documents, not yet past mail.** The vector store and
   its thread-scoped search are in place, but nothing indexes thread history

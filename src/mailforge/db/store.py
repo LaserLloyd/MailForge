@@ -910,10 +910,12 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         everywhere: bool = False,
         needs: str | None = None,
         draft_ready_only: bool = False,
+        search_body: bool = True,
     ) -> list[sqlite3.Row]:
         """Received messages for the Mail page, newest first, joined with the
         account label. Optional account filter + substring search over
-        sender/subject/body. Read-only — the LLM never reaches this path.
+        sender/subject/body (``search_body=False`` searches sender and subject
+        only). Read-only — the LLM never reaches this path.
 
         Triage filters:
           * ``today_only`` — received today, local time.
@@ -992,22 +994,29 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         if q:
             # Escape LIKE metacharacters so a literal '%' or '_' in the query
             # matches itself; bodies are searched too (people remember words
-            # from the mail, not the sender's display name).
+            # from the mail, not the sender's display name), unless the caller
+            # must not look in the body (an agent without ``search``).
             needle = re.sub(r"([\\%_])", r"\\\1", q.strip())
             like = f"%{needle}%"
-            body_match = "m.sanitized_text LIKE ? ESCAPE '\\'"
+            clauses = [
+                "m.from_addr LIKE ? ESCAPE '\\'",
+                "m.from_name LIKE ? ESCAPE '\\'",
+                "m.subject LIKE ? ESCAPE '\\'",
+            ]
+            params += [like, like, like]
+            if search_body:
+                body_match = "m.sanitized_text LIKE ? ESCAPE '\\'"
+                if ai_caller:
+                    # An agent must not learn anything about a withheld body —
+                    # not even "does it contain this word" by probing the search.
+                    body_match = (
+                        f"({body_match} AND m.quarantined=0 AND {_AI_READABLE_SQL})"
+                    )
+                clauses.append(body_match)
+                params.append(like)
             if ai_caller:
-                # An agent must not learn anything about a withheld body —
-                # not even "does it contain this word" by probing the search.
-                body_match = (
-                    f"({body_match} AND m.quarantined=0 AND {_AI_READABLE_SQL})"
-                )
                 sql += " AND m.owner_private=0"  # nor whether a private mail matches at all
-            sql += (
-                " AND (m.from_addr LIKE ? ESCAPE '\\' OR m.from_name LIKE ? ESCAPE '\\'"
-                f" OR m.subject LIKE ? ESCAPE '\\' OR {body_match})"
-            )
-            params += [like, like, like, like]
+            sql += " AND (" + " OR ".join(clauses) + ")"
         if unseen_only:
             sql += " AND m.seen=0"
         if today_only:

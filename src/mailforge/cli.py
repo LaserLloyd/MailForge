@@ -57,6 +57,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("mailforge")
 
 
+def disable_orjson() -> None:
+    """Make NiceGUI use its built-in json wrapper instead of orjson.
+
+    orjson has open memory-safety advisories without a fixed release
+    (GHSA-x24x-6cph-g679, GHSA-gxwc-9pfr-x84p). A wheel install does not read
+    ``[tool.uv]`` overrides, so the running program hides the optional module
+    before NiceGUI is imported. Remove once both advisories have fixed releases.
+    """
+    sys.modules.setdefault("orjson", None)
+
+
 def _announce() -> None:
     """Say, on stderr, which config/data directories this command is acting on."""
     from .recovery import acting_on_line
@@ -661,6 +672,7 @@ def serve(
     no_ui: bool = typer.Option(False, "--no-ui", help="Run listener/agent without the web UI."),
 ) -> None:
     """Start the mail listener, agent graph, and (by default) the web UI."""
+    disable_orjson()  # before NiceGUI is imported, by runtime or ui.app
     from .runtime import run_serve
 
     run_serve(start_ui=not no_ui)
@@ -692,6 +704,7 @@ def demo(
     from pathlib import Path
 
     home = Path(tempfile.mkdtemp(prefix="mailforge-demo-"))
+    disable_orjson()  # before NiceGUI is imported for the demo UI
 
     # Point the whole app at the throwaway home BEFORE importing anything that
     # resolves paths at import time (config binds the TOML path on import).
@@ -788,6 +801,8 @@ def open(  # noqa: A001 - intentional CLI verb
     session via the local launcher key — no copy-pasting the console token.
     """
     import socket
+
+    disable_orjson()  # this command imports ui.app for the launcher key
     import time
     import webbrowser
 

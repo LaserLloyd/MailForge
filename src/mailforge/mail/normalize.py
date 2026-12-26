@@ -151,8 +151,13 @@ def decode_base64_blocks(text: str, _depth: int = 0) -> str:
 # The end of the url in a Markdown link [text](url) or [text](url "title").
 _MD_URL_END = re.compile(r"[)\s]")
 _MD_TITLE = re.compile(r"\s+\"[^\"]*\"\)")
-# Bare URLs (http/https/mailto) not already inside a markdown link.
-_BARE_URL = re.compile(r"(?<![(\w])(?P<url>(?:https?://|mailto:)[^\s<>\]\)]+)")
+# Bare URLs (http/https/mailto), any case, not already inside a markdown link
+# (those were rewritten above). The look-behind keeps a scheme glued to an ASCII
+# word (e.g. "xhttps://") from being cut out. A digit, "_", "(" or a letter of a
+# script written without spaces is an ordinary boundary.
+_BARE_URL = re.compile(
+    r"(?<!(?-i:[A-Za-z]))(?P<url>(?:https?://|mailto:)[^\s<>\]\)]+)", re.IGNORECASE
+)
 
 Link = tuple[str, str, str]  # (symbol, target, display_text)
 

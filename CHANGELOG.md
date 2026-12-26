@@ -14,6 +14,20 @@ Published by Laser Lloyd — https://www.laserlloyd.com
 - **A file an agent added is held** until you allow it.
 - Forward still passes on the text only. Files of a sent or discarded draft are kept 7 days.
 
+**Safety**
+
+- The "Show links" warning in the Formatted view lists the links that view will actually turn on, and marks hosts that are not in the saved link list.
+- Links written in uppercase, or right after "(", a digit, "_" or a non-Latin letter, are now hidden behind `[link_N]` tokens as well. This applies to mail as it arrives: stored mail keeps addresses as they were at arrival.
+- An agent with only `read_list` no longer sees the first lines of mail or drafts, or finds words that are only in the body. To see the first lines of a mail or draft an agent now needs `read_body`; to search the body it needs `search`.
+- AI answers, agent-written templates, the draft preview and the preview of a new mail no longer show live links.
+- One mail can no longer put "junk" on, or write summaries for, other mail in the same request: junk from a batch is asked about that mail alone, summaries go one mail per request (so the daily summaries cap now counts single mails), and model tags go one mail per request.
+- orjson is kept out of lock-based installs and never loaded by the program, which uses Python's own JSON instead, until its open memory-safety advisories have a fix.
+- The certificate list and HTML cleaner libraries have fresh minimum versions.
+- The agent API shows a fixed sentence instead of the model's own words as a model screening reason, and strips delimiter look-alikes from other screening reasons.
+- Signing out writes an audit entry only when the browser had a valid session.
+- The "(host)" label after a link sits outside the link, so the mail's own style cannot hide where it goes.
+- A local model server over plain http is accepted only on this machine or a private network, not on the open internet, also in the older `[llm] lm_studio_host` setting. Accepted are private and overlay addresses, names without a dot, and names ending in `.local`, `.lan`, `.internal`, `.home`, `.localdomain`, `.home.arpa` or `.ts.net`. Any other name needs https or its IP address; until then the local route is off and the log says so.
+
 **A clearer look for the whole web UI.** Nothing was taken away: every setting saves the same key with the same value, and every action is still there.
 
 **Mail**

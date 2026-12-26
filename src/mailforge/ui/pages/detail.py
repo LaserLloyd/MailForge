@@ -725,7 +725,8 @@ def render(
                     @ui.refreshable
                     def _draft_preview() -> None:
                         markdown_ui.safe_markdown(
-                            str(body_area.value or state["body"] or "")
+                            str(body_area.value or state["body"] or ""),
+                            allow_links=False,
                         )
 
                     _draft_preview()

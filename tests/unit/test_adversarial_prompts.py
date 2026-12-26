@@ -208,7 +208,8 @@ def test_a_model_cannot_tag_mail_as_spam(store):
         seen.append(messages)
         return {"items": [{"id": i, "tags": [{"tag": "spam", "confidence": 1}, {"tag": "tax", "confidence": 9}]} for i in ids]}
 
-    run(model_tagger.run_batch(store, Settings(tagging=TaggingSettings(model_enabled=True)), post=post))
+    for _ in range(2):  # one mail per request
+        run(model_tagger.run_batch(store, Settings(tagging=TaggingSettings(model_enabled=True)), post=post))
     got = [(r["tag"], r["confidence"]) for r in store.conn.execute("SELECT * FROM message_tags WHERE source='model'")]
     assert got == [("tax", 0.79)] * 2
     _assert_framed(SimpleNamespace(chats=lambda: seen))
@@ -225,7 +226,8 @@ def test_a_malformed_tag_answer_counts_as_a_failed_try(store, answer):
     async def post(messages, schema):
         return answer
 
-    run(model_tagger.run_batch(store, Settings(tagging=TaggingSettings(model_enabled=True)), post=post))
+    for _ in range(2):  # one mail per request
+        run(model_tagger.run_batch(store, Settings(tagging=TaggingSettings(model_enabled=True)), post=post))
     rows = store.conn.execute("SELECT attempts, next_try_at FROM tag_queue").fetchall()
     assert all(r["attempts"] == 1 and r["next_try_at"] for r in rows)
 

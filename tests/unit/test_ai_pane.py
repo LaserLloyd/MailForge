@@ -132,7 +132,7 @@ def test_disclosure_lists_fields(home):
 # ----------------------------------------------------------------- persistence across reload
 @pytest.mark.parametrize("level,kw", [
     ("none", {}),
-    ("local", {"local_url": "http://models.example.test:1234/v1", "local_model": "qwen"}),
+    ("local", {"local_url": "http://192.0.2.10:1234/v1", "local_model": "qwen"}),
     ("hosted", {"hosted": "deepseek", "fallback": "local"}),
     ("hosted", {"hosted": "anthropic", "hosted_model": "claude-x"}),
     ("platform", {"platform_url": "https://platform.example.com/v1", "platform_model": "agent-1"}),
@@ -149,7 +149,7 @@ def test_switching_levels_persists_across_reload(home, level, kw):
     if level == "hosted" and kw.get("hosted") == "deepseek":
         assert again.ai.fallback == "local" and again.llm.primary == "api" and again.llm.api_preset == "deepseek"
     if level == "local":
-        assert again.llm.lm_studio_host == "models.example.test:1234" and again.llm.chat_model == "qwen"
+        assert again.llm.lm_studio_host == "192.0.2.10:1234" and again.llm.chat_model == "qwen"
     assert again.tagging.model_route == "local"  # saving a level never moves the owner's tagging route
     # and the page's own choice of what to show agrees
     assert ch.hosted_choice_of(again.ai) == kw.get("hosted", ch.hosted_choice_of(again.ai))
@@ -307,7 +307,7 @@ def test_a_visit_to_a_level_without_fallback_keeps_the_stored_fallback(home):
     s = Settings()
     ch.apply(s, ch.candidate(s, ch.Choice(level="hosted", hosted="deepseek", fallback="local")))
     for level in ("local", "none"):
-        ch.apply(s, ch.candidate(s, ch.Choice(level=level, fallback=s.ai.fallback, local_url="http://m.example.test:1/v1",
+        ch.apply(s, ch.candidate(s, ch.Choice(level=level, fallback=s.ai.fallback, local_url="http://192.0.2.10:1/v1",
                                               local_model="q")))
         assert s.ai.fallback == "local", level
     ch.apply(s, ch.candidate(s, ch.Choice(level="hosted", hosted="deepseek", fallback=s.ai.fallback)))
@@ -321,7 +321,7 @@ def test_saving_a_level_never_changes_the_tagging_route(home, route):
     s = Settings()
     s.tagging.model_route = route
     for kw in ({"level": "hosted", "hosted": "deepseek"}, {"level": "none"},
-               {"level": "local", "local_url": "http://m.example.test:1/v1", "local_model": "q"},
+               {"level": "local", "local_url": "http://192.0.2.10:1/v1", "local_model": "q"},
                {"level": "platform", "platform_url": "https://p.example.com/v1", "platform_model": "a"}):
         ch.apply(s, ch.candidate(s, ch.Choice(**kw)))
         assert s.tagging.model_route == route, kw["level"]

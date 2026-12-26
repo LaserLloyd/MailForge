@@ -227,7 +227,8 @@ class AiFeatures(_WarnsOnUnknown):
     tags: bool = True
     needs: bool = True
     summaries: bool = False
-    #: Most model requests per day for each feature (a request carries up to 8 mails).
+    #: Most model requests per day for each feature (needs labels batch up to 8 mails;
+    #: summaries and model tags ask about one mail per request).
     #: When it is reached the rules answer alone until tomorrow. 0 = never ask a model.
     needs_daily_cap: int = Field(default=100, ge=0, le=100000)
     summaries_daily_cap: int = Field(default=100, ge=0, le=100000)

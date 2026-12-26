@@ -706,6 +706,22 @@ class UndoBar:
 # --------------------------------------------------------------------------- #
 # The message itself
 # --------------------------------------------------------------------------- #
+def formatted_warning_links(stored: list[Any], html_links: list[tuple[str, str]]) -> list[Any]:
+    """Warning entries for the Formatted view, built from the HTML links that
+    will be turned on. A host the stored (plain-text) list does not have is marked."""
+    from . import links as links_ui
+
+    stored_hosts = {str(getattr(link, "host", "") or "").lower() for link in stored}
+    out: list[Any] = []
+    for target, text in html_links:
+        # a link around a picture has no words of its own
+        info = links_ui.analyze("", target, text or "(picture)")
+        if info.host not in stored_hosts:
+            info.flags.append("Not in the message's stored links.")
+        out.append(info)
+    return out
+
+
 def message_body(
     store: Any,
     msg: Any,
@@ -713,7 +729,7 @@ def message_body(
     render_text: Callable[[], None],
     links: list[Any],
     risky: bool,
-    on_links_revealed: Callable[[], None],
+    on_links_revealed: Callable[[int], None],
 ) -> None:
     """Formatted (the mail's own HTML in a sandboxed frame) or Text.
 
@@ -737,8 +753,14 @@ def message_body(
     @ui.refreshable
     def _view() -> None:
         if state["mode"] == "formatted" and raw:
-            doc, blocked = H.display_document(raw, allow_images=state["images"],
-                                              show_links=state["links"])
+            if state["links"]:
+                doc, blocked = H.display_document(raw, allow_images=state["images"],
+                                                  show_links=True)
+                view_links: list[Any] = []
+            else:
+                doc, blocked, html_links = H.display_document(
+                    raw, allow_images=state["images"], show_links=False, with_links=True)
+                view_links = formatted_warning_links(links, html_links)
             with ui.row().classes("w-full items-center").style("gap: 6px; flex-wrap: wrap"):
                 if blocked and not state["images"]:
                     ui.label(f"{blocked} remote image(s) held back (they can tell the sender you "
@@ -753,10 +775,12 @@ def message_body(
                 elif state["images"] and always and sender:
                     ui.button("Stop showing images from this sender", icon="hide_image",
                               on_click=_no_images).props("flat no-caps dense").classes("mf-act")
-            if links and not state["links"]:
-                dialog = links_ui.warning_dialog(links, risky=risky, on_confirm=_links_ok)
-                ui.button(f"Show links ({len(links)})", icon="link", on_click=dialog.open).props(
-                    "outline no-caps dense")
+            if view_links and not state["links"]:
+                dialog = links_ui.warning_dialog(
+                    view_links, risky=risky,
+                    on_confirm=lambda count=len(view_links): _links_ok(count))
+                ui.button(f"Show links ({len(view_links)})", icon="link",
+                          on_click=dialog.open).props("outline no-caps dense")
             frame = ui.element("iframe").classes("mf-frame").props(
                 f'sandbox="{H.frame_sandbox(state["links"])}" referrerpolicy="no-referrer" '
                 'title="Message (formatted, sandboxed)"')
@@ -790,9 +814,9 @@ def message_body(
         state["mode"] = m
         _view.refresh()
 
-    def _links_ok() -> None:
+    def _links_ok(count: int) -> None:
         state["links"] = True
-        on_links_revealed()
+        on_links_revealed(count)
         _view.refresh()
 
     with ui.column().classes("w-full bb-reader-card mf-text"):

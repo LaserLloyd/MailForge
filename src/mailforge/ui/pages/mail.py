@@ -1048,7 +1048,7 @@ def _message_reader(
         render_text=_text_view,
         links=links,
         risky=links_ui.is_risky(_value(msg, "screening_status", ""), _value(msg, "quarantined", 0)),
-        on_links_revealed=lambda: links_ui.audit_revealed(store, message_id, len(links)),
+        on_links_revealed=lambda count: links_ui.audit_revealed(store, message_id, count),
     )
 
     run_translation = _translation_card(store, settings, bridge, msg)

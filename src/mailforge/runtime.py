@@ -135,6 +135,9 @@ def _only_service(db_path: Path) -> bool:
 
 
 def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
+    from .cli import disable_orjson
+
+    disable_orjson()  # before NiceGUI is imported, by ui.app
     settings = load_settings()
     settings.assert_invariants()
     install_redaction()

@@ -88,15 +88,18 @@ def sync_ai_from_llm(settings: Any) -> None:
 
 
 def _plain_url(url: str) -> str:
-    """A local server's URL: http or https, any host (a tailnet or LAN address is
-    fine). The key-over-clear-text rule applies to hosted endpoints only."""
+    """A local server's URL: https anywhere, or plain http only on this machine
+    or a private network (the same rule as ``validate_lan_url``: a tailnet or
+    LAN address is fine, the open internet is not)."""
     from urllib.parse import urlsplit
+
+    from ..llm.providers import validate_lan_url
 
     url = str(url or "").strip().rstrip("/")
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
         raise ValueError("the local server URL must look like http://host:1234/v1")
-    return url
+    return validate_lan_url(url)
 
 
 KeyFor = Callable[[str, AiSettings], str]

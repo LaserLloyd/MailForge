@@ -4,7 +4,9 @@
   rule label is a guess is ever sent to a model, and a mail is asked about at
   most :data:`needs.MAX_ASKS` times, answered or not. A mail that already has a
   model, agent or personal label is never asked again.
-* Up to :data:`BATCH` mails travel in one request.
+* Labels keep a small batch (up to :data:`BATCH` mails in one request), except
+  that a ``junk`` label from a request about more than one mail is asked again
+  alone before it is stored. Summaries travel one mail per request.
 * Each feature has a daily cap on requests (``[ai.features] needs_daily_cap`` /
   ``summaries_daily_cap``). At the cap the rules carry on alone until tomorrow
   and the inbox says so quietly (:func:`cap_notices`).
@@ -30,6 +32,7 @@ from . import needs as N
 log = logging.getLogger(__name__)
 
 BATCH = 8
+SUMMARY_BATCH = 1
 EXCERPT_CHARS = 500
 POLL_S = 120
 CAP_POLL_S = 900
@@ -166,17 +169,50 @@ async def run_needs_pass(store: Any, settings: Any, chain: Any = None) -> PassRe
         if result.reason == "invalid":
             store.bump_asks("needs_asks", ids)
         return PassResult(_status(result), asked=len(ids), requests=requests)
+    batch = len(ids) > 1
     labelled = 0
+    junk_again: list[int] = []
     for item in result.data.get("items", []):
         mid = int(item["id"])
         if mid not in ids or float(item["confidence"]) < 0.5:
             continue  # unanswered or too unsure: the rule label stays
+        if batch and item["label"] == "junk":
+            # One hostile mail in the batch must not put "junk" on the others:
+            # ask about this mail alone before storing that label.
+            if mid not in junk_again:
+                junk_again.append(mid)
+            continue
         why = (str(item.get("reason") or "") or "model answer")[:160]
         if store.set_needs(mid, item["label"], float(item["confidence"]), "model", why, commit=False):
             labelled += 1
     store.conn.commit()
     store.bump_asks("needs_asks", ids)
     _audit(store, "needs", result.model or result.backend, len(ids))
+    by_id = {int(r["id"]): r for r in rows}
+    for mid in junk_again:
+        if cap_reached(store, settings, "needs"):
+            break  # at the cap the rule's label stays
+        row = by_id.get(mid)
+        if row is None:
+            continue
+        single, single_requests = await _run(store, settings, chain, "needs", "needs", [row])
+        requests += single_requests
+        if single.ok or single.reason == "invalid":
+            store.bump_asks("needs_asks", [mid])
+        if not single.ok:
+            if single.reason == "invalid":
+                continue
+            # busy, plan limit and the like: no point in asking about the rest now
+            store.conn.commit()
+            return PassResult(_status(single), asked=len(ids), labelled=labelled, requests=requests)
+        _audit(store, "needs", single.model or single.backend, 1)
+        for item in single.data.get("items", []):
+            if int(item["id"]) != mid or float(item["confidence"]) < 0.5:
+                continue
+            why = (str(item.get("reason") or "") or "model answer")[:160]
+            if store.set_needs(mid, item["label"], float(item["confidence"]), "model", why, commit=False):
+                labelled += 1
+        store.conn.commit()
     return PassResult("done", asked=len(ids), labelled=labelled, requests=requests)
 
 
@@ -186,14 +222,15 @@ async def run_summary_pass(store: Any, settings: Any, chain: Any = None) -> Pass
         return PassResult("off")
     if cap_reached(store, settings, "summaries"):
         return PassResult("cap")
-    rows = store.summary_candidates(BATCH)
+    rows = store.summary_candidates(SUMMARY_BATCH)
     if not rows:
         return PassResult("idle")
     chain = chain or await asyncio.to_thread(_resolve, settings)  # it may wait for the password store
     if chain is None or chain.primary.level == "none":
         return PassResult("off")
     if chain.primary.level in ("hosted", "platform"):
-        rows = store.summary_candidates(BATCH, allow_unscreened=_features(settings).hosted_unscreened)
+        rows = store.summary_candidates(
+            SUMMARY_BATCH, allow_unscreened=_features(settings).hosted_unscreened)
         if not rows:
             return PassResult("idle")
     result, requests = await _run(store, settings, chain, "summaries", "summary", rows)

@@ -161,7 +161,9 @@ def render(
                             "font-size: 13px; color: var(--text-secondary)"
                         )
                     with ui.expansion("Preview").classes("w-full mf-inset"):
-                        markdown_ui.safe_markdown(str(_value(row, "body", "") or ""))
+                        markdown_ui.safe_markdown(
+                            str(_value(row, "body", "") or ""), allow_links=False
+                        )
                     params: dict[str, Any] = {"template_id": tid}
                     if to:
                         params["to"] = to

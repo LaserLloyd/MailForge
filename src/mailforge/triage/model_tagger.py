@@ -38,20 +38,21 @@ from .tags import TAGS
 log = logging.getLogger(__name__)
 
 EXCERPT_CHARS = 700
-BATCH = 8
+#: One mail per request: a model answer must never tag another mail.
+BATCH = 1
 MAX_ATTEMPTS = 5
 POLL_S = 120
 #: Model tags never reach rule-level confidence: they are shown, searchable
 #: and filterable, but never file mail into a folder by themselves.
 MODEL_MAX_CONFIDENCE = 0.79
-#: Rough token figures for the cost estimate (prompt overhead per batch,
+#: Rough token figures for the cost estimate (prompt overhead per request,
 #: output per mail); characters per token ~3 for mixed English/Japanese.
 PROMPT_OVERHEAD_TOKENS = 450
 OUTPUT_TOKENS_PER_MAIL = 40
 CHARS_PER_TOKEN = 3.0
 
 #: "Likely spam" is what screening or the person says, and lists offer to select and
-#: delete it in bulk: one hostile mail in a batch must not be able to put it on others.
+#: delete it in bulk: one hostile mail must not be able to put it on others.
 MODEL_TAGS = tuple(sorted(k for k in TAGS if k != "spam"))
 
 SYSTEM_PROMPT = (
@@ -123,7 +124,7 @@ def enabled(settings: Any) -> bool:
 
 
 def _content_only(settings: Any) -> bool:
-    """True when the batch would go to a hosted model and he did not open ordinary mail to it."""
+    """True when the mail would go to a hosted model and he did not open ordinary mail to it."""
     from ..ai.registry import hosted_may_read
     from .needs_ai import is_remote
 
@@ -142,7 +143,8 @@ def candidates(store: Any, limit: int = BATCH, *, content_only: bool = False) ->
         + ("AND UPPER(COALESCE(NULLIF(TRIM(m.screening_status),''),'UNSCREENED'))!='UNSCREENED' "
            if content_only else "") +
         "ORDER BY q.attempts, datetime(m.received_at) DESC LIMIT ?",
-        (MAX_ATTEMPTS, _now().isoformat(), int(limit) * 4),
+        # held and private mail is skipped here, so look further than one request needs
+        (MAX_ATTEMPTS, _now().isoformat(), max(int(limit) * 4, 32)),
     ).fetchall()
     out = []
     for r in rows:
@@ -152,9 +154,8 @@ def candidates(store: Any, limit: int = BATCH, *, content_only: bool = False) ->
                 (_now().isoformat(), int(r["id"])),
             )
             continue
-        out.append(r)
-        if len(out) >= limit:
-            break
+        if len(out) < limit:
+            out.append(r)
     store.conn.commit()
     return out
 
@@ -256,7 +257,7 @@ async def run_batch(
     store: Any, settings: Any, bridge: Any = None, *, post: Poster | None = None,
     model_name: str = "",
 ) -> PassResult:
-    """Tag one batch. Returns without any call when model tagging is off."""
+    """Tag one mail. Returns without any call when model tagging is off."""
     if not enabled(settings):
         return PassResult("off")
     rows = candidates(store, content_only=_content_only(settings))
@@ -377,7 +378,7 @@ async def run_forever(store: Any, bridge: Any, settings: Any, stop_event: Any) -
 
 
 def describe_payload(items: list[dict[str, Any]]) -> str:
-    """Human-readable summary of what one batch sends (for docs and the UI)."""
+    """Human-readable summary of what one request sends (for docs and the UI)."""
     return json.dumps(
         [{k: v for k, v in it.items() if k != "excerpt"} | {"excerpt_chars": len(it["excerpt"])}
          for it in items],

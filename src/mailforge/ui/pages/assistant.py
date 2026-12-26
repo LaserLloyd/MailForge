@@ -325,7 +325,7 @@ def render_drawer(
                             with ui.element("div").classes(
                                 "bb-chat-message bb-chat-message--assistant"
                             ):
-                                safe_markdown(text)
+                                safe_markdown(text, allow_links=False)
                         else:
                             ui.label(text).classes(
                                 "bb-chat-message bb-chat-message--user"
@@ -343,7 +343,7 @@ def render_drawer(
                         with ui.element("div").classes(
                             "bb-chat-message bb-chat-message--assistant"
                         ):
-                            safe_markdown(text)
+                            safe_markdown(text, allow_links=False)
                     else:
                         ui.label(text).classes(
                             "bb-chat-message bb-chat-message--user"

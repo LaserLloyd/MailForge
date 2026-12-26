@@ -234,14 +234,23 @@ def _list(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     view = str(p.get("view") or "inbox").strip().lower()
     if view not in bc._LIST_VIEWS:
         raise OpInputError("view must be one of " + ", ".join(sorted(bc._LIST_VIEWS)))
+    read_body = astore.has_grant(ctx.store, ctx.agent_id, ctx.mailbox, C.READ_BODY)
+    can_search = astore.has_grant(ctx.store, ctx.agent_id, ctx.mailbox, C.SEARCH)
     rows = ctx.store.list_received(
         limit=limit, q=query, site_id=ctx.site, account_name=ctx.mailbox, ai_caller=True,
+        search_body=can_search,
         unseen_only=bool(p.get("unread_only", False)),
         needs_reply_only=bool(p.get("needs_reply_only", False)),
         needs_action_only=bool(p.get("needs_action_only", False)),
         **bc._LIST_VIEWS[view],
     )
-    return {"view": view, "mailbox": ctx.mailbox, "messages": [bc._message_json(r) for r in rows]}
+    messages = []
+    for r in rows:
+        item = bc._message_json(r)
+        if not read_body:
+            item.pop("snippet", None)  # read_list alone is metadata, never mail text
+        messages.append(item)
+    return {"view": view, "mailbox": ctx.mailbox, "messages": messages}
 
 
 def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
@@ -250,6 +259,7 @@ def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         raise OpInputError("state must be one of " + ", ".join(sorted(bc._DRAFT_STATES)))
     limit = bc._bounded_int(p, "limit", 25, 1, 100)
     include_inactive = _bool(p, "include_inactive", False)
+    read_body = astore.has_grant(ctx.store, ctx.agent_id, ctx.mailbox, C.READ_BODY)
     sql = ("SELECT d.* FROM drafts d LEFT JOIN messages m ON m.id=d.message_id "
            "LEFT JOIN accounts a ON a.id=m.account_id WHERE d.site_id=? AND "
            "((d.message_id IS NOT NULL AND a.name=?) OR "
@@ -268,6 +278,8 @@ def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         if privacy.draft_private(ctx.store, r, actor=ctx.actor):
             continue
         row = bc._draft_row(r, ctx.store, full=False)
+        if not read_body:
+            row.pop("snippet", None)  # read_list alone is metadata, never draft text
         if privacy.own_words(ctx.store, r, ctx.actor):
             row = privacy.as_written(row)
         row["author"] = r["author"] or ""
@@ -306,6 +318,7 @@ def _search(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         raise OpInputError("q is required, at most 300 characters")
     limit = bc._bounded_int(p, "limit", 25, 1, 50)
     result = search(ctx.store, text, account=ctx.mailbox, order="newest", limit=300)
+    read_body = astore.has_grant(ctx.store, ctx.agent_id, ctx.mailbox, C.READ_BODY)
     out: list[dict[str, Any]] = []
     for mid in result.ids:
         row = message_in_mailbox(ctx, mid)
@@ -314,7 +327,10 @@ def _search(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
         # Nor private mail: a match would say who wrote it.
         if row is None or row["trashed"] or _readable(row) or privacy.is_private(row):
             continue
-        out.append(bc._message_json(row))
+        item = bc._message_json(row)
+        if not read_body:
+            item.pop("snippet", None)  # search alone finds mail, it does not show its text
+        out.append(item)
         if len(out) >= limit:
             break
     return {"q": privacy.AsWritten(text), "mailbox": ctx.mailbox, "messages": out}
