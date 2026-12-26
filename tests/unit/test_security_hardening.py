@@ -268,3 +268,16 @@ def test_r2_bridge_sends_nothing_over_http_to_a_public_local_server():
     live.apply_settings(Settings(ai=AiSettings(
         backend="local", local={"base_url": "http://api.example.com/v1"})))
     assert "example.com" not in live.base_url
+
+
+def test_r3_addresses_glued_to_non_ascii_letters_digits_or_underscore_are_replaced():
+    for raw in ("日本https://evil.example/a", "_https://evil.example/a_", "1https://evil.example/a"):
+        ne = normalize_email(raw, is_html=False)
+        assert "evil.example" not in ne.text and len(ne.links) == 1, (raw, ne.text, ne.links)
+        assert ne.links[0][1].startswith("https://evil.example/a")
+    # a scheme glued to an ASCII word stays
+    assert normalize_email("xhttps://evil.example/a", is_html=False).links == []
+    ne = normalize_email("[1https://evil.example/a](https://evil.example/b?u=https://c.example)",
+                         is_html=False)
+    assert [t for _s, t, _d in ne.links][0] == "https://evil.example/b?u=https://c.example"
+    assert "c.example" not in ne.text
