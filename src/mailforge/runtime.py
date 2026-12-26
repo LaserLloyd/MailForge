@@ -355,6 +355,10 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                 prune_reads(store)
             except Exception as e:  # noqa: BLE001
                 log.warning("Agent log pruning failed: %s", e)
+            try:  # files of drafts finished more than a week ago
+                store.prune_draft_attachments()
+            except Exception as e:  # noqa: BLE001
+                log.warning("Draft attachment pruning failed: %s", e)
             for _ in range(int(SWEEP_INTERVAL_S)):
                 if stop_event.is_set():
                     return

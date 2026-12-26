@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .agents_store import AgentsStoreMixin
+from .draft_files_store import DraftFilesStoreMixin
 from .learning_store import LearningStoreMixin
 from .triage_store import TriageStoreMixin
 from ..security.inbound_screening import (
@@ -155,7 +156,7 @@ _HUMAN_SPAM_SQL = (
 )
 
 
-class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
+class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesStoreMixin):
     def __init__(self, db_path: str | Path):
         self.db_path = Path(os.path.expanduser(os.path.expandvars(str(db_path)))).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -214,6 +215,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         self._init_triage_schema()
         self._init_agents_schema()
         self._init_learning_schema()
+        self._init_draft_files_schema()
         if self.vec_enabled:
             self.conn.execute(
                 f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_embeddings "
@@ -1565,6 +1567,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         site_id: str | None = None,
         draft_id: int | None = None,
         authorization_id: int | None = None,
+        files_json: str | None = None,
     ) -> int:
         """Open a send record BEFORE transmitting. Outcome starts 'UNKNOWN'.
 
@@ -1577,9 +1580,9 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
         site = validate_site_id(site_id or default_site_id())
         cur = self.conn.execute(
             "INSERT INTO sent_messages(draft_id,authorization_id,site_id,origin,from_addr,"
-            "to_addrs,subject,body,outcome,imap_append,created_at,about_message_id) "
+            "to_addrs,subject,body,outcome,imap_append,created_at,about_message_id,files_json) "
             "VALUES(?,?,?,?,?,?,?,?,'UNKNOWN','PENDING',?,"
-            "(SELECT COALESCE(about_message_id, message_id) FROM drafts WHERE id=?))",
+            "(SELECT COALESCE(about_message_id, message_id) FROM drafts WHERE id=?),?)",
             (
                 int(draft_id) if draft_id is not None else None,
                 int(authorization_id) if authorization_id is not None else None,
@@ -1591,6 +1594,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
                 str(body or ""),
                 _now(),
                 int(draft_id) if draft_id is not None else None,
+                files_json,
             ),
         )
         self.conn.commit()
@@ -2057,6 +2061,11 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin):
             )
             self.conn.execute(
                 f"DELETE FROM attachments WHERE message_id IN ({placeholders})", tuple(ids)
+            )
+            self.conn.execute(
+                "DELETE FROM draft_attachments WHERE draft_id IN "
+                f"(SELECT id FROM drafts WHERE message_id IN ({placeholders}))",
+                tuple(ids),
             )
             # A translation is a copy of the body: it goes with it.
             self.conn.execute(
