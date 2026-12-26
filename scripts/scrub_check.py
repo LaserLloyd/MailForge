@@ -272,7 +272,7 @@ def _is_git_commit_pin(line: str, match: re.Match[str]) -> bool:
 VENDORED_PINNED_DIR = "src/mailforge/ui/static/viewer/pdfjs/"
 VENDORED_PINNED = {
     "SHA256SUMS":
-        "9f3f1d4cb577130fedd7cd6e4b70af789cc6fe0015399c814aed70c0123e5e0d",  # scrub-check: allow
+        "a0423219dc68a71a5aae3d8e696f767c7e13ec72ee969fdbc9d6805a50f37ec5",  # scrub-check: allow
     "pdf.min.mjs":
         "522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42",  # scrub-check: allow
     "pdf.worker.min.mjs":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from pathlib import Path
 
@@ -199,3 +200,12 @@ def _guarded(monkeypatch, kind, method, path, origin="null"):
 ])
 def test_an_opaque_origin_may_only_read_the_library(monkeypatch, kind, method, path, allowed):
     assert _guarded(monkeypatch, kind, method, path) is allowed
+
+
+def test_the_pdfjs_checksum_list_matches_its_files_and_leaves_itself_out():
+    folder = UI_DIR / "static" / "viewer" / "pdfjs"
+    listed = dict(line.split(maxsplit=1)[::-1] for line in
+                  (folder / "SHA256SUMS").read_text().splitlines())
+    assert "SHA256SUMS" not in listed
+    for name, digest in listed.items():
+        assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest, name
