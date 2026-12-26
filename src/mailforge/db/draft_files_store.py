@@ -192,8 +192,10 @@ class DraftFilesStoreMixin:
         old_stem, dot, old_ext = str(row["filename"]).rpartition(".")
         stem, new_dot, ext = clean.rpartition(".")
         # "Offer v1.2" has no ending of its own: ".2" is not a kind of file.
+        # A system mime.types may list bare digits (man pages): those are not endings.
         keeps = bool(stem and new_dot) and (
-            ext.lower() == old_ext.lower() or mimetypes.guess_type(f"x.{ext}") != (None, None))
+            ext.lower() == old_ext.lower()
+            or (not ext.isdigit() and mimetypes.guess_type(f"x.{ext}") != (None, None)))
         if old_stem and dot and old_ext and not keeps:
             clean = _df.clean_name(f"{clean}.{old_ext}")
         cur = self.conn.execute(
