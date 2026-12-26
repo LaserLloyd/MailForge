@@ -49,7 +49,7 @@ def _host_for(base_url: str | None, preset: str | None = None) -> str:
         ("https://llm.example.test:8443/v1", "https://llm.example.test:8443",
          "https://llm.example.test:8443/v1"),
         ("HTTPS://llm.example.test/v1", "https://llm.example.test", "https://llm.example.test/v1"),
-        ("llm.example.test:1234/v1", "llm.example.test:1234", "http://llm.example.test:1234/v1"),
+        ("llm.internal:1234/v1", "llm.internal:1234", "http://llm.internal:1234/v1"),
     ],
 )
 def test_llm_base_url_keeps_the_scheme_the_bridge_needs(base_url, host, bridge_base):

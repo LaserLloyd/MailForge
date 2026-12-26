@@ -239,3 +239,32 @@ def test_r1_compose_preview_shows_no_links(tmp_path, monkeypatch):
     store.close()
     assert "Open the invoice" in html
     assert "<a" not in html.lower()
+
+
+def test_r2_bridge_sends_nothing_over_http_to_a_public_local_server():
+    from mailforge.config import AiSettings, LLMSettings, Settings
+    from mailforge.llm.bridge import LMStudioBridge
+
+    for settings in (
+        Settings(ai=AiSettings(backend="local",
+                               local={"base_url": "http://api.example.com/v1"})),
+        Settings(llm=LLMSettings(lm_studio_host="api.example.com:80")),
+    ):
+        bridge = LMStudioBridge.from_settings(settings)
+        assert "example.com" not in bridge.base_url + bridge.embed_url
+        assert bridge.local_up() is False
+    for url, want in (
+        ("https://api.example.com/v1", "https://api.example.com/v1"),
+        ("http://host.docker.internal:1234/v1", "http://host.docker.internal:1234/v1"),
+        ("http://llm:1234/v1", "http://llm:1234/v1"),
+    ):
+        ai = AiSettings(backend="local", local={"base_url": url})
+        assert LMStudioBridge.from_settings(Settings(ai=ai)).base_url == want
+        # the Settings page changes the server of a running bridge: same rule
+        live = LMStudioBridge("127.0.0.1:1234", "m", "e")
+        live.apply_settings(Settings(ai=ai))
+        assert live.base_url == want
+    live = LMStudioBridge("127.0.0.1:1234", "m", "e")
+    live.apply_settings(Settings(ai=AiSettings(
+        backend="local", local={"base_url": "http://api.example.com/v1"})))
+    assert "example.com" not in live.base_url

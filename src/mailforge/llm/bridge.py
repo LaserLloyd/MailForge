@@ -228,6 +228,26 @@ def _scheme_of(host: str) -> str:
     return "https" if host.strip().lower().startswith("https://") else "http"
 
 
+#: Stands in for a refused chat server: port 0 never connects, so nothing leaves.
+_NO_SERVER = "127.0.0.1:0"
+
+
+def _local_server(host: str) -> tuple[str, str]:
+    """``(host:port, scheme)`` of the local chat server. Plain http follows the
+    rule of ``validate_lan_url`` (this machine or your own network); a refused
+    address turns the local route off."""
+    from .providers import validate_lan_url
+
+    bare, scheme = _normalize_host(host), _scheme_of(host)
+    if bare:
+        try:
+            validate_lan_url(f"{scheme}://{bare}")
+        except ValueError as exc:
+            log.error("The local model server is not used, the local route is off: %s", exc)
+            return _NO_SERVER, "http"
+    return bare, scheme
+
+
 def _ai_overrides(ai: Any) -> dict[str, Any]:
     """Bridge arguments from the ``[ai]`` table (facade for callers that have not
     moved to ``mailforge.ai`` yet). Every level is honoured, and a level the
@@ -368,8 +388,7 @@ class LMStudioBridge:
     ) -> None:
         #: ``[ai] backend = "none"``: this bridge answers no chat call at all.
         self.ai_disabled = bool(ai_disabled)
-        self.host = _normalize_host(host)
-        self._scheme = _scheme_of(host)
+        self.host, self._scheme = _local_server(host)
         self.model_id = model_id
         self.embed_id = self._embed_configured = embed_id
         self.configure_embeddings(embed_base_url, embed_key)
@@ -500,8 +519,7 @@ class LMStudioBridge:
         self._remember_ai(ai)
         self.ai_disabled = bool(kw.get("ai_disabled", False))
         if "host" in kw:
-            self.host = _normalize_host(kw["host"])
-            self._scheme = _scheme_of(kw["host"])
+            self.host, self._scheme = _local_server(kw["host"])
         if kw.get("model_id"):
             self.model_id = kw["model_id"]
         if "timeout" in kw:
