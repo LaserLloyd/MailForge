@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 from nicegui import Client, ui
 
+import pytest
+
 from mailforge.mail.normalize import normalize_email
 from mailforge.ui import links as links_ui
 from mailforge.ui import triage_view
