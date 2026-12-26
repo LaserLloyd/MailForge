@@ -21,7 +21,6 @@ dependencies = [
     "imap-tools>=1.15",
     "nicegui>=3.18,<4",
     "markdown2>=2.5",
-    "lxml_html_clean>=0.1",
     "bleach>=6.4",
     "markdownify>=1.2",
     "ftfy>=6.2",
@@ -33,6 +32,10 @@ dependencies = [
     # python-multipart <0.0.31 and starlette <1.3.1.
     "python-multipart>=0.0.31",
     "starlette>=1.3.1",
+    # Outdated certificate list: newer certifi releases carry current roots.
+    "certifi>=2026.10.19",
+    # Older lxml_html_clean releases have a known sanitizer advisory.
+    "lxml_html_clean>=0.4.7",
 ]
 
 [project.optional-dependencies]
