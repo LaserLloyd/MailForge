@@ -361,3 +361,29 @@ def test_r5_tagger_looks_past_a_run_of_held_mail(tmp_path):
     store.conn.commit()
     assert [int(r["id"]) for r in model_tagger.candidates(store, model_tagger.BATCH)] == [keep]
     store.close()
+
+
+def test_r6_links_revealed_counts_the_links_turned_on_and_names_pictures(monkeypatch):
+    seen: dict = {}
+
+    def dialog(links, *, risky, on_confirm):
+        seen.update(links=links, confirm=on_confirm)
+        return SimpleNamespace(open=lambda: None)
+
+    monkeypatch.setattr(links_ui, "warning_dialog", dialog)
+    monkeypatch.setattr(ui.refreshable, "refresh", lambda *_a: None)  # no event loop here
+    raw_html = ('<p><a href="https://one.example/a">One</a> '
+                '<a href="https://two.example/b"><img src="https://two.example/i.png"></a></p>')
+    counts: list[int] = []
+    with Client(ui.page("/")):
+        triage_view.message_body(
+            SimpleNamespace(images_allowed=lambda _sender: False),
+            {"raw_html": raw_html, "from_addr": "sender@example.test"},
+            render_text=lambda: None,
+            links=[],
+            risky=False,
+            on_links_revealed=counts.append,
+        )
+        assert [i.display for i in seen["links"]] == ["One", "(picture)"]
+        seen["confirm"]()
+    assert counts == [2]

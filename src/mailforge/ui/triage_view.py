@@ -714,7 +714,8 @@ def formatted_warning_links(stored: list[Any], html_links: list[tuple[str, str]]
     stored_hosts = {str(getattr(link, "host", "") or "").lower() for link in stored}
     out: list[Any] = []
     for target, text in html_links:
-        info = links_ui.analyze("", target, text)
+        # a link around a picture has no words of its own
+        info = links_ui.analyze("", target, text or "(picture)")
         if info.host not in stored_hosts:
             info.flags.append("Not in the message's stored links.")
         out.append(info)
@@ -728,7 +729,7 @@ def message_body(
     render_text: Callable[[], None],
     links: list[Any],
     risky: bool,
-    on_links_revealed: Callable[[], None],
+    on_links_revealed: Callable[[int], None],
 ) -> None:
     """Formatted (the mail's own HTML in a sandboxed frame) or Text.
 
@@ -775,7 +776,9 @@ def message_body(
                     ui.button("Stop showing images from this sender", icon="hide_image",
                               on_click=_no_images).props("flat no-caps dense").classes("mf-act")
             if view_links and not state["links"]:
-                dialog = links_ui.warning_dialog(view_links, risky=risky, on_confirm=_links_ok)
+                dialog = links_ui.warning_dialog(
+                    view_links, risky=risky,
+                    on_confirm=lambda count=len(view_links): _links_ok(count))
                 ui.button(f"Show links ({len(view_links)})", icon="link",
                           on_click=dialog.open).props("outline no-caps dense")
             frame = ui.element("iframe").classes("mf-frame").props(
@@ -811,9 +814,9 @@ def message_body(
         state["mode"] = m
         _view.refresh()
 
-    def _links_ok() -> None:
+    def _links_ok(count: int) -> None:
         state["links"] = True
-        on_links_revealed()
+        on_links_revealed(count)
         _view.refresh()
 
     with ui.column().classes("w-full bb-reader-card mf-text"):
