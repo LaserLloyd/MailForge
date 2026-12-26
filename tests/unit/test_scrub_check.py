@@ -336,3 +336,14 @@ def test_no_unrecognised_allow_pragma_in_the_tree():
                           enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
                           if bogus.search(line)]
     assert offenders == [], f"use '{scrub.PRAGMA}' instead: {offenders}"
+
+
+def test_pinned_vendored_files_are_exempt_only_with_their_exact_content():
+    folder = Path(scrub.VENDORED_PINNED_DIR)
+    root = Path(scrub.__file__).resolve().parents[1]
+    for name in scrub.VENDORED_PINNED:
+        text = (root / folder / name).read_text(encoding="utf-8")
+        assert scrub.scan_text(text, folder / name) == []
+        changed = text + "\npeer = '192.168." + "222.11'\n"
+        assert "private-ip" in {h.category for h in scrub.scan_text(changed, folder / name)}
+        assert scrub.scan_text(text, Path("src/other.js"))  # the same bytes elsewhere are reported

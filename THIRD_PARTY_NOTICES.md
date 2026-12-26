@@ -28,6 +28,12 @@ see [`docs/LICENSING.md`](docs/LICENSING.md).
 | `torch`, `transformers` (optional `security-ml` extra) | BSD-3-Clause / Apache-2.0 | |
 | `llm-guard`, `presidio-analyzer`, `presidio-anonymizer`, `garak`, `detect-secrets` | MIT / Apache-2.0 | Optional extras. `invariant-ai` (optional `policy` extra) declares no licence field in its metadata: confirm before shipping it. |
 
+## Code shipped inside this repository
+
+`src/mailforge/ui/static/viewer/pdfjs/` holds pdf.js 6.5.438 (Mozilla, Apache-2.0) for the file preview, with the Adobe
+character maps (BSD-3-Clause), the PDFium JBIG2 decoder (BSD-3-Clause and Apache-2.0) and the OpenJPEG decoder
+(BSD-2-Clause). The licence texts are in that folder; its `README.md` says what was left out.
+
 ## Model weights are not covered by this file
 
 The optional `security-ml` tier downloads model weights from Hugging Face

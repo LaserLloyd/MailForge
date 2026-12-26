@@ -92,6 +92,10 @@ cache-keys = [
     { file = "src/**/*.png" },
     { file = "src/**/*.svg" },
     { file = "src/**/VERSION" },
+    { file = "src/**/*.mjs" },
+    { file = "src/**/*.bcmap" },
+    { file = "src/**/LICENSE*" },
+    { file = "src/**/SHA256SUMS" },
 ]
 
 [tool.pytest.ini_options]

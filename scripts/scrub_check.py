@@ -38,6 +38,7 @@ printing "clean" for a run that could not possibly have checked a name.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import subprocess
 import sys
@@ -265,6 +266,30 @@ def _is_git_commit_pin(line: str, match: re.Match[str]) -> bool:
     return any(pin.span(1) == match.span() for pin in _GIT_COMMIT_PIN.finditer(line))
 
 
+#: pdf.js for the file viewer, vendored verbatim and minified: its packed tables look like
+#: secrets and addresses. A file is exempt only while its CONTENT is exactly the pinned one, so
+#: nothing can be added to it unseen; any other byte is scanned (and reported) as usual.
+VENDORED_PINNED_DIR = "src/mailforge/ui/static/viewer/pdfjs/"
+VENDORED_PINNED = {
+    "SHA256SUMS":
+        "9f3f1d4cb577130fedd7cd6e4b70af789cc6fe0015399c814aed70c0123e5e0d",  # scrub-check: allow
+    "pdf.min.mjs":
+        "522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42",  # scrub-check: allow
+    "pdf.worker.min.mjs":
+        "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31",  # scrub-check: allow
+    "wasm/jbig2_nowasm_fallback.js":
+        "70150223396487e1ccfef7eac61fc780074ad7fcc9e843b702a8a3bc23107494",  # scrub-check: allow
+    "wasm/openjpeg_nowasm_fallback.js":
+        "2855f1590e7fd7abbbf204cd13a5c09d30c92fe2c9313fb72b64aa763fe8b4f3",  # scrub-check: allow
+}
+
+
+def _is_vendored_pinned(path: Path, text: str) -> bool:
+    _, found, name = path.as_posix().rpartition(VENDORED_PINNED_DIR)
+    digest = VENDORED_PINNED.get(name) if found else None
+    return digest is not None and hashlib.sha256(text.encode("utf-8")).hexdigest() == digest
+
+
 def _is_vendored_theme(path: Path) -> bool:
     return VENDORED_THEME in path.as_posix() + ("/" if path.is_dir() else "")
 
@@ -313,6 +338,8 @@ def scan_text(text: str, path: Path = Path("<text>"),
     """Every denylist hit in ``text``, honouring the allowlist."""
     if rules is None:
         rules = active_rules()
+    if _is_vendored_pinned(path, text):
+        return []
     hits: list[Hit] = []
     exempt_region = False
     vendored_theme = _is_vendored_theme(path)
