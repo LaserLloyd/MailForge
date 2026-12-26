@@ -504,11 +504,13 @@ def _host(url: str) -> str:
 
 
 def sanitize_display_html(
-    html: str | bytes | None, *, allow_images: bool = False, show_links: bool = False
-) -> tuple[str, int]:
+    html: str | bytes | None, *, allow_images: bool = False, show_links: bool = False,
+    with_links: bool = False,
+):
     """Strict-allowlist copy of a mail's HTML body for the sandboxed frame.
 
-    Returns ``(body_html, blocked_images)``. Rules:
+    Returns ``(body_html, blocked_images)``; with ``with_links=True`` also
+    ``[(href, visible_text), ...]`` for each clickable anchor kept, in order. Rules:
 
     * scripts, event handlers, ``javascript:``/``data:`` (non-image) URLs,
       forms and their controls, frames, objects, media, ``<base>``, ``<meta>``,
@@ -527,12 +529,14 @@ def sanitize_display_html(
     """
     doc = _parse(html or "")
     if doc is None:
-        return "", 0
+        return ("", 0, []) if with_links else ("", 0)
     try:
         cleaned = _DISPLAY_CLEANER.clean_html(doc)
     except Exception:  # noqa: BLE001 — never show uncleaned markup
-        return "<pre>" + escape(extract_text(html)) + "</pre>", 0
+        fallback = ("<pre>" + escape(extract_text(html)) + "</pre>", 0)
+        return (*fallback, []) if with_links else fallback
     blocked = 0
+    kept_links: list[tuple[str, str]] = []
     for el in list(cleaned.iter()):
         tag = _tag(el)
         if not tag:
@@ -579,6 +583,8 @@ def sanitize_display_html(
             continue
         if tag == "a":
             href = (el.get("href") or "").strip()
+            if with_links and href.lower().startswith(_CLICKABLE):
+                kept_links.append((href, clean_inline(el.text_content() or "").strip()))
             for attr in ("target", "rel", "href"):
                 el.attrib.pop(attr, None)
             if show_links and href.lower().startswith(_CLICKABLE):
@@ -604,6 +610,8 @@ def sanitize_display_html(
     inner += "".join(
         etree.tostring(child, method="html", encoding="unicode") for child in root
     )
+    if with_links:
+        return inner, blocked, kept_links
     return inner, blocked
 
 
@@ -642,13 +650,19 @@ _FRAME_STYLE = (
 
 
 def display_document(
-    html: str | bytes | None, *, allow_images: bool = False, show_links: bool = False
-) -> tuple[str, int]:
+    html: str | bytes | None, *, allow_images: bool = False, show_links: bool = False,
+    with_links: bool = False,
+):
     """Full ``srcdoc`` document for the sandboxed frame, plus the number of
-    images that were held back."""
-    body, blocked = sanitize_display_html(
-        html, allow_images=allow_images, show_links=show_links
-    )
+    images that were held back (and, with ``with_links``, the kept links)."""
+    if with_links:
+        body, blocked, kept_links = sanitize_display_html(
+            html, allow_images=allow_images, show_links=show_links, with_links=True
+        )
+    else:
+        body, blocked = sanitize_display_html(
+            html, allow_images=allow_images, show_links=show_links
+        )
     doc = (
         "<!doctype html><html><head><meta charset=\"utf-8\">"
         f"<meta http-equiv=\"Content-Security-Policy\" content=\"{frame_csp(allow_images)}\">"
@@ -656,6 +670,8 @@ def display_document(
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
         f"<style>{_FRAME_STYLE}</style></head><body>{body}</body></html>"
     )
+    if with_links:
+        return doc, blocked, kept_links
     return doc, blocked
 
 
