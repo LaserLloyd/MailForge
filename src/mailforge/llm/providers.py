@@ -99,7 +99,8 @@ def validate_lan_url(url: str) -> str:
         near = not ipaddress.ip_address(host).is_global
     except ValueError:
         # a bare number (also 0x...) is an address in disguise, not a name
-        near = ("." not in host and not re.fullmatch(r"\d+|0x[0-9a-f]*", host)) or host.endswith((".local", ".lan", ".internal", ".home.arpa", ".ts.net"))
+        near = ("." not in host and not re.fullmatch(r"\d+|0x[0-9a-f]*", host)) or host.endswith((
+            ".local", ".lan", ".internal", ".home", ".localdomain", ".home.arpa", ".ts.net"))
     if parts.scheme == "http" and not near:
         raise ValueError(f"{host} is on the internet and the address says http: mail text and the key would "
                          "travel in clear. Use https")

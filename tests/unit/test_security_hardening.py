@@ -387,3 +387,12 @@ def test_r6_links_revealed_counts_the_links_turned_on_and_names_pictures(monkeyp
         assert [i.display for i in seen["links"]] == ["One", "(picture)"]
         seen["confirm"]()
     assert counts == [2]
+
+
+def test_home_network_names_may_use_plain_http():
+    from mailforge.llm.providers import validate_lan_url
+
+    for host in ("box.home", "box.localdomain", "llm"):
+        assert validate_lan_url(f"http://{host}:1234/v1")
+    with pytest.raises(ValueError):
+        validate_lan_url("http://home.example.com/v1")
