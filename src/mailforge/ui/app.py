@@ -38,7 +38,7 @@ from ..paths import (
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
-from . import pin_auth, pwa, theme
+from . import file_viewer, pin_auth, pwa, theme
 from .pages import compose as compose_page
 from . import old_routes
 from .pages import dashboard as dashboard_page
@@ -243,13 +243,21 @@ def rotate_storage_secret() -> str:
 # --------------------------------------------------------------------------- #
 def _is_authenticated() -> bool:
     try:
+        req = context.client.request
+    except Exception:
+        req = None
+    return _signed_in(req)
+
+
+def _signed_in(req: Any) -> bool:
+    """The sign-in test for one request; also used by plain routes (no page context)."""
+    try:
         if nicegui_app.storage.user.get("authenticated"):
             return True
     except Exception:
         pass
     # PIN/password sign-in cookie (only honoured while a PIN is set).
     try:
-        req = context.client.request
         if _STORAGE_SECRET and req is not None:
             return pin_auth.cookie_valid(_STORAGE_SECRET, req.cookies.get(pin_auth.COOKIE_NAME))
     except Exception:
@@ -359,6 +367,11 @@ def _install_host_guard(port: int) -> None:
             host_ok = headers.get("host", "") in allowed
             origin = headers.get("origin")
             origin_ok = origin is None or origin in allowed_origins
+            # The sandboxed file viewer has no origin of its own ("null"). It may
+            # only read the viewer's public library files.
+            if (origin == "null" and kind == "http" and scope.get("method") == "GET"
+                    and str(scope.get("path", "")).startswith("/file-viewer/lib/")):
+                origin_ok = True
             # Origin applies to plain HTTP too: socket.io's long-polling
             # fallback and uploads are HTTP POSTs, and NiceGUI's socket.io
             # server accepts any origin. Same-origin navigations send no
@@ -822,6 +835,7 @@ def build_app(
     _install_theme_files()
     _register_health(store)
     pwa.register_routes(nicegui_app)
+    file_viewer.register_routes(nicegui_app)
     _register_signin()
     _register_pages(store, settings, bridge)
     _register_old_addresses()

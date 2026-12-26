@@ -1,0 +1,8 @@
+/* Inside the sandboxed preview frame: a plain light sheet, whatever the app's theme. */
+html, body { margin: 0; background: #e8e8e8; color: #111; font: 14px system-ui, sans-serif; }
+#view { padding: 8px; }
+.page { width: 100%; margin: 0 0 8px; background: #fff; box-shadow: 0 0 3px #0004; }
+canvas { display: block; width: 100%; height: auto; }
+img { display: block; max-width: 100%; height: auto; margin: 0 auto; background: #fff; }
+pre { margin: 0; padding: 12px; background: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note { padding: 12px; }

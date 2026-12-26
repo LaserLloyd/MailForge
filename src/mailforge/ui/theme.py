@@ -772,6 +772,36 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
   .mf-reader-actions .mf-act.q-btn[data-act=done] { color: var(--text-link) !important; }
   .mf-reader-actions .mf-act.q-btn:is([data-act=notspam], [data-act=restore]) { color: var(--success-text) !important; }
 }
+
+/* Files on a draft, and the preview panel beside the page. */
+.mf-files__chips { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.mf-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; max-width: 100%;
+  min-width: 0; padding: 2px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-2); }
+.mf-file--held { border-color: var(--warning-text); }
+.mf-file__actions { display: flex; align-items: center; margin-left: auto; }
+.mf-file__name { cursor: pointer; max-width: min(240px, 60vw); overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis; font-weight: 600; font-size: 13px; }
+.mf-file__name:hover { text-decoration: underline; }
+.mf-file__meta { font-size: 12px; color: var(--text-tertiary); }
+.mf-file__warn { color: var(--warning-text); font-weight: 700; }
+/* kept in the page (the "Add files" button opens its picker), never seen */
+.mf-files__uploader { position: absolute; width: 1px; height: 1px; overflow: hidden;
+  visibility: hidden; pointer-events: none; }
+.mf-dropping { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.mf-panel { position: fixed; inset: 0; z-index: 2100; display: flex; flex-direction: column;
+  background: var(--surface-0); }
+.mf-panel__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px;
+  border-bottom: 1px solid var(--border); }
+.mf-panel__title { flex: 1 1 160px; min-width: 0; }
+.mf-panel__name { font-weight: 700; overflow-wrap: anywhere; }
+.mf-panel__frame { flex: 1 1 auto; width: 100%; border: 0; }
+.mf-panel__none { padding: 32px 16px; text-align: center; width: 100%; }
+@media (min-width: 1100px) {
+  .mf-panel { inset: var(--mf-header-h, 56px) 0 0 auto; width: 45%; z-index: 1999;
+    border-left: 1px solid var(--border); }
+  body:has(.mf-panel) .q-page-container { padding-right: 45% !important; }
+}
 """
 
 def apply() -> None:

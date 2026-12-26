@@ -16,7 +16,7 @@ from ...security.inbound_screening import ai_may_read
 from ...triage.tags import tag_key
 from .. import links as links_ui
 from .. import markdown as markdown_ui
-from .. import freshness, presend, theme
+from .. import file_viewer, freshness, presend, theme
 from ..confirm import ask_first
 from ...db.triage_store import DRAFT_READY_STATES, MoveInProgress
 from . import assistant
@@ -490,13 +490,18 @@ def _size_label(n: int) -> str:
     return "?"
 
 
-def _attachments_card(store: object, message_id: int, has_flag: bool) -> None:
+def _attachments_card(
+    store: object, message_id: int, has_flag: bool, *, preview: bool = False
+) -> None:
     """Attachment list with explicit human-triggered downloads.
 
     Files were saved at ingest (size-capped, sanitized names); bytes never
     reach any LLM. The download button is only rendered inside an
     authenticated page; ``ui.download.file`` then serves the bytes from a
     one-shot, unguessable (UUID) static route behind the Host-header guard.
+
+    ``preview`` (never for held or quarantined mail) lets a name open the
+    sandboxed preview panel; the file is read only when it is clicked.
     """
     try:
         rows = list(store.list_attachments(int(message_id)))  # type: ignore[attr-defined]
@@ -525,9 +530,23 @@ def _attachments_card(store: object, message_id: int, has_flag: bool) -> None:
                     else "description",
                     size="17px",
                 ).style("color: var(--text-link)")
-                ui.label(str(_value(att, "filename", "attachment"))).classes("bb-clip-1").style(
-                    "font-weight: 600; font-size: 13px"
-                )
+                label = ui.label(str(_value(att, "filename", "attachment"))).classes(
+                    "bb-clip-1"
+                ).style("font-weight: 600; font-size: 13px")
+                if preview and path and not skipped:
+                    label.mark("file-open").classes("mf-file__name")
+                    label._props["role"] = "button"
+                    label._props["tabindex"] = "0"
+
+                    def _open(
+                        _e: Any = None, p: str = str(path),
+                        n: str = str(_value(att, "filename")),
+                        size: int = int(_value(att, "size_bytes", 0) or 0),
+                    ) -> None:
+                        file_viewer.open_panel(n, size, lambda: _stored_bytes(p))
+
+                    label.on("click", _open)
+                    label.on("keydown.enter", _open)
                 ui.label(
                     f"{_size_label(int(_value(att, 'size_bytes', 0) or 0))}"
                     + (f" · {_value(att, 'content_type')}" if _value(att, "content_type") else "")
@@ -554,6 +573,15 @@ def _attachments_card(store: object, message_id: int, has_flag: bool) -> None:
             "Attachments are stored locally and are never read by any AI. "
             "Open them only if you trust the sender."
         ).style("font-size: 11px; color: var(--text-tertiary)")
+
+
+def _stored_bytes(path: str) -> bytes | None:
+    """A stored attachment (size-capped at ingest) for the preview and its Download."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return None
 
 
 def _open_marks_seen(store: Any, message_id: int) -> None:
@@ -1025,7 +1053,10 @@ def _message_reader(
 
     run_translation = _translation_card(store, settings, bridge, msg)
 
-    _attachments_card(store, message_id, bool(_value(msg, "has_attachments", 0)))
+    _attachments_card(
+        store, message_id, bool(_value(msg, "has_attachments", 0)),
+        preview=not (quarantined or screening_withheld),
+    )
 
     editable_draft = (
         working is not None
