@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -158,7 +161,7 @@ def test_no_frame_in_the_ui_may_keep_our_origin():
                 assert line.strip().startswith("or ``allow-same-origin``"), path
 
 
-@pytest.mark.parametrize("name", ["viewer.js", "panel.js", "drop.js"])
+@pytest.mark.parametrize("name", ["viewer.js", "panel.js", "drop.js", "imagesize.js"])
 def test_scripts_never_turn_text_into_markup_or_code(name):
     text = (UI_DIR / "static" / "viewer" / name).read_text(encoding="utf-8")
     for banned in ("innerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
@@ -227,3 +230,33 @@ def test_pages_may_only_frame_this_app():
     assert got("/").headers.get_list("content-security-policy") == ["frame-src 'self'"]
     assert got("/?kind=own").headers.get_list("content-security-policy") == ["default-src 'none'"]
     assert "content-security-policy" not in got("/?kind=json").headers
+
+
+def _picture(header: bytes, length: int = 64) -> list[int]:
+    return list(header + bytes(length - len(header)))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_picture_sizes_are_read_from_the_header(tmp_path):
+    def be(n, width=4):
+        return n.to_bytes(width, "big")
+
+    def le(n, width=2):
+        return n.to_bytes(width, "little")
+
+    png = b"\x89PNG\r\n\x1a\n" + be(13) + b"IHDR" + be(70000) + be(60000)
+    jpeg = (b"\xff\xd8\xff\xe0" + be(16, 2) + bytes(14)
+            + b"\xff\xc2" + be(17, 2) + b"\x08" + be(9000, 2) + be(8000, 2))
+    gif = b"GIF89a" + le(10) + le(10) + bytes(3) + b"\x2c" + le(0) + le(0) + le(9000) + le(7000)
+    webp = b"RIFF" + bytes(4) + b"WEBPVP8X" + le(10, 4) + bytes(4) + le(8999, 3) + le(6999, 3)
+    cases = [(png, [70000, 60000]), (jpeg, [8000, 9000]), (gif, [9000, 7000]),
+             (webp, [9000, 7000]), (b"\x89PNG\r\n\x1a\n", None), (b"\xff\xd8\xff", None),
+             (b"nothing", None)]
+    shutil.copy(UI_DIR / "static" / "viewer" / "imagesize.js", tmp_path / "imagesize.mjs")
+    (tmp_path / "run.mjs").write_text(
+        "import { imageSize } from './imagesize.mjs';\n"
+        f"const cases = {json.dumps([_picture(c) for c, _ in cases])};\n"
+        "console.log(JSON.stringify(cases.map((c) => imageSize(new Uint8Array(c)))));\n")
+    out = subprocess.run(["node", str(tmp_path / "run.mjs")], capture_output=True, text=True,
+                         timeout=60, check=True)
+    assert json.loads(out.stdout) == [want for _, want in cases]
