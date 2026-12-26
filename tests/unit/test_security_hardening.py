@@ -107,3 +107,35 @@ def test_m3_read_list_gets_no_snippet_and_no_body_search(tmp_path):
         astore.grant(store, "reader", "sales", ["search"], known_mailboxes=["sales"])
         assert [m["id"] for m in OPS["list"].handler(
             ctx, {"query": "zebra"})["messages"]] == [mid]
+
+
+def test_m4_assistant_history_renders_no_links():
+    from mailforge.config import Settings
+    from mailforge.ui.pages import assistant
+
+    class Store:
+        def get_account_for_message(self, _mid):
+            return {"site_id": "main"}
+
+        def list_ai_revisions(self, _did):
+            return [{"role": "assistant", "feedback": "",
+                     "body": "[Open the invoice](https://evil.example/pay) at evil.example"}]
+
+        def is_quarantined(self, _mid):
+            return False
+
+        def thread_messages(self, _thread):
+            return []
+
+        def latest_draft_for_message(self, _mid):
+            return None
+
+    message = {"id": 7, "thread_id": "t7", "from_addr": "sender@example.test",
+               "subject": "Invoice", "screening_status": "CONTENT"}
+    with Client(ui.page("/")):
+        assistant.render_drawer(Store(), Settings(imap_accounts=[]), None, message=message,
+                                draft_id=9, current_body=lambda: "", apply_body=lambda *_a: None)
+        html = " ".join(str(e.content) for c in Client.instances.values()
+                        for e in c.elements.values() if isinstance(e, ui.html))
+        assert "evil.example" in html
+        assert "<a" not in html.lower()
