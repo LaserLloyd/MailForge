@@ -438,6 +438,32 @@ class _DownloadHeaders:
         await self.app(scope, receive, _send)
 
 
+class _FrameSrc:
+    """A frame on a MailForge page may hold this app's own pages only, so what runs
+    inside one (the file preview, a formatted mail) cannot take it to an outside
+    address. A response with its own policy keeps it."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def _send(message: Any) -> None:
+            if message.get("type") == "http.response.start":
+                headers = list(message.get("headers", []))
+                names = {k.lower(): v for k, v in headers}
+                if (names.get(b"content-type", b"").startswith(b"text/html")
+                        and b"content-security-policy" not in names):
+                    headers.append((b"content-security-policy", b"frame-src 'self'"))
+                    message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, _send)
+
+
 # --------------------------------------------------------------------------- #
 # Theme folder
 # --------------------------------------------------------------------------- #
@@ -832,6 +858,8 @@ def build_app(
     mount_api(nicegui_app, store, settings, _PORT)
     if not any(m.cls is _DownloadHeaders for m in nicegui_app.user_middleware):
         nicegui_app.add_middleware(_DownloadHeaders)
+    if not any(m.cls is _FrameSrc for m in nicegui_app.user_middleware):
+        nicegui_app.add_middleware(_FrameSrc)
     _install_theme_files()
     _register_health(store)
     pwa.register_routes(nicegui_app)

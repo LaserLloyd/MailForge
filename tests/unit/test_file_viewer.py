@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
+from starlette.applications import Starlette
+from starlette.responses import Response
+from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from mailforge.ui import app as ui_app
@@ -209,3 +212,18 @@ def test_the_pdfjs_checksum_list_matches_its_files_and_leaves_itself_out():
     assert "SHA256SUMS" not in listed
     for name, digest in listed.items():
         assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_pages_may_only_frame_this_app():
+    async def page(request):
+        kind = request.query_params.get("kind", "html")
+        headers = {"Content-Security-Policy": "default-src 'none'"} if kind == "own" else {}
+        media = "application/json" if kind == "json" else "text/html; charset=utf-8"
+        return Response("x", media_type=media, headers=headers)
+
+    app = Starlette(routes=[Route("/", page)])
+    app.add_middleware(ui_app._FrameSrc)
+    got = TestClient(app).get
+    assert got("/").headers.get_list("content-security-policy") == ["frame-src 'self'"]
+    assert got("/?kind=own").headers.get_list("content-security-policy") == ["default-src 'none'"]
+    assert "content-security-policy" not in got("/?kind=json").headers
