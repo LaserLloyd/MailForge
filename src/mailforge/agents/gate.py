@@ -138,6 +138,9 @@ def call(
     cap = spec.capability.value if spec.capability is not None else IMPLICIT
     row["op"] = spec.name
     payload = dict(payload or {})
+    # A file is taken out before anything can refuse (a refusal reads the whole
+    # payload); it is never logged or stored with the action.
+    blob = payload.pop(spec.blob, None) if spec.blob else None
     limits = effective(astore.agent_limits(store, agent_id))
 
     try:
@@ -151,7 +154,8 @@ def call(
         if bad in payload:
             refuse(GateError(422, "invalid_request",
                              f"{bad!r} is not accepted here: the server sets the recipient, "
-                             "and agent drafts carry no copies or attachments"), cap=cap)
+                             "and files are added with POST /api/v1/drafts/{id}/attachments"),
+                   cap=cap)
 
     ctx_scope: dict[str, Any] = {}
     account = None
@@ -182,7 +186,8 @@ def call(
         refuse(GateError(422, "invalid_request", str(e)), cap=cap)
     ctx = Ctx(store=store, settings=settings, agent_id=agent_id, key_id=key_id,
               mailbox=str(mailbox or ""), site=site,
-              account_username=str(getattr(account, "username", "") or ""), scope=ctx_scope)
+              account_username=str(getattr(account, "username", "") or ""), scope=ctx_scope,
+              blob=blob)
     if spec.scope in ("message", "site"):
         for mid in ids:
             if message_in_mailbox(ctx, mid) is None:

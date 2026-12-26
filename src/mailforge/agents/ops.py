@@ -73,6 +73,7 @@ class Ctx:
     undo_ref: str | None = None
     before: Any = None
     after: Any = None
+    blob: Any = field(default=None, repr=False)  # the file of a draft-attach call
 
     @property
     def actor(self) -> str:
@@ -93,6 +94,7 @@ class Op:
     draft_id: bool = False             # payload carries draft_id
     forbidden: tuple[str, ...] = ()    # payload keys refused outright
     also: tuple[C, ...] = ()           # other capabilities that open this op as well as ``capability``
+    blob: str = ""                     # payload key that holds a file: taken out before anything reads it
 
 
 # ------------------------------------------------------------------ helpers
@@ -701,6 +703,52 @@ def _withdraw(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _attachable_draft(ctx: Ctx, p: dict[str, Any]) -> int:
+    """The draft whose files this agent may change: its own, unopened, and not
+    about mail it may not work on."""
+    did = bc._required_int(p, "draft_id")
+    draft = _own_unopened_draft(ctx, did)
+    reason = bc._source_block_reason(ctx.store, draft["message_id"])
+    if reason:
+        raise OpInputError(reason)
+    return did
+
+
+def _draft_attach(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
+    did = _attachable_draft(ctx, p)
+    name = p.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise OpInputError("name is required: the file name")
+    if not isinstance(ctx.blob, str):
+        raise OpInputError("content_base64 is required: the file as base64 text")
+    try:
+        content = base64.b64decode(ctx.blob, validate=True)
+    except ValueError:
+        raise OpInputError("content_base64 is not valid base64") from None
+    # The store holds it (not allowed) and re-checks ownership in the statement that writes.
+    f = ctx.store.add_draft_attachment(did, name, content, added_by=ctx.actor)
+    ctx.draft_id = did
+    ctx.after = {"attachment_id": f.id, "name": f.name, "size": f.size, "sha256": f.sha256}
+    ctx.undo_ref = f"draft_attach:{f.id}"
+    return {"draft_id": did, "attachment_id": f.id, "name": f.name, "size_bytes": f.size,
+            "sha256": f.sha256, "held": True,
+            "next_step": "Held until the owner allows it. Nothing was sent."}
+
+
+def _draft_detach(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
+    did = _attachable_draft(ctx, p)
+    fid = bc._required_int(p, "attachment_id")
+    held = {f.id: f for f in ctx.store.list_draft_attachments(did)}.get(fid)
+    if not ctx.store.remove_draft_attachment(did, fid, by=ctx.actor):
+        raise LookupError("attachment_id not found")
+    ctx.draft_id = did
+    if held is not None:
+        ctx.before = {"attachment_id": fid, "name": held.name, "size": held.size,
+                      "sha256": held.sha256}
+    return {"draft_id": did, "attachment_id": fid, "removed": True,
+            "next_step": "The file was removed from the draft. Nothing was sent."}
+
+
 def _note_add(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     out = bc._op_note_add({**p, "author": ctx.agent_id}, ctx.site, ctx.store, ctx.settings)
     nid = int(out["note_id"])
@@ -759,6 +807,8 @@ def _undo(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
 _NO_RECIPIENTS = ("to", "recipient", "cc", "bcc", "reply_to", "from", "attachments",
                   "attachment", "files")
 _NO_ATTACH = ("cc", "bcc", "reply_to", "attachments", "attachment", "files")
+#: A file is only ever bytes in the call: no path, URL or recipient.
+_NO_PATH = ("path", "file", "file_path", "url", "to", "cc", "bcc", "recipient")
 _G = guidance_ops.HANDLERS
 _T = triage_ops.HANDLERS
 
@@ -811,6 +861,9 @@ OPS: dict[str, Op] = {o.name: o for o in (
     Op("edit-draft", C.DRAFT_EDIT, "message", True, _edit_draft, draft_id=True,
        forbidden=_NO_RECIPIENTS),
     Op("withdraw-draft", C.DRAFT_EDIT, "message", True, _withdraw, draft_id=True),
+    Op("draft-attach", C.DRAFT_ATTACH, "message", True, _draft_attach, draft_id=True,
+       forbidden=_NO_PATH, blob="content_base64"),
+    Op("draft-detach", C.DRAFT_ATTACH, "message", True, _draft_detach, draft_id=True),
     Op("style", C.DRAFT_REPLY, "mailbox", False, _style, also=(C.DRAFT_NEW,)),
     # ---- export
     Op("export-taxes", C.EXPORT, "mailbox", True, _export_taxes),

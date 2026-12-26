@@ -23,14 +23,14 @@ FORBIDDEN_NAMES = {
     "set_message_quarantined", "purge_messages", "record_allowlist", "transmit_and_record",
     "send_email", "get_smtp_secret", "smtp_for_account", "SMTP", "SMTP_SSL", "smtplib",
     "smtp_sender", "set_smtp_secret", "set_imap_secret",
-    "outbox", "presend", "interrupt", "send_manual", "keyring",
+    "outbox", "presend", "interrupt", "send_manual", "keyring", "allow_draft_attachment",
 }
 REMOVED_FUNCTIONS = ("create_send_authorization", "consume_send_authorization",
                      "agent_sends_last_hour")
 
 #: Ops beyond today's 40 bridge ops (the API's routes need them).
 NEW_OPS = {"tag", "state", "file", "move", "notspam", "search", "attachment", "export-taxes",
-           "whoami", "undo", "style"}
+           "whoami", "undo", "style", "draft-attach", "draft-detach"}
 
 
 def _agent_files() -> list[Path]:
@@ -68,7 +68,7 @@ def _bad_names(tree: ast.AST) -> list[tuple[str, int]]:
 
 def test_capabilities_frozen():
     assert {c.value for c in Capability} == set(FROZEN)
-    assert len(FROZEN) == 19
+    assert len(FROZEN) == 20
     for c in Capability:
         assert not BANNED_WORDS.search(c.value), c
 

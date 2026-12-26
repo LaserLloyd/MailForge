@@ -615,6 +615,11 @@ def _draft_row(draft: Any, store: Any, *, full: bool) -> dict[str, Any]:
     body = str(draft["body"] or "")
     if full:
         out["body"] = body
+        out["attachments"] = [
+            {"id": f.id, "name": f.name, "size_bytes": f.size, "sha256": f.sha256,
+             "added_by": f.added_by, "allowed": f.allowed}
+            for f in store.list_draft_attachments(int(draft["id"]))
+        ]
     else:
         out["snippet"] = " ".join(body.split())[:200]
     return out

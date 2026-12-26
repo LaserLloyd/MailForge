@@ -332,6 +332,7 @@ OP_WORDS: dict[str, str] = {
     "move": "Moved to a folder", "reply": "Wrote a reply draft", "propose": "Wrote a reply draft",
     "revise": "Rewrote a reply draft", "compose": "Wrote a new-mail draft",
     "edit-draft": "Edited its draft", "withdraw-draft": "Withdrew its draft",
+    "draft-attach": "Attached a file to its draft", "draft-detach": "Removed a file from its draft",
     "note-add": "Wrote a note", "export-taxes": "Exported the Taxes list", "undo": "Undid an action",
     "list": "Read the mail list", "get": "Read a message", "search": "Searched mail",
     "drafts": "Read drafts", "draft": "Read a draft", "attachments": "Read attachment names",
@@ -340,7 +341,8 @@ OP_WORDS: dict[str, str] = {
 }
 #: What a row chip says, by op ("Sorted by X", "Tagged by X", "Draft by X").
 _CHIP_VERB = {"tag": "Tagged by", "reply": "Draft by", "propose": "Draft by", "revise": "Draft by",
-              "compose": "Draft by", "edit-draft": "Draft by", "note-add": "Noted by"}
+              "compose": "Draft by", "edit-draft": "Draft by", "draft-attach": "Draft by",
+              "draft-detach": "Draft by", "note-add": "Noted by"}
 
 
 def op_words(op: str) -> str:

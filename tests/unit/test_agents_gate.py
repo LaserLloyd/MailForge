@@ -76,6 +76,8 @@ def _payload(op: str, mid: int, did: int | None) -> dict:
         "export-taxes": {"year": 2026}, "search": {"q": "Hello"},
         "attachment": {"attachment_id": 999999},
         "note-add": {"title": "seen", "body": "a note", "message_ids": [mid]},
+        "draft-attach": {"name": "notes.txt", "content_base64": "aGVsbG8="},
+        "draft-detach": {"attachment_id": 999999},
     }.get(op, {})
     if did is not None and OPS[op].draft_id:
         base["draft_id"] = did

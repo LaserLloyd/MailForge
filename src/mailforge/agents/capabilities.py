@@ -36,6 +36,7 @@ class Capability(StrEnum):
     DRAFT_REPLY = "draft_reply"
     DRAFT_NEW = "draft_new"
     DRAFT_EDIT = "draft_edit"
+    DRAFT_ATTACH = "draft_attach"
     EXPORT = "export"
     KNOWLEDGE_READ = "knowledge_read"
     KNOWLEDGE_WRITE = "knowledge_write"
@@ -46,7 +47,7 @@ class Capability(StrEnum):
 FROZEN = frozenset({
     "read_list", "read_body", "search", "tag", "read_attachments", "annotate",
     "change_state", "archive", "file", "move_folder", "mark_spam", "trash",
-    "draft_reply", "draft_new", "draft_edit", "export", "knowledge_read",
+    "draft_reply", "draft_new", "draft_edit", "draft_attach", "export", "knowledge_read",
     "knowledge_write", "read_settings",
 })
 
@@ -81,6 +82,7 @@ LABELS: dict[Capability, str] = {
     Capability.DRAFT_REPLY: "Write reply drafts (to the sender only)",
     Capability.DRAFT_NEW: "Write new-mail drafts",
     Capability.DRAFT_EDIT: "Edit or withdraw its own drafts until you open them",
+    Capability.DRAFT_ATTACH: "Attach files to its own drafts until you open them",
     Capability.EXPORT: "Export the Taxes list",
     Capability.KNOWLEDGE_READ: "Read templates, references and guidance",
     Capability.KNOWLEDGE_WRITE: "Change templates, references and guidance",

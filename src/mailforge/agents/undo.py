@@ -16,6 +16,7 @@ outcome ``error`` and nothing is reported as undone.
 * ``draft_edit:<id>``     - puts the previous text back.
 * ``draft_withdraw:<id>`` - brings the withdrawn draft back.
 * ``note:<id>``           - deletes the note.
+* ``draft_attach:<id>``   - removes the added file, until the owner opens the draft.
 """
 
 from __future__ import annotations
@@ -141,6 +142,19 @@ def _undo_note(store: Any, nid: int, action: Any) -> dict[str, Any]:
     return {"note_id": nid, "deleted": True}
 
 
+def _undo_attach(store: Any, fid: int, action: Any) -> dict[str, Any]:
+    row = store.conn.execute("SELECT draft_id, sha256 FROM draft_attachments WHERE id=?",
+                             (fid,)).fetchone()
+    if row is None or int(row["draft_id"]) != int(action["draft_id"] or 0):
+        raise UndoFailed("the file is gone")
+    if str(row["sha256"]) != json.loads(action["after_json"] or "{}").get("sha256"):
+        raise OpConflict("changed since: the file is not the one that was added; undo refused")
+    did = int(row["draft_id"])
+    if not store.remove_draft_attachment(did, fid, by=f"agent:{action['agent_id']}"):
+        raise OpConflict("changed since: the owner has opened this draft; undo refused")
+    return {"draft_id": did, "attachment_id": fid, "removed": True}
+
+
 #: How far back stopping an agent reaches: the delay of a move (20 s) and a slow worker.
 QUEUED_WITHIN_S = 60
 
@@ -187,6 +201,8 @@ def undo_action(store: Any, settings: Any, action_id: int, *, by: str,
         result = _undo_draft(store, kind, ref_id, action)
     elif kind == "note":
         result = _undo_note(store, ref_id, action)
+    elif kind == "draft_attach":
+        result = _undo_attach(store, ref_id, action)
     else:  # pragma: no cover - only the kinds above are ever written
         raise OpInputError("this action cannot be undone here")
     store.conn.execute(

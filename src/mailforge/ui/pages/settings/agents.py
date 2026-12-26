@@ -55,7 +55,8 @@ GROUPS: list[tuple[str, tuple[Capability, ...]]] = [
     ("Sort and tag", (Capability.TAG, Capability.ANNOTATE, Capability.CHANGE_STATE, Capability.ARCHIVE,
                       Capability.FILE, Capability.MOVE_FOLDER, Capability.MARK_SPAM)),
     ("Remove", (Capability.TRASH,)),
-    ("Write drafts", (Capability.DRAFT_REPLY, Capability.DRAFT_NEW, Capability.DRAFT_EDIT)),
+    ("Write drafts", (Capability.DRAFT_REPLY, Capability.DRAFT_NEW, Capability.DRAFT_EDIT,
+                      Capability.DRAFT_ATTACH)),
     ("Export and knowledge", (Capability.EXPORT, Capability.KNOWLEDGE_WRITE)),
 ]
 HINTS: dict[Capability, str] = {
@@ -66,6 +67,8 @@ HINTS: dict[Capability, str] = {
     Capability.DRAFT_REPLY: "Always addressed to the sender. You press Send, never the agent.",
     Capability.DRAFT_NEW: "Addressed to one address. You press Send, never the agent.",
     Capability.DRAFT_EDIT: "Only its own drafts, and only until you open them.",
+    Capability.DRAFT_ATTACH: ("Only to its own drafts, and only until you open them. "
+                              "The confirm lists every file."),
     Capability.EXPORT: "The Taxes list as a file.",
     Capability.KNOWLEDGE_WRITE: "Can change your templates, references and guidance.",
 }

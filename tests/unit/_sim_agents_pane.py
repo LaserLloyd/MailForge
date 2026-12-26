@@ -84,7 +84,7 @@ async def test_tick_beyond_reading_warns_and_reading_does_not(tmp_path):
         for cap in ("read_list", "read_body", "search", "tag", "knowledge_read", "read_settings"):
             assert f"grid-bot-{cap}-warn" not in ids, cap
         for cap in ("change_state", "archive", "file", "mark_spam", "trash", "draft_reply", "draft_new",
-                    "draft_edit", "export", "knowledge_write", "read_attachments", "annotate"):
+                    "draft_edit", "draft_attach", "export", "knowledge_write", "read_attachments", "annotate"):
             assert f"grid-bot-{cap}-warn" in ids, cap
     store.close()
 
