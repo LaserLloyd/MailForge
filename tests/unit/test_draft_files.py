@@ -232,6 +232,27 @@ def test_rename_and_remove_rules(store):
     assert store.rename_draft_attachment(did, f.id, "x.pdf") is False
 
 
+@pytest.mark.parametrize("new, stored", [
+    ("Offer v1.2", "Offer v1.2.pdf"), ("Offer", "Offer.pdf"), ("Offer.PDF", "Offer.PDF"),
+    ("Offer.txt", "Offer.txt"), ("Offer.2026-12", "Offer.2026-12.pdf"),
+])
+def test_rename_keeps_the_extension(store, new, stored):
+    did = _draft(store)
+    f = store.add_draft_attachment(did, "report.pdf", b"x")
+    assert store.rename_draft_attachment(did, f.id, new)
+    assert store.list_draft_attachments(did)[0].name == stored
+
+
+def test_one_file_is_loaded_alone(store):
+    did, other = _draft(store), _draft(store)
+    a = store.add_draft_attachment(did, "a.txt", b"one")
+    store.add_draft_attachment(did, "b.txt", b"two")
+    meta, data = store.draft_attachment_content(did, a.id)
+    assert (meta, data) == (a, b"one")
+    assert store.draft_attachment_content(other, a.id) is None
+    assert store.draft_attachment_content(did, 999) is None
+
+
 def test_prune_keeps_drafts_and_recent_or_open_rows(store):
     old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
     recent = (datetime.now(timezone.utc) - timedelta(days=6)).isoformat()

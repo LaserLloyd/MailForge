@@ -8,6 +8,7 @@ opened, agent ownership) puts that rule in the one SQL statement that writes.
 from __future__ import annotations
 
 import hashlib
+import mimetypes
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -71,6 +72,16 @@ class DraftFilesStoreMixin:
             (int(draft_id),),
         ).fetchall()
         return [(_draft_file(r), bytes(r["content"])) for r in rows]
+
+    def draft_attachment_content(
+        self, draft_id: int, attachment_id: int
+    ) -> tuple[DraftFile, bytes] | None:
+        row = self.conn.execute(
+            "SELECT id,filename,size_bytes,sha256,added_by,allowed_at,content "
+            "FROM draft_attachments WHERE id=? AND draft_id=?",
+            (int(attachment_id), int(draft_id)),
+        ).fetchone()
+        return None if row is None else (_draft_file(row), bytes(row["content"]))
 
     # ----------------------------------------------------------------- writes
     def add_draft_attachment(
@@ -178,11 +189,12 @@ class DraftFilesStoreMixin:
         if row is None:
             return False
         clean = _df.clean_name(name)
-        _stem, dot, ext = clean.rpartition(".")
-        has_ext = bool(dot and _stem and ext)
-        old = str(row["filename"])
-        _old_stem, old_dot, old_ext = old.rpartition(".")
-        if not has_ext and old_dot and old_ext:
+        old_stem, dot, old_ext = str(row["filename"]).rpartition(".")
+        stem, new_dot, ext = clean.rpartition(".")
+        # "Offer v1.2" has no ending of its own: ".2" is not a kind of file.
+        keeps = bool(stem and new_dot) and (
+            ext.lower() == old_ext.lower() or mimetypes.guess_type(f"x.{ext}") != (None, None))
+        if old_stem and dot and old_ext and not keeps:
             clean = _df.clean_name(f"{clean}.{old_ext}")
         cur = self.conn.execute(
             "UPDATE draft_attachments SET filename=? WHERE id=? AND draft_id=? "

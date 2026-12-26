@@ -68,10 +68,8 @@ def render(
         did = draft_id()
         if did is None:
             return None
-        for found, data in store.draft_attachments_content(int(did)):
-            if found.id == meta.id and found.sha256 == meta.sha256:
-                return data
-        return None
+        got = store.draft_attachment_content(int(did), meta.id)
+        return got[1] if got is not None and got[0].sha256 == meta.sha256 else None
 
     def _download(meta: DraftFile) -> None:
         data = _content(meta)
