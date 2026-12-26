@@ -778,7 +778,8 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
 .mf-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; max-width: 100%;
   min-width: 0; padding: 2px 8px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface-2); }
-.mf-file--held { border-color: var(--warning-text); }
+.mf-file--held { border-color: var(--warning-text); padding: 8px 10px 0; row-gap: 0; }
+.mf-editor .mf-files { margin-top: 14px; }
 .mf-file__actions { display: flex; align-items: center; margin-left: auto; }
 .mf-file__name { cursor: pointer; max-width: min(240px, 60vw); overflow: hidden;
   white-space: nowrap; text-overflow: ellipsis; font-weight: 600; font-size: 13px; }

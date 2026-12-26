@@ -864,12 +864,13 @@ def render(
                 "font-size: 12.5px; color: var(--text-tertiary); align-self: center"
             )
             ui.space()
-            ui.button("Save draft", icon="save", on_click=_save).props(
-                "outline no-caps color=primary"
-            )
-            ui.button("Send…", icon="send", on_click=_confirm).props(
-                "unelevated no-caps color=primary data-testid=editor-send"
-            )
+            with ui.row().classes("no-wrap").style("gap: 8px"):  # they wrap as one
+                ui.button("Save draft", icon="save", on_click=_save).props(
+                    "outline no-caps color=primary"
+                )
+                ui.button("Send…", icon="send", on_click=_confirm).props(
+                    "unelevated no-caps color=primary data-testid=editor-send"
+                )
 
     @ui.refreshable
     def _saved_drafts() -> None:

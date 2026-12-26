@@ -1031,11 +1031,12 @@ def render(
         )).props(
             "outline no-caps color=negative data-testid=editor-discard"
         )
-        save_btn = ui.button("Save draft", icon="save", on_click=_save_changes).props(
-            "outline no-caps color=primary data-testid=editor-save"
-        )
-        approve_btn = ui.button(
-            "Send…", icon="send", on_click=_approve_and_send
-        ).props("unelevated no-caps color=primary data-testid=editor-send")
+        with ui.row().classes("no-wrap").style("gap: 8px"):  # they wrap as one
+            save_btn = ui.button("Save draft", icon="save", on_click=_save_changes).props(
+                "outline no-caps color=primary data-testid=editor-save"
+            )
+            approve_btn = ui.button(
+                "Send…", icon="send", on_click=_approve_and_send
+            ).props("unelevated no-caps color=primary data-testid=editor-send")
 
     _sync_buttons()
