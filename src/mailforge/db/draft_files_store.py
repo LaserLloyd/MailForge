@@ -14,9 +14,6 @@ from datetime import datetime, timedelta, timezone
 from ..mail import draft_files as _df
 from ..mail.draft_files import (
     KEEP_DAYS,
-    MAX_AGENT_STORED_BYTES,
-    MAX_FILES,
-    MAX_TOTAL_BYTES,
     DraftFile,
     DraftFileError,
 )
@@ -33,25 +30,8 @@ CREATE INDEX IF NOT EXISTS draft_attachments_draft ON draft_attachments(draft_id
 """
 
 _OPEN_STATES = "('DRAFT','PENDING','BLOCKED','DEFERRED_NO_LLM')"
-_DEFAULTS = {
-    "MAX_FILES": MAX_FILES,
-    "MAX_TOTAL_BYTES": MAX_TOTAL_BYTES,
-    "MAX_AGENT_STORED_BYTES": MAX_AGENT_STORED_BYTES,
-}
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _limit(name: str) -> int:
-    """Read a limit, honouring a monkeypatch on either module's constant."""
-    default = _DEFAULTS[name]
-    local = globals()[name]
-    if local != default:
-        return int(local)
-    remote = getattr(_df, name)
-    return int(remote) if remote != default else int(local)
 
 
 def _draft_file(row: sqlite3.Row) -> DraftFile:
@@ -105,9 +85,9 @@ class DraftFilesStoreMixin:
         size = len(blob)
         sha = hashlib.sha256(blob).hexdigest()
         now = _now()
-        max_files = _limit("MAX_FILES")
-        max_total = _limit("MAX_TOTAL_BYTES")
-        agent_total = _limit("MAX_AGENT_STORED_BYTES")
+        max_files = _df.MAX_FILES
+        max_total = _df.MAX_TOTAL_BYTES
+        agent_total = _df.MAX_AGENT_STORED_BYTES
         cur = self.conn.execute(
             "INSERT INTO draft_attachments(draft_id,filename,size_bytes,sha256,added_by,"
             "created_at,allowed_at,content) "
