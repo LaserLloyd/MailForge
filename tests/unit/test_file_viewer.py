@@ -80,7 +80,7 @@ def test_lib_serves_only_listed_files(client):
 
 
 def test_data_works_once_for_a_signed_in_owner(client, signed_in):
-    token = file_viewer.issue_token(b"the bytes")
+    token = file_viewer.issue_token(lambda: b"the bytes")
     signed_in["ok"] = False
     assert client.get(f"/file-viewer/data/{token}").status_code == 403
     signed_in["ok"] = True
@@ -97,20 +97,30 @@ def test_data_works_once_for_a_signed_in_owner(client, signed_in):
     assert client.get(f"/file-viewer/data/{token}").status_code == 404
 
 
+def test_a_token_holds_no_bytes_and_reads_them_when_fetched(client, signed_in):
+    reads: list = []
+    token = file_viewer.issue_token(lambda: reads.append(1) or b"late")
+    assert reads == [] and callable(file_viewer._tokens[token][1])
+    assert client.get(f"/file-viewer/data/{token}").content == b"late"
+    assert reads == [1] and file_viewer._tokens == {}
+    gone = file_viewer.issue_token(lambda: None)
+    assert client.get(f"/file-viewer/data/{gone}").status_code == 404
+
+
 def test_data_tokens_die_after_a_minute_and_are_few(client, signed_in, monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(file_viewer, "_clock", lambda: now[0])
-    token = file_viewer.issue_token(b"x")
+    token = file_viewer.issue_token(lambda: b"x")
     now[0] += 60
     assert client.get(f"/file-viewer/data/{token}").status_code == 404
-    first = file_viewer.issue_token(b"first")
+    first = file_viewer.issue_token(lambda: b"first")
     for _ in range(50):
-        file_viewer.issue_token(b"more")
+        file_viewer.issue_token(lambda: b"more")
     assert len(file_viewer._tokens) == 50 and first not in file_viewer._tokens
 
 
 def test_a_request_without_a_session_is_not_signed_in(client):
-    token = file_viewer.issue_token(b"x")
+    token = file_viewer.issue_token(lambda: b"x")
     assert client.get(f"/file-viewer/data/{token}").status_code == 403
 
 

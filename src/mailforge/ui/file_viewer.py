@@ -37,7 +37,8 @@ _LIB: dict[str, tuple[Path, str]] = {
     for p in sorted(VIEWER_DIR.rglob("*")) if p.is_file()
 }
 
-_tokens: dict[str, tuple[float, bytes]] = {}
+#: Never the bytes themselves: an address nobody fetches must not keep a file in memory.
+_tokens: dict[str, tuple[float, Callable[[], bytes | None]]] = {}
 _clock: Callable[[], float] = time.monotonic
 
 _FRAME = (
@@ -69,15 +70,15 @@ def sniff(data: bytes, name: str) -> str:
     return ""
 
 
-def issue_token(data: bytes) -> str:
-    """An address for these bytes that works once and for a minute."""
+def issue_token(load: Callable[[], bytes | None]) -> str:
+    """An address for what ``load`` returns that works once and for a minute."""
     now = _clock()
     for old in [t for t, (expires, _) in _tokens.items() if expires <= now]:
         del _tokens[old]
     while len(_tokens) >= _MAX_TOKENS:
         del _tokens[next(iter(_tokens))]
     token = secrets.token_urlsafe(32)
-    _tokens[token] = (now + _TOKEN_SECONDS, data)
+    _tokens[token] = (now + _TOKEN_SECONDS, load)
     return token
 
 
@@ -85,7 +86,7 @@ def _take(token: str) -> bytes | None:
     found = _tokens.pop(token, None)
     if found is None or found[0] <= _clock():
         return None
-    return found[1]
+    return found[1]()
 
 
 def _signed_in(request: Request) -> bool:
@@ -135,7 +136,7 @@ def _lib(path: str) -> Response:
     })
 
 
-def _data(request: Request, token: str) -> Response:
+async def _data(request: Request, token: str) -> Response:
     if not _signed_in(request):
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     data = _take(token)
@@ -243,6 +244,6 @@ def open_panel(
                          if data is not None else "This file is no longer there.")
     call = "window.mfViewer.focusClose()"
     if frame is not None:
-        url = f"/file-viewer/data/{issue_token(data)}"
+        url = f"/file-viewer/data/{issue_token(load)}"
         call += f";window.mfViewer.show({json.dumps(frame.id)}, {json.dumps(url)}, {json.dumps(kind)})"
     run_with_script("panel.js", "mfViewer", call)
