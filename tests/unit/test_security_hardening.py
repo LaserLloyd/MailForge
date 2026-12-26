@@ -199,3 +199,20 @@ def test_l1_screening_reason_is_sanitized_and_llm_words_are_fixed():
     assert llm and "bulk sales pitch" not in llm
     row["screening_reason"] = "another model reason"
     assert bridge_cli._message_json(row, full=True)["screening_reason"] == llm
+
+
+def test_l9_local_model_http_refused_on_the_open_internet():
+    import pytest
+
+    from mailforge.ai.none import NoneBackend
+    from mailforge.ai.registry import _plain_url, resolve
+    from mailforge.config import AiSettings, Settings
+
+    assert _plain_url("https://api.example.com/v1") == "https://api.example.com/v1"
+    assert _plain_url("http://127.0.0.1:1234/v1") == "http://127.0.0.1:1234/v1"
+    assert _plain_url("http://192.0.2.10:1234/v1") == "http://192.0.2.10:1234/v1"
+    with pytest.raises(ValueError):
+        _plain_url("http://api.example.com/v1")
+    chain = resolve(Settings(ai=AiSettings(
+        backend="local", local={"base_url": "http://api.example.com/v1"})))
+    assert isinstance(chain.primary, NoneBackend) and "api.example.com" in chain.problem
