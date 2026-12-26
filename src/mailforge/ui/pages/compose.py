@@ -16,7 +16,7 @@ from ...mail.markdown import markdown_to_safe_html
 from ...response_templates import expand_template
 from ...security.inbound_screening import ai_may_read
 from ...signatures import append_signature, signature_for, swap_signature
-from .. import presend, theme
+from .. import draft_files, presend, theme
 from ..confirm import ask_first
 from ..markdown import safe_markdown
 
@@ -548,8 +548,10 @@ def render(
 
         if passed_on is not None and _value(passed_on, "has_attachments", 0):
             names = [str(a["filename"] or "") for a in store.list_attachments(int(_value(passed_on, "id")))]  # type: ignore[attr-defined]
-            ui.label("Only the text is forwarded. MailForge cannot send attachments: "
-                     + ", ".join(n for n in names if n)[:300]).style(
+            ui.label("Only the text is forwarded. These files stay behind: "
+                     + ", ".join(n for n in names if n)[:300]
+                     + ". Download them from the mail and add them below if they should go along."
+                     ).style(
                 "font-size: 12.5px; color: var(--warning-text); overflow-wrap: anywhere").props(
                 "data-testid=forward-note")
         to_in = ui.input(
@@ -666,6 +668,30 @@ def render(
                         )
 
                 _preview()
+
+        def _ensure_draft() -> int:
+            """A file needs a draft to live on; an empty one is fine."""
+            if state["id"] is None:
+                frm, to_addr, subject_v, body_v = _values()
+                state["id"] = int(
+                    store.create_manual_draft(  # type: ignore[attr-defined]
+                        frm, to_addr, subject_v, body_v,
+                        site_id=_site_for_sender(settings, frm), about=state["about"],
+                    )
+                )
+                _saved_drafts.refresh()
+            return state["id"]
+
+        def _may_change_files() -> bool:
+            if state["id"] is None:
+                return True
+            row = store.get_draft(state["id"])  # type: ignore[attr-defined]
+            return row is not None and str(row["state"] or "").upper() == "DRAFT"
+
+        refresh_files = draft_files.render(
+            store, draft_id=lambda: state["id"], ensure_draft=_ensure_draft,
+            editable=_may_change_files,
+        )
         warn = ui.label("").style("font-size: 12.5px; color: var(--warning-text)")
 
         def _values() -> tuple[str, str, str, str]:
@@ -801,6 +827,7 @@ def render(
                 to_in.value = subj_in.value = body_in.value = ""
                 if author_lbl is not None:
                     author_lbl.set_visibility(False)
+                refresh_files()
                 _saved_drafts.refresh()
                 _sent_history.refresh()
 
@@ -860,6 +887,7 @@ def render(
                     store.delete_manual_draft(did)  # type: ignore[attr-defined]
                     if state["id"] == did:
                         state["id"] = None
+                        refresh_files()
                     _saved_drafts.refresh()
                     ui.notify("Saved draft deleted.", type="positive")
                 except Exception as e:  # noqa: BLE001

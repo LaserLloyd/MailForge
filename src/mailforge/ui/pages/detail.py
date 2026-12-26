@@ -44,7 +44,7 @@ from ...signatures import append_signature, signature_for, swap_signature
 from .. import links as links_ui
 from .. import markdown as markdown_ui
 from ..interrupt import ApprovalRecord
-from .. import presend
+from .. import draft_files, presend
 from ..confirm import ask_first
 from . import assistant
 
@@ -731,6 +731,13 @@ def render(
                     _draft_preview()
             _bubble_meta("Edit freely. Every edit is checked again before it can go out.")
             guard_box = ui.column().classes("w-full")
+            refresh_files = draft_files.render(
+                store,
+                draft_id=lambda: int(draft["id"]),
+                ensure_draft=lambda: int(draft["id"]),
+                editable=lambda: state["draft_state"] in EDITABLE,
+            )
+            files_state = {"shown": state["draft_state"]}
         if not fired:
             _checks_panel()
 
@@ -780,6 +787,9 @@ def render(
         approve_btn.set_enabled(_sendable() and body_ok and source_ok)
         save_btn.set_enabled(_editable())
         reject_btn.set_enabled(state["draft_state"] not in {"SENT", "REJECTED", "APPROVED"})
+        if files_state["shown"] != state["draft_state"]:  # not on every keystroke
+            files_state["shown"] = state["draft_state"]
+            refresh_files()
 
     def _guard_current() -> Any | None:
         body = str(state["body"] or "").strip()
@@ -967,6 +977,8 @@ def render(
             sent_text="Approved and sent.",
             failed_prefix="Not sent. The draft is back in Pending so you can retry",
         )
+        if result.sent:
+            presend.safe_ui(client, refresh_files)  # a sent draft takes no more files
         if result.sent and not presend.stay_on_page(result):
             # Let the "sent" toast be read; a navigate right away wipes it.
             presend.safe_ui(

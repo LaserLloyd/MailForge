@@ -5,7 +5,10 @@ from __future__ import annotations
 import email
 import email.policy
 import json
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from pydantic import SecretStr
@@ -565,3 +568,14 @@ def test_outbox_detail_shows_sent_file_names_and_sizes(store):
     assert "Files" in text
     assert "見積書.pdf (2.0 KB)" in text
     assert "note.txt (12 B)" in text
+
+
+def test_simulated_file_page_tests_pass_in_their_own_process(tmp_path):
+    here = Path(__file__).resolve().parent / "_sim_draft_files.py"
+    out = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp",
+         str(tmp_path / "sim"), str(here)],
+        capture_output=True, text=True, timeout=300, cwd=str(here.parent),
+    )
+    assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-1000:]
+    assert " passed" in out.stdout and "failed" not in out.stdout
