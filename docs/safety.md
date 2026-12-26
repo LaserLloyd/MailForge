@@ -40,7 +40,8 @@ bypassed, the worst case stays bounded — the only thing the model can do is
   exactly those bytes go out, or nothing does. A file an agent added is held until you
   allow it, and no agent can allow one.
 - **A preview treats every file as hostile.** It is drawn in a sandboxed frame without
-  an origin of its own (PDF with pdf.js), and no script from a file runs.
+  an origin of its own (PDF with pdf.js), and no script from a file runs. A page may
+  frame only MailForge's own pages, so nothing shown in a frame can take it elsewhere.
 - **You confirm what cannot be undone.** Sending, deleting for good, releasing mail
   from quarantine, teaching the spam filter, discarding a reply draft and deleting a
   saved draft or template ask first. The inbox's one-tap actions do not, because

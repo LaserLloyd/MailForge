@@ -12,7 +12,8 @@
 - **Files on a draft are not scanned** by the checks. Look at them before you send.
 - Files of a sent or discarded draft are kept 7 days, then removed.
 - **Previews** are for PDF, PNG, JPEG, GIF, WebP and plain text. Other files can be
-  downloaded.
+  downloaded. A picture over 50 megapixels is not previewed, and a long PDF is drawn a
+  few pages at a time, the ones in view.
 - **Mail answered in another program is noticed only when that program marks it
   answered on the server** (most do), in the watched folder.
 - **Agents cannot send.** The bridge has no send action; every email is sent by

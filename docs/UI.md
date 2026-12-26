@@ -22,7 +22,8 @@ Both editors have a Files block (`draft_files.py`): Add files or drop them on it
 download, rename or remove each one. A file an agent added is marked "not yet allowed" and offers
 Preview, Allow and Remove. A click on a name opens the preview panel (`file_viewer.py`) beside the
 page, full screen when narrow: the file is drawn in a sandboxed frame, and a kind it cannot show
-is offered as a download.
+is offered as a download. While files upload, the block says "Uploading…" and Send… refuses; after
+10 minutes without an answer from the browser it stops waiting.
 
 Try it: `python scripts/scratch-instance.py` starts a throwaway copy with made-up mail. Test it:
 `uv run pytest -q tests/unit/test_settings_standard.py tests/unit/test_ui_features.py`.
