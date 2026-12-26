@@ -139,3 +139,41 @@ def test_m4_assistant_history_renders_no_links():
                         for e in c.elements.values() if isinstance(e, ui.html))
         assert "evil.example" in html
         assert "<a" not in html.lower()
+
+
+ROOT = __import__("pathlib").Path(__file__).resolve().parents[2]
+
+
+def test_m6_lock_has_no_orjson_and_serve_disables_it():
+    import os
+    import subprocess
+    import sys
+    import tomllib
+
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    assert "orjson" not in {p["name"] for p in lock["package"]}
+    code = (
+        "import mailforge.cli as c, sys; c.disable_orjson(); "
+        "import nicegui.json as j; from nicegui.json import builtin_wrapper as b; "
+        "assert j.dumps is b.dumps and j.loads is b.loads; "
+        "assert sys.modules.get('orjson') is None"
+    )
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True,
+                         text=True, timeout=120)
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_m7_certifi_and_lxml_html_clean_floors_are_locked():
+    import tomllib
+
+    doc = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    deps = doc["project"]["dependencies"]
+    assert "certifi>=2026.10.19" in deps
+    assert "lxml_html_clean>=0.4.7" in deps
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    versions = {p["name"]: p["version"] for p in lock["package"]}
+    def as_tuple(v):
+        return tuple(int(x) for x in v.split("."))
+    assert as_tuple(versions["certifi"]) >= as_tuple("2026.10.19")
+    assert as_tuple(versions["lxml-html-clean"]) >= as_tuple("0.4.7")
