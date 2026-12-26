@@ -150,7 +150,11 @@ def _message_json(row: Any, *, full: bool = False) -> dict[str, Any]:
         "archived": _row_flag(row, "archived"),
         "trashed": _row_flag(row, "trashed"),
         "screening_status": _row_screening_status(row),
-        "screening_reason": row["screening_reason"] or "",
+        "screening_reason": (
+            "Screened by the model."
+            if _row_text(row, "screening_source").upper() == "LLM"
+            else untrusted_metadata(_row_text(row, "screening_reason"), 300)
+        ),
     }
     if full:
         # Parsed authentication facts (SPF/DKIM/DMARC; FACT_KEYS only), not
