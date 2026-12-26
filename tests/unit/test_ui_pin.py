@@ -378,3 +378,15 @@ def test_a_flood_of_refused_posts_writes_a_bounded_audit_trail(client):
         "SELECT COUNT(*) FROM audit_log WHERE event IN ('signin_failed','signin_locked')"
     ).fetchone()[0]
     assert n <= 6
+
+
+def test_l7_signout_without_a_valid_cookie_writes_no_audit_row(client):
+    c, store = client
+    pin_auth.set_secret("482913")
+    before = store.conn.execute(
+        "SELECT COUNT(*) FROM audit_log WHERE event='signout'").fetchone()[0]
+    for _ in range(5):
+        assert c.post("/signout").status_code == 204
+    after = store.conn.execute(
+        "SELECT COUNT(*) FROM audit_log WHERE event='signout'").fetchone()[0]
+    assert after == before

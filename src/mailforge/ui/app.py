@@ -925,7 +925,10 @@ def _register_signin() -> None:
         return _page(request, "That PIN or password isn't right. Please try again.", 401, nxt)
 
     def _signout(request: Request) -> Response:
-        _audit("signout", {"ip": _request_ip(request)})
+        if _STORAGE_SECRET and pin_auth.cookie_valid(
+            _STORAGE_SECRET, request.cookies.get(pin_auth.COOKIE_NAME)
+        ):
+            _audit("signout", {"ip": _request_ip(request)})
         resp = Response(status_code=204)
         resp.delete_cookie(pin_auth.COOKIE_NAME, path="/")
         resp.headers["Cache-Control"] = "no-store"
