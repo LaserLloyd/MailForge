@@ -91,6 +91,8 @@ async function showPdf(bytes) {
         const viewport = page.getViewport({ scale });
         const width = Math.max(1, Math.floor(viewport.width));
         const height = Math.max(1, Math.floor(viewport.height));
+        // a broken page size (NaN) would switch the budget off for good
+        if (!Number.isFinite(width * height)) throw new Error('page size');
         if (used + width * height > MAX_ALL_PIXELS) {
           waiting.add(holder);
           continue;

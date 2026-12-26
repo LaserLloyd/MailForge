@@ -159,9 +159,12 @@ def _check_built(raw: bytes, attachments) -> None:
         (part.get_filename(), hashlib.sha256(part.get_payload(decode=True) or b"").hexdigest())
         for part in parsed.walk() if part.get_content_disposition() == "attachment"
     ]
-    if got != [(f.name, hashlib.sha256(f.content).hexdigest()) for f in attachments]:
+    want = [(f.name, hashlib.sha256(f.content).hexdigest()) for f in attachments]
+    if got != want:
+        bad = next((w[0] for w, g in zip(want, got) if w != g), "a file")
         raise RuntimeError(
-            "Send blocked: a file's name or content would not arrive as shown. Nothing was sent."
+            f"Send blocked: the name or content of {bad} would not arrive as shown. "
+            "Rename the file with plain letters and send again. Nothing was sent."
         )
 
 

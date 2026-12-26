@@ -211,7 +211,7 @@ def test_an_opaque_origin_may_only_read_the_library(monkeypatch, kind, method, p
 def test_the_pdfjs_checksum_list_matches_its_files_and_leaves_itself_out():
     folder = UI_DIR / "static" / "viewer" / "pdfjs"
     listed = dict(line.split(maxsplit=1)[::-1] for line in
-                  (folder / "SHA256SUMS").read_text().splitlines())
+                  (folder / "SHA256SUMS").read_text(encoding="utf-8").splitlines())
     assert "SHA256SUMS" not in listed
     for name, digest in listed.items():
         assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest, name
@@ -256,7 +256,13 @@ def test_picture_sizes_are_read_from_the_header(tmp_path):
     (tmp_path / "run.mjs").write_text(
         "import { imageSize } from './imagesize.mjs';\n"
         f"const cases = {json.dumps([_picture(c) for c, _ in cases])};\n"
-        "console.log(JSON.stringify(cases.map((c) => imageSize(new Uint8Array(c)))));\n")
+        "console.log(JSON.stringify(cases.map((c) => imageSize(new Uint8Array(c)))));\n", encoding="utf-8")
     out = subprocess.run(["node", str(tmp_path / "run.mjs")], capture_output=True, text=True,
                          timeout=60, check=True)
     assert json.loads(out.stdout) == [want for _, want in cases]
+
+
+def test_a_page_with_a_broken_size_is_refused_before_the_pixel_budget():
+    script = (UI_DIR / "static" / "viewer" / "viewer.js").read_text(encoding="utf-8")
+    check = script.index("Number.isFinite(width * height)")
+    assert check < script.index("used + width * height > MAX_ALL_PIXELS") < script.index("used += width * height")

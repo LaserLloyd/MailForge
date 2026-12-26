@@ -280,6 +280,9 @@ def render(
                 max_files=_df.MAX_FILES, on_multi_upload=_added,
             ).classes("mf-files__uploader")
             uploader["element"] = upload
+            # The form field is named after the file by default, and of two files with one
+            # name in a batch only the last would arrive.
+            upload._props[":field-name"] = "(f) => 'file-' + Math.random().toString(36).slice(2)"
             queue = f"getElement({upload.id}).$refs.qRef"
             upload.on("added", _started, args=[])
             # Reset only here, in the browser, once nothing is in flight: a reset

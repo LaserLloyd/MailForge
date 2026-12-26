@@ -633,3 +633,12 @@ def test_simulated_file_page_tests_pass_in_their_own_process(tmp_path):
     )
     assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-1000:]
     assert " passed" in out.stdout and "failed" not in out.stdout
+
+
+def test_a_name_that_would_not_arrive_is_refused_and_named():
+    from mailforge.mail import smtp_sender
+
+    msg = smtp_sender._build_message("me@example.test", "you@example.test", "s", "b", None, None,
+                                     attachments=[OutFile("<report>", "", b"x")])
+    with pytest.raises(RuntimeError, match="<report>.*Nothing was sent"):
+        smtp_sender._check_built(msg.as_bytes(), [OutFile("<report>", "", b"x")])
