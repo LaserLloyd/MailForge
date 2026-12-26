@@ -763,6 +763,9 @@ def render(
                 ui.notify(f"Save draft failed: {e}", type="negative")
 
         async def _confirm() -> None:
+            if refresh_files.busy():
+                ui.notify(draft_files.UPLOADING, type="warning")
+                return
             held = presend.held_files(store, state["id"])
             if held:
                 who = ", ".join(dict.fromkeys(
@@ -846,6 +849,7 @@ def render(
                 store=store,
                 flight_key=f"draft:{state['id']}" if state["id"] is not None else None,
                 ticks=ticks,
+                hold=lambda: draft_files.UPLOADING if refresh_files.busy() else "",
             )
             if result is None:
                 return

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import time
 from typing import Any, Callable
 
 from nicegui import ui
@@ -20,6 +22,27 @@ from . import file_viewer, presend
 log = logging.getLogger(__name__)
 
 _WARNED = "This draft can no longer be changed."
+UPLOADING = "A file is still uploading."
+#: After this long an upload that never reported back no longer holds up Send.
+BUSY_SECONDS = 600
+_clock: Callable[[], float] = time.monotonic
+#: Browsers write ", CR and LF in a multipart file name as %22, %0D and %0A. A name
+#: that really holds "%22" arrives the same way and cannot be told apart from it.
+_ESCAPED = re.compile(r"%(22|0[Dd]|0[Aa])")
+
+
+def _browser_name(name: str) -> str:
+    return _ESCAPED.sub(lambda m: chr(int(m.group(1), 16)), str(name))
+
+
+def _rejection(name: str, why: str) -> str:
+    reason = {
+        "max-file-size": f"a file may be at most {_limit_label()}",
+        "max-total-size": f"files on one draft may be {_limit_label()} together",
+        "max-files": f"a draft can carry at most {_df.MAX_FILES} files",
+        "duplicate": "it is already being uploaded",
+    }.get(why)
+    return f"{_df.clean_name(name)} was not added" + (f": {reason}." if reason else ".")
 
 
 def _limit_label() -> str:
@@ -56,8 +79,14 @@ def render(
     ensure_draft: Callable[[], int],
     editable: Callable[[], bool],
 ) -> Callable[[], None]:
-    """Draw the block where it is called; returns the function that redraws it."""
+    """Draw the block where it is called; returns the function that redraws it.
+    Its ``busy()`` says whether a file is still on its way."""
+    # storing: batches the server is saving; until: the browser is sending
+    flying: dict[str, float] = {"storing": 0, "until": 0.0}
     block = ui.column().classes("w-full mf-files").style("gap: 6px")
+
+    def busy() -> bool:
+        return flying["storing"] > 0 or _clock() < flying["until"]
 
     def _files() -> list[DraftFile]:
         did = draft_id()
@@ -173,9 +202,14 @@ def render(
         with ui.element("div").classes("mf-files__chips"):
             for meta in files:
                 _chip(meta, may_change)
+            if busy():
+                with ui.element("div").classes("mf-file").mark("file-uploading"):
+                    ui.spinner(size="16px")
+                    ui.label("Uploading…").classes("mf-file__meta")
 
     async def _added(event: Any) -> None:
         client = ui.context.client
+        flying["storing"] += 1  # before the first await
         try:
             if not editable():
                 ui.notify(_WARNED, type="warning")
@@ -187,32 +221,48 @@ def render(
                 ui.notify("The draft could not be saved, so no file was added.", type="negative")
                 return
             for upload_file in event.files:
+                name = _browser_name(upload_file.name)
                 try:
                     if upload_file.size() > _df.MAX_TOTAL_BYTES:
                         raise DraftFileError(f"Files on one draft may be {_limit_label()} together.")
                     content = await upload_file.read()
-                    store.add_draft_attachment(int(did), upload_file.name, content)
+                    store.add_draft_attachment(int(did), name, content)
                 except DraftFileError as e:
                     presend.safe_notify(
-                        client, f"{_df.clean_name(upload_file.name)}: {e}", type="warning")
+                        client, f"{_df.clean_name(name)}: {e}", type="warning")
                 except Exception as e:  # noqa: BLE001
                     log.warning("could not add a file: %s", type(e).__name__)
                     presend.safe_notify(
-                        client, f"{_df.clean_name(upload_file.name)} could not be added.",
+                        client, f"{_df.clean_name(name)} could not be added.",
                         type="negative")
         finally:
-            presend.safe_ui(client, _after_upload)
+            flying["storing"] -= 1
+            presend.safe_ui(client, refresh)
 
-    def _rejected() -> None:
-        ui.notify(f"Some files were not added: at most {_df.MAX_FILES} files, "
-                  f"{_limit_label()} together.", type="warning")
+    def _started() -> None:
+        flying["until"] = _clock() + BUSY_SECONDS
+        watch.activate()
+        _list.refresh()
+
+    def _finished() -> None:
+        flying["until"] = 0.0
+        _list.refresh()
+
+    def _watch() -> None:
+        if not busy():  # also the end of the time limit
+            watch.deactivate()
+            _list.refresh()
+
+    def _failed(event: Any) -> None:
+        names = ", ".join(_df.clean_name(str(n)) for n in event.args or [])
+        ui.notify(f"Upload failed: {names}. Check the list of files before you send.",
+                  type="negative")
+
+    def _rejected(event: Any) -> None:
+        for name, why in event.args or []:
+            ui.notify(_rejection(str(name), str(why)), type="warning")
 
     uploader: dict[str, Any] = {"element": None}
-
-    def _after_upload() -> None:
-        if uploader["element"] is not None:
-            uploader["element"].reset()
-        refresh()
 
     def _sync_uploader() -> None:
         wanted = editable()
@@ -220,6 +270,7 @@ def render(
             return
         if not wanted:
             uploader["element"] = None
+            flying["until"] = 0.0
             adder.clear()
             return
         with adder:
@@ -227,12 +278,26 @@ def render(
                 label="Add files", multiple=True, auto_upload=True,
                 max_file_size=_df.MAX_TOTAL_BYTES, max_total_size=_df.MAX_TOTAL_BYTES,
                 max_files=_df.MAX_FILES, on_multi_upload=_added,
-                on_rejected=lambda _e: _rejected(),
             ).classes("mf-files__uploader")
             uploader["element"] = upload
+            queue = f"getElement({upload.id}).$refs.qRef"
+            upload.on("added", _started, args=[])
+            # Reset only here, in the browser, once nothing is in flight: a reset
+            # aborts every upload that is still running.
+            upload.on("finish", _finished, js_handler=(
+                f"() => {{ const q = {queue}; if (!q.isUploading) q.reset(); emit(); }}"))
+            upload.on("failed", _failed,
+                      js_handler="(info) => emit(info.files.map((f) => f.name))")
+            upload.on("rejected", _rejected, js_handler=(
+                "(list) => emit(list.map((r) => [r.file.name, r.failedPropValidation]))"))
             with ui.row().classes("items-center").style("gap: 8px"):
+                # Quasar's own picker is gone while it uploads, so a second batch
+                # picked then goes through a passing input.
                 ui.button("Add files", icon="attach_file").props("outline no-caps color=primary").on(
-                    "click", js_handler=f"() => getElement({upload.id}).$refs.qRef.pickFiles()")
+                    "click", js_handler=(
+                        f"() => {{ const q = {queue}; if (!q.isUploading) return q.pickFiles();"
+                        " const i = document.createElement('input'); i.type = 'file';"
+                        " i.multiple = true; i.onchange = () => q.addFiles(i.files); i.click(); }"))
                 ui.label("or drop them here").classes("mf-file__meta")
         file_viewer.run_with_script(
             "drop.js", "mfDrop", f"window.mfDrop.attach({json.dumps(block.id)}, "
@@ -243,8 +308,10 @@ def render(
         _sync_uploader()
 
     with block:
+        watch = ui.timer(1.0, _watch, active=False)
         _list()
         adder = ui.column().classes("w-full").style("gap: 0")
         dialogs = ui.element("div")
+    refresh.busy = busy  # type: ignore[attr-defined]
     _sync_uploader()
     return refresh

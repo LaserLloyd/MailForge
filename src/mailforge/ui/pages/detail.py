@@ -883,6 +883,9 @@ def render(
         return people
 
     async def _approve_and_send() -> None:
+        if refresh_files.busy():
+            ui.notify(draft_files.UPLOADING, type="warning")
+            return
         held = presend.held_files(store, draft["id"])
         if held:
             who = ", ".join(dict.fromkeys(
@@ -968,6 +971,7 @@ def render(
             store=store,
             flight_key=f"draft:{int(draft['id'])}",
             ticks=ticks,
+            hold=lambda: draft_files.UPLOADING if refresh_files.busy() else "",
         )
         if result is None:
             return

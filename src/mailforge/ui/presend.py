@@ -949,12 +949,16 @@ async def confirm(
     info: ConfirmInfo | None = None,
     body_now: Callable[[], str] | None = None,
     ticks: dict[str, bool] | None = None,
+    hold: Callable[[], str] | None = None,
 ) -> SendResult | None:
     """Show the checks, let the owner decide, and send. ``None`` = not sent
     (cancelled, or the checks changed and the owner must look again).
 
     ``flight_key`` (e.g. ``draft:12``) is a single-flight guard on top of the
     per-page one: while a send holds it, no other dialog may transmit.
+
+    ``hold`` names what is still going on (an upload); while it does, "Send now"
+    sends nothing.
 
     ``collect`` is called off the event loop and must not touch the UI.
     ``transmit(overridden)`` is the only code whose failure means "not sent".
@@ -968,7 +972,7 @@ async def confirm(
             client, title=title, facts=facts, collect=collect, transmit=transmit,
             persist=persist, on_failed=on_failed, store=store,
             flight_keys=[f"page:{page_id}"] + ([flight_key] if flight_key else []),
-            info=info, body_now=body_now, ticks=ticks,
+            info=info, body_now=body_now, ticks=ticks, hold=hold,
         )
     finally:
         end_dialog(page_id)
@@ -988,6 +992,7 @@ async def _confirm_dialog(
     info: ConfirmInfo | None = None,
     body_now: Callable[[], str] | None = None,
     ticks: dict[str, bool] | None = None,
+    hold: Callable[[], str] | None = None,
 ) -> SendResult | None:
     loop = asyncio.get_running_loop()
     done: asyncio.Future = loop.create_future()
@@ -1205,6 +1210,10 @@ async def _confirm_dialog(
         if hard_failures(fresh) or (soft and not ack.value):
             return
         if info is not None and info.needs_read_tick and not read_tick.value:
+            return
+        why = hold() if hold is not None else ""
+        if why:
+            st.update(notice=f"{why} Nothing was sent.")
             return
         if not claim_flight(flight_keys):
             st.update(notice="This is already being sent. Nothing was sent twice.")

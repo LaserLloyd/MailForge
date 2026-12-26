@@ -6,10 +6,11 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from nicegui import ui
+from nicegui import events, ui
 from nicegui.testing import user_simulation
 
 from mailforge.config import IMAPAccount, Settings, SMTPAccount
+from mailforge.ui import draft_files
 from mailforge.ui.pages import compose, detail
 from mailforge.ui.pages import mail as mail_page
 
@@ -272,5 +273,141 @@ async def test_a_received_attachment_opens_the_panel_unless_held(tmp_path):
         assert _marked(user, "file-open") == []
         user.find("received.txt").click()
         await asyncio.sleep(0.2)
+        assert _panels(user) == []
+    store.close()
+
+
+def _fire(element, kind, args=None):
+    """What the browser's uploader would report."""
+    found = [h for h in element._event_listeners.values() if h.type == kind]
+    assert found, f"nothing listens for {kind}"
+    for listener in found:
+        with element:
+            events.handle_event(listener.handler, events.GenericEventArguments(
+                sender=element, client=element.client, args=args))
+
+
+def _draft_with(store, *names):
+    did = store.create_manual_draft("me@example.com", "bob@example.test", "s", "b", site_id="main")
+    for name in names:
+        store.add_draft_attachment(did, name, b"body of " + name.encode())
+    return did
+
+
+async def test_names_the_browser_escaped_come_back(tmp_path):
+    store, _ = build_store(tmp_path / "n.db", MAILS + EN_JA)
+    async with user_simulation(_compose_root(store)) as user:
+        await user.open("/")
+        await _upload(user, "Plan %22final%22.pdf", "a%0db%0Ac.txt", "half%2541 %3f.txt")
+        assert _names(store, _manual_ids(store)[0]) == [
+            'Plan "final".pdf', "a b c.txt", "half%2541 %3f.txt"]
+    store.close()
+
+
+async def test_send_waits_for_an_upload_and_never_stays_blocked(tmp_path, monkeypatch):
+    store, _ = build_store(tmp_path / "u.db", MAILS + EN_JA)
+    did = _draft_with(store, "offer.pdf")
+    now = [100.0]
+    monkeypatch.setattr(draft_files, "_clock", lambda: now[0])
+    resets: list = []
+    monkeypatch.setattr(ui.upload, "reset", lambda self: resets.append(1))
+    async with user_simulation(_compose_root(store, draft_id=did)) as user:
+        await user.open("/")
+        upload = _of(user, ui.upload)[0]
+        for ending in ("finish", "time"):
+            _fire(upload, "added")
+            await user.should_see("Uploading…")
+            user.find(kind=ui.button, content="Send…").click()
+            await asyncio.sleep(0.3)
+            await user.should_not_see("Send now")
+            assert "A file is still uploading." in user.notify.messages
+            if ending == "finish":
+                _fire(upload, "finish")
+            else:  # the connection was lost: nothing ever reports back
+                now[0] += draft_files.BUSY_SECONDS + 1
+                for timer in _of(user, ui.timer):
+                    timer.callback()
+            assert await _until(lambda: not _marked(user, "file-uploading"))
+        await _upload(user, "late.txt")
+        assert resets == []  # a reset from the server would abort the uploads still running
+        js = [h.js_handler for h in upload._event_listeners.values() if h.type == "finish"]
+        assert "isUploading" in js[0] and "reset()" in js[0]
+        user.find(kind=ui.button, content="Send…").click()
+        await user.should_see("Send now")
+    store.close()
+
+
+@pytest.mark.parametrize("kind", ["new", "reply"])
+async def test_confirming_during_an_upload_sends_nothing(tmp_path, monkeypatch, kind):
+    store, ids = build_store(tmp_path / "v.db", MAILS + EN_JA)
+    sent: list = []
+    monkeypatch.setattr(compose, "_do_send", lambda *a, **k: sent.append(1) or 1)
+    monkeypatch.setattr(detail, "_do_send", lambda *a, **k: sent.append(1) or 1)
+    if kind == "new":
+        root = _compose_root(store, draft_id=_draft_with(store, "offer.pdf"))
+    else:
+        mid = ids["ask_en"]
+        store.add_draft_attachment(_with_draft(store, mid, "DRAFT"), "offer.pdf", b"%PDF-")
+
+        def root():
+            mail_page.render_detail(store, Settings(imap_accounts=[]), mid, None, open_draft=True)
+
+    async with user_simulation(root) as user:
+        await user.open("/")
+        user.find(kind=ui.button, content="Send…").click()
+        await user.should_see("Send now")
+        _fire(_of(user, ui.upload)[0], "added")
+        for box in _of(user, ui.checkbox):
+            if "read these warnings" in box.text:
+                box.value = True
+        await asyncio.sleep(0.2)
+        user.find(kind=ui.button, content="Send now").click()
+        await user.should_see("A file is still uploading. Nothing was sent.")
+        assert sent == []
+    store.close()
+
+
+async def test_a_failed_or_rejected_upload_says_which_file_and_why(tmp_path):
+    store, _ = build_store(tmp_path / "w.db", MAILS + EN_JA)
+    async with user_simulation(_compose_root(store)) as user:
+        await user.open("/")
+        upload = _of(user, ui.upload)[0]
+        _fire(upload, "failed", ["a.pdf", "b.png"])
+        assert "Upload failed: a.pdf, b.png. Check the list of files before you send." in (
+            user.notify.messages)
+        _fire(upload, "rejected", [["big.bin", "max-file-size"], ["k.txt", "max-files"],
+                                   ["t.txt", "max-total-size"], ["d.txt", "duplicate"]])
+        said = user.notify.messages
+        assert "big.bin was not added: a file may be at most 18 MB." in said
+        assert "k.txt was not added: a draft can carry at most 10 files." in said
+        assert "t.txt was not added: files on one draft may be 18 MB together." in said
+        assert "d.txt was not added: it is already being uploaded." in said
+    store.close()
+
+
+async def test_the_panel_allows_removes_and_downloads(tmp_path):
+    store, _ = build_store(tmp_path / "p.db", MAILS + EN_JA)
+    did = _draft_with(store, "keep.txt", "drop.txt")
+    store.conn.execute(
+        "UPDATE draft_attachments SET added_by='agent:mailreader', allowed_at=NULL")
+    store.conn.commit()
+    async def _open(user, index):
+        chip = _marked(user, "file-preview")[index]
+        _fire(chip, "click")
+        assert await _until(lambda: len(_panels(user)) == 1)
+
+    async with user_simulation(_compose_root(store, draft_id=did)) as user:
+        await user.open("/")
+        await _open(user, 0)
+        user.find(marker="panel-download").click()
+        assert await _until(lambda: len(user.download.http_responses) == 1)
+        assert user.download.http_responses[0].content == b"body of keep.txt"
+        user.find(marker="panel-allow").click()
+        assert await _until(lambda: store.list_draft_attachments(did)[0].allowed)
+        assert not store.list_draft_attachments(did)[1].allowed and _panels(user) == []
+        assert await _until(lambda: len(_marked(user, "file-preview")) == 1)
+        await _open(user, 0)
+        user.find(marker="panel-remove").click()
+        assert await _until(lambda: _names(store, did) == ["keep.txt"])
         assert _panels(user) == []
     store.close()
