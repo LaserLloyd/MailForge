@@ -216,3 +216,26 @@ def test_l9_local_model_http_refused_on_the_open_internet():
     chain = resolve(Settings(ai=AiSettings(
         backend="local", local={"base_url": "http://api.example.com/v1"})))
     assert isinstance(chain.primary, NoneBackend) and "api.example.com" in chain.problem
+
+
+def test_r1_compose_preview_shows_no_links(tmp_path, monkeypatch):
+    from mailforge.config import IMAPAccount, Settings, SMTPAccount
+    from mailforge.db.store import open_store
+    from mailforge.ui.pages import compose
+
+    store = open_store(tmp_path / "c.db")
+    settings = Settings(
+        imap_accounts=[IMAPAccount(name="main", host="imap.example.test",
+                                   username="me@example.test", site_id="main")],
+        smtp=SMTPAccount(host="smtp.example.test", username="me@example.test"),
+    )
+    monkeypatch.setattr(store, "get_manual_draft", lambda _id: {
+        "id": 5, "from_addr": "me@example.test", "recipient": "you@example.test",
+        "subject": "S", "body": "[Open the invoice](https://evil.example/pay)", "human_edited": 1})
+    with Client(ui.page("/")):
+        compose.render(store, settings, draft_id=5)
+        html = " ".join(str(e.content) for c in Client.instances.values()
+                        for e in c.elements.values() if isinstance(e, ui.html))
+    store.close()
+    assert "Open the invoice" in html
+    assert "<a" not in html.lower()

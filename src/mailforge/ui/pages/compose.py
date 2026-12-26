@@ -643,7 +643,7 @@ def render(
                 def _preview() -> None:
                     value = str(body_in.value or state["body"] or "")
                     if value.strip():
-                        safe_markdown(value)
+                        safe_markdown(value, allow_links=False)
                     else:
                         ui.label("Nothing to preview yet.").style(
                             "color: var(--text-secondary)"
