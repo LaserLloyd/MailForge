@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
-## Unreleased
+## 0.15.0 — 2026-12-26
 
 **Files on drafts**
 
