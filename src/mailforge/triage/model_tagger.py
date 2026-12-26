@@ -143,7 +143,8 @@ def candidates(store: Any, limit: int = BATCH, *, content_only: bool = False) ->
         + ("AND UPPER(COALESCE(NULLIF(TRIM(m.screening_status),''),'UNSCREENED'))!='UNSCREENED' "
            if content_only else "") +
         "ORDER BY q.attempts, datetime(m.received_at) DESC LIMIT ?",
-        (MAX_ATTEMPTS, _now().isoformat(), int(limit) * 4),
+        # held and private mail is skipped here, so look further than one request needs
+        (MAX_ATTEMPTS, _now().isoformat(), max(int(limit) * 4, 32)),
     ).fetchall()
     out = []
     for r in rows:

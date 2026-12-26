@@ -200,7 +200,11 @@ async def run_needs_pass(store: Any, settings: Any, chain: Any = None) -> PassRe
         if single.ok or single.reason == "invalid":
             store.bump_asks("needs_asks", [mid])
         if not single.ok:
-            continue
+            if single.reason == "invalid":
+                continue
+            # busy, plan limit and the like: no point in asking about the rest now
+            store.conn.commit()
+            return PassResult(_status(single), asked=len(ids), labelled=labelled, requests=requests)
         _audit(store, "needs", single.model or single.backend, 1)
         for item in single.data.get("items", []):
             if int(item["id"]) != mid or float(item["confidence"]) < 0.5:

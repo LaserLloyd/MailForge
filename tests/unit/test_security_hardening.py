@@ -312,3 +312,52 @@ def test_r4_api_search_gives_no_snippet_without_read_body(tmp_path):
         astore.grant(store, "seek", "sales", ["read_body"], known_mailboxes=["sales"])
         hits = OPS["search"].handler(ctx, {"q": "searchzebra"})["messages"]
         assert "searchzebra" in hits[0]["snippet"]
+
+
+def test_r5_a_failed_single_reask_ends_the_pass(tmp_path, monkeypatch):
+    import asyncio
+
+    from mailforge.config import AiSettings, Settings
+    from mailforge.triage import needs_ai
+
+    from _triage_data import build_store
+
+    store, ids = build_store(tmp_path / "r5.db", [
+        (f"m{i}", "someone@company.example", "Someone", "Following up",
+         "Checking in about the thing we discussed.", i, [], 0) for i in range(3)])
+    settings = Settings(imap_accounts=[])
+    settings.ai = AiSettings(backend="local")
+    chain = SimpleNamespace(primary=SimpleNamespace(level="local"))
+    for reason, status, calls in (("busy", "busy", 2), ("error", "failed", 2),
+                                  ("invalid", "done", 4)):
+        store.conn.execute("UPDATE messages SET needs_asks=0")
+        store.conn.commit()
+        sent = []
+
+        async def fake_run(_store, _settings, _chain, _name, _task, rows, reason=reason, sent=sent):
+            sent.append([int(r["id"]) for r in rows])
+            if len(rows) > 1:
+                items = [{"id": i, "label": "junk", "confidence": 0.9} for i in sent[-1]]
+                return SimpleNamespace(ok=True, data={"items": items}, model="m", backend="b",
+                                       reason=""), 1
+            return SimpleNamespace(ok=False, data={}, model="", backend="b", reason=reason), 1
+
+        monkeypatch.setattr(needs_ai, "_run", fake_run)
+        result = asyncio.run(needs_ai.run_needs_pass(store, settings, chain))
+        assert (result.status, len(sent), result.requests) == (status, calls, calls), reason
+    store.close()
+
+
+def test_r5_tagger_looks_past_a_run_of_held_mail(tmp_path):
+    from mailforge.triage import model_tagger
+
+    from _triage_data import build_store
+
+    store, ids = build_store(tmp_path / "t5.db", [
+        (f"m{i}", "a@vendor.example", "Vendor", "Following up",
+         "Please see the receipt attached", i, [], 0) for i in range(12)])
+    keep = ids["m11"]  # the oldest, so every other one is looked at first
+    store.conn.execute("UPDATE messages SET quarantined=1 WHERE id!=?", (keep,))
+    store.conn.commit()
+    assert [int(r["id"]) for r in model_tagger.candidates(store, model_tagger.BATCH)] == [keep]
+    store.close()
