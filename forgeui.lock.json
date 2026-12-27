@@ -1,10 +1,10 @@
 {
   "note": "Written by python -m forgeui refresh. Do not edit.",
   "version": "2.4.3",
-  "commit": "65da455d5759",
-  "kind": "dev",
-  "date": "2026-12-27T07:14:17+09:00",
-  "hash": "35ef618435b7",
+  "commit": "eabf53926d6e",
+  "kind": "release",
+  "date": "2026-12-27T08:13:50+09:00",
+  "hash": "f4a531940a21",
   "parts": [
     "core"
   ],
@@ -13,11 +13,11 @@
   ],
   "files": {
     "scripts/themeforge/check.py": "5536b315469a105c3dbb9a29ecd89a016f71b49d7e70f4fce50bdc242a02a081",
-    "src/mailforge/ui/static/ui-theme/VERSION": "e5170db3946f4ef72f58bfcf93ddb90a986236156667da9537323543722d9e2a",
+    "src/mailforge/ui/static/ui-theme/VERSION": "1b9e6cfe84bb1f290b0d194b44fcb0a414715677d6da0cabadf57ba3a12eb948",
     "src/mailforge/ui/static/ui-theme/adapters/quasar.css": "a014ab4b6d8b96d21892dd0be2e1ad2d54982c5f92a9e9490604678e0c7b6c3d",
     "src/mailforge/ui/static/ui-theme/adapters/quasar.js": "e79a0912cda1143dc8073341e5eb0f66e6e2bd55bd488f6fc5cd39fe9b4169e1",
     "src/mailforge/ui/static/ui-theme/app.json": "342186477ac262e21a7bd33d82369277b73cc3e548f735cfe7fb47c90243ee39",
-    "src/mailforge/ui/static/ui-theme/files.json": "bbfa48a8c0e5e9ef0007c6146120cdb23302d4978c632a825e51fd1a9bff4191",
+    "src/mailforge/ui/static/ui-theme/files.json": "f273c050662a5da404870db134a4e05ba938ef39cac20a931ce956adad5e39fe",
     "src/mailforge/ui/static/ui-theme/parts/core.md": "349fa70466533d6a4ed670b7c17fbc3f44b1d5c404b2500a08b2e513f90ce6b6",
     "src/mailforge/ui/static/ui-theme/parts/index.md": "bdc1d63ee5915f184bd90102636bc92462b25264272a081dbf09c955bec75495",
     "src/mailforge/ui/static/ui-theme/themes.json": "57953aca56616596174319919a266a73331f24553c153ac85d563206e511bd8e",
