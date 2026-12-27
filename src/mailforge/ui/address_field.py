@@ -23,11 +23,13 @@ _KEYS_JS = """(e) => {
   const box = e.target.closest('.mf-addr');
   if (!box || !box.querySelector('[role=option]')) return;
   if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key) || (e.key === 'Tab' && e.shiftKey)) return;
+  if (['Enter', 'Tab'].includes(e.key) && !box.querySelector('[aria-selected=true]')) return;
   e.preventDefault();
   e.stopPropagation();
   emit(e.key);
 }"""
 _PART = re.compile(r"[,;]")
+_COMPLETE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s.]{2,}")
 
 
 def split_last(value: str) -> tuple[str, str]:
@@ -83,9 +85,10 @@ class AddressField:
                 items = self.store.suggest_recipients(typed, exclude=used)
             except Exception as e:  # noqa: BLE001 - completion is a help, never a blocker
                 log.warning("address suggestions failed: %s", type(e).__name__)
-        if [a for a, _n in items] == [typed]:
+        if typed.lower() in [a.lower() for a, _n in items]:
             items = []  # typed in full: nothing left to complete
-        self.items, self.at = items, 0
+        # An address that is already complete is never swapped by Tab or Enter alone.
+        self.items, self.at = items, -1 if _COMPLETE.fullmatch(typed) else 0
         self._draw()
 
     def _draw(self) -> None:
@@ -124,5 +127,6 @@ class AddressField:
         elif key == "Escape":
             self.close()
         elif key in ("ArrowDown", "ArrowUp"):
-            self.at = (self.at + (1 if key == "ArrowDown" else -1)) % len(self.items)
+            step = 1 if key == "ArrowDown" else -1
+            self.at = (max(self.at, 0) + step if self.at >= 0 or step < 0 else 0) % len(self.items)
             self._draw()

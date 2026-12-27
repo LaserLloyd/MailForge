@@ -108,7 +108,9 @@ def _now() -> str:
 
 class DraftWorkStoreMixin:
     conn: sqlite3.Connection
-    _draft_lock: Any  # threading.RLock: the connection is shared, sends run in threads
+    db_path: Any
+    _draft_lock: Any  # threading.RLock around every use of the connection below
+    _draft_conn: sqlite3.Connection | None
 
     def _init_draft_work_schema(self) -> None:
         for table, wanted in DRAFT_WORK_COLUMNS.items():
@@ -120,6 +122,26 @@ class DraftWorkStoreMixin:
         self.conn.commit()
 
     # ------------------------------------------------------------------ writes
+    @property
+    def _work_conn(self) -> sqlite3.Connection:
+        """Autosave's own connection. ``self.conn`` is shared with the thread that is
+        sending: a rollback there would take that thread's send record or audit row with it."""
+        with self._draft_lock:
+            if self._draft_conn is None:
+                conn = sqlite3.connect(
+                    self.db_path, check_same_thread=False, timeout=5, factory=type(self.conn))
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA foreign_keys=ON")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                self._draft_conn = conn
+            return self._draft_conn
+
+    def _close_draft_work(self) -> None:
+        with self._draft_lock:
+            conn, self._draft_conn = self._draft_conn, None
+            if conn is not None:
+                conn.close()
+
     def ensure_blank_draft(
         self, from_addr: str, site_id: str, *, kind: str = "new", about: int | None = None
     ) -> int:
@@ -132,13 +154,13 @@ class DraftWorkStoreMixin:
         site = validate_site_id(site_id)
         now = _now()
         with self._draft_lock:
-            cur = self.conn.execute(
+            cur = self._work_conn.execute(
                 "INSERT INTO drafts(message_id,thread_id,recipient,subject,body,sender_addr,"
                 "site_id,state,guardrail_flags,created_at,updated_at,about_message_id,"
                 "compose_kind,autosave_only) VALUES(NULL,?,'','','',?,?,'DRAFT','{}',?,?,?,?,1)",
                 (f"manual:{uuid.uuid4().hex}", str(from_addr).strip(), site, now, now, about, kind),
             )
-            self.conn.commit()
+            self._work_conn.commit()
         return int(cur.lastrowid or 0)
 
     def carry_author(self, draft_id: int, author: str | None) -> None:
@@ -148,14 +170,14 @@ class DraftWorkStoreMixin:
             return
         with self._draft_lock:
             now = _now()
-            self.conn.execute(
+            self._work_conn.execute(
                 "UPDATE drafts SET author=?, human_opened_at=?, human_edited=1 WHERE id=?",
                 (str(author), now, int(draft_id)),
             )
-            self.conn.commit()
+            self._work_conn.commit()
 
     def _refused(self, draft_id: int) -> DraftConflict:
-        row = self.conn.execute(
+        row = self._work_conn.execute(
             f"SELECT 1 FROM drafts WHERE id=? AND {_OPEN_SQL}", (int(draft_id),)
         ).fetchone()
         return DraftConflict("changed" if row is not None else "closed")
@@ -170,29 +192,29 @@ class DraftWorkStoreMixin:
         did = int(draft_id)
         with self._draft_lock:
             try:
-                cur = self.conn.execute(
+                cur = self._work_conn.execute(
                     f"UPDATE drafts SET edit_rev=edit_rev+1 WHERE id=? AND edit_rev=? AND {_OPEN_SQL}",
                     (did, int(expect_rev)),
                 )
                 if cur.rowcount != 1:
                     raise self._refused(did)
-                row = self.conn.execute(
+                row = self._work_conn.execute(
                     "SELECT message_id, sender_addr, recipient, subject FROM drafts WHERE id=?", (did,)
                 ).fetchone()
                 if row["message_id"] is not None:
                     if str(cc or "").strip() or str(bcc or "").strip():
                         raise ValueError("a reply under its mail has no Cc or Bcc")
                     from_addr, recipient, subject = row["sender_addr"], row["recipient"], row["subject"]
-                self.conn.execute(
+                self._work_conn.execute(
                     "INSERT OR REPLACE INTO draft_working_copies"
                     "(draft_id,from_addr,recipient,cc,bcc,subject,body,saved_at) "
                     "VALUES(?,?,?,?,?,?,?,?)",
                     (did, str(from_addr or ""), str(recipient or ""), str(cc or ""), str(bcc or ""),
                      str(subject or ""), str(body or ""), _now()),
                 )
-                self.conn.commit()
+                self._work_conn.commit()
             except BaseException:
-                self.conn.rollback()
+                self._work_conn.rollback()
                 raise
         return int(expect_rev) + 1
 
@@ -208,7 +230,7 @@ class DraftWorkStoreMixin:
             raise ValueError("kind must be new, reply or forward")
         with self._draft_lock:
             try:
-                row = self.conn.execute(
+                row = self._work_conn.execute(
                     "SELECT message_id FROM drafts WHERE id=?", (did,)
                 ).fetchone()
                 if row is None:
@@ -234,16 +256,16 @@ class DraftWorkStoreMixin:
                 if guardrail_flags is not None:
                     sets.append("guardrail_flags=?")
                     vals.append(json.dumps(guardrail_flags))
-                cur = self.conn.execute(
+                cur = self._work_conn.execute(
                     f"UPDATE drafts SET {','.join(sets)} WHERE id=? AND edit_rev=? AND {_OPEN_SQL}",
                     (*vals, did, int(expect_rev)),
                 )
                 if cur.rowcount != 1:
                     raise self._refused(did)
-                self.conn.execute("DELETE FROM draft_working_copies WHERE draft_id=?", (did,))
-                self.conn.commit()
+                self._work_conn.execute("DELETE FROM draft_working_copies WHERE draft_id=?", (did,))
+                self._work_conn.commit()
             except BaseException:
-                self.conn.rollback()
+                self._work_conn.rollback()
                 raise
         return int(expect_rev) + 1
 
@@ -252,38 +274,39 @@ class DraftWorkStoreMixin:
         is rejected. False (nothing changed) when it is not open any more."""
         did = int(draft_id)
         with self._draft_lock:
-            row = self.conn.execute("SELECT message_id FROM drafts WHERE id=?", (did,)).fetchone()
+            row = self._work_conn.execute("SELECT message_id FROM drafts WHERE id=?", (did,)).fetchone()
             if row is None:
                 return False
             try:
                 if row["message_id"] is None:
-                    done = self.conn.execute(
+                    done = self._work_conn.execute(
                         "DELETE FROM drafts WHERE id=? AND message_id IS NULL AND state='DRAFT'", (did,)
                     ).rowcount == 1
                 else:
-                    done = self.conn.execute(
+                    done = self._work_conn.execute(
                         f"UPDATE drafts SET state='REJECTED', updated_at=? "
                         f"WHERE id=? AND state IN {_REPLY_OPEN_SQL}", (_now(), did)
                     ).rowcount == 1
                 if done:
-                    self.conn.execute("DELETE FROM draft_working_copies WHERE draft_id=?", (did,))
-                self.conn.commit()
+                    self._work_conn.execute("DELETE FROM draft_working_copies WHERE draft_id=?", (did,))
+                self._work_conn.commit()
             except BaseException:
-                self.conn.rollback()
+                self._work_conn.rollback()
                 raise
         return done
 
     # ------------------------------------------------------------------ reads
     def working_copy(self, draft_id: int) -> sqlite3.Row | None:
         """The autosaved text of a draft. Owner pages only: never a machine path."""
-        return self.conn.execute(
-            "SELECT * FROM draft_working_copies WHERE draft_id=?", (int(draft_id),)
-        ).fetchone()
+        with self._draft_lock:
+            return self._work_conn.execute(
+                "SELECT * FROM draft_working_copies WHERE draft_id=?", (int(draft_id),)
+            ).fetchone()
 
     def draft_for_editor(self, draft_id: int) -> dict[str, Any] | None:
         """The draft as the owner's editor shows it (working copy over saved text)."""
         with self._draft_lock:
-            row = self.conn.execute(
+            row = self._work_conn.execute(
                 f"SELECT *, {_OPEN_SQL} AS is_open FROM drafts WHERE id=?", (int(draft_id),)
             ).fetchone()
             if row is None:
@@ -420,4 +443,8 @@ class DraftWorkStoreMixin:
         skip = {str(a).strip().lower() for a in exclude}
         out = [(addr, names.get(k, "")) for addr, k in ordered
                if k not in skip and (needle in k or needle in names.get(k, "").lower())]
+        # What starts with the typed part comes before what only contains it.
+        out.sort(key=lambda item: not (
+            item[0].lower().startswith(needle)
+            or any(w.startswith(needle) for w in (item[1].lower(), *item[1].lower().split()))))
         return out[: int(limit)]

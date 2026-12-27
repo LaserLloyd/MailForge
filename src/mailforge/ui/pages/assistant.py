@@ -206,8 +206,10 @@ def render_drawer(
     draft_id: int | None,
     current_body: Callable[[], str],
     apply_body: Callable[[str, int], None],
+    current_rev: Callable[[], int] | None = None,
 ) -> Any:
-    """Create a right-side AI chat drawer and return its NiceGUI element."""
+    """Create a right-side AI chat drawer and return its NiceGUI element. ``current_rev`` =
+    the open editor's ``edit_rev``: a revision never writes over another window's save."""
     draft_ref: dict[str, int | None] = {"id": draft_id}
     site_error = ""
     try:
@@ -275,6 +277,7 @@ def render_drawer(
         if not store.update_draft_state(  # type: ignore[attr-defined]
             did, state, expect_states=["DRAFT", "PENDING", "BLOCKED", "DEFERRED_NO_LLM"],
             body=body, guardrail_flags=report.flags,
+            expect_rev=current_rev() if current_rev is not None else None,
         ):
             ui.notify("That draft changed in the meantime, so the revision was not applied.",
                       type="warning")

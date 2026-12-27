@@ -178,6 +178,7 @@ class Store(
         )
         self.conn.row_factory = sqlite3.Row
         self._draft_lock = threading.RLock()
+        self._draft_conn: sqlite3.Connection | None = None
         # Explicit WAL + busy_timeout on EVERY connection (listener threads,
         # UI/graph, monitor, CLI): readers never block the writer, and a busy
         # writer waits instead of raising "database is locked" immediately.
@@ -549,6 +550,7 @@ class Store(
         )
 
     def close(self) -> None:
+        self._close_draft_work()
         self.conn.close()
 
     def __enter__(self) -> "Store":
@@ -2090,18 +2092,12 @@ class Store(
                 f"(SELECT id FROM drafts WHERE message_id IN ({placeholders}))",
                 tuple(ids),
             )
-            # Autosaved replies to (or quotes of) the purged mail, and the files of
-            # open drafts that quote or forward it, are copies of its content too.
+            # The autosaved copy of a reply under it goes with the reply. A mail of the
+            # owner's own that only quotes or forwards it stays: those are their words.
             self.conn.execute(
-                "DELETE FROM draft_working_copies WHERE draft_id IN (SELECT id FROM drafts "
-                f"WHERE message_id IN ({placeholders}) OR about_message_id IN ({placeholders}))",
-                (*ids, *ids),
-            )
-            self.conn.execute(
-                "DELETE FROM draft_attachments WHERE draft_id IN (SELECT id FROM drafts "
-                f"WHERE about_message_id IN ({placeholders}) AND state IN "
-                f"({','.join('?' for _ in OPEN_DRAFT_STATES)}))",
-                (*ids, *OPEN_DRAFT_STATES),
+                "DELETE FROM draft_working_copies WHERE draft_id IN "
+                f"(SELECT id FROM drafts WHERE message_id IN ({placeholders}))",
+                tuple(ids),
             )
             # A translation is a copy of the body: it goes with it.
             self.conn.execute(
@@ -2443,16 +2439,11 @@ class Store(
             sets.append("edit_rev=edit_rev+1")
             where += " AND edit_rev=?"
             vals.append(int(expect_rev))
-        with self._draft_lock:
-            try:
-                cur = self.conn.execute(f"UPDATE drafts SET {','.join(sets)} WHERE {where}", vals)
-                if cur.rowcount == 1 and (expect_rev is not None or state == "SENT"):
-                    self.conn.execute(
-                        "DELETE FROM draft_working_copies WHERE draft_id=?", (draft_id,))
-                self.conn.commit()
-            except BaseException:
-                self.conn.rollback()
-                raise
+        # No rollback here: another thread's send record may be in the same transaction.
+        cur = self.conn.execute(f"UPDATE drafts SET {','.join(sets)} WHERE {where}", vals)
+        if cur.rowcount == 1 and (expect_rev is not None or state == "SENT"):
+            self.conn.execute("DELETE FROM draft_working_copies WHERE draft_id=?", (draft_id,))
+        self.conn.commit()
         return cur.rowcount == 1
 
     def get_draft(self, draft_id: int) -> sqlite3.Row | None:
@@ -2608,20 +2599,14 @@ class Store(
         return cur.rowcount == 1
 
     def mark_manual_draft_sent(self, draft_id: int, sent_at: str | None = None) -> bool:
-        with self._draft_lock:
-            try:
-                cur = self.conn.execute(
-                    "UPDATE drafts SET state='SENT',sent_at=?,updated_at=? "
-                    "WHERE id=? AND message_id IS NULL AND state='DRAFT'",
-                    (sent_at or _now(), _now(), int(draft_id)),
-                )
-                if cur.rowcount == 1:
-                    self.conn.execute(
-                        "DELETE FROM draft_working_copies WHERE draft_id=?", (int(draft_id),))
-                self.conn.commit()
-            except BaseException:
-                self.conn.rollback()
-                raise
+        cur = self.conn.execute(
+            "UPDATE drafts SET state='SENT',sent_at=?,updated_at=? "
+            "WHERE id=? AND message_id IS NULL AND state='DRAFT'",
+            (sent_at or _now(), _now(), int(draft_id)),
+        )
+        if cur.rowcount == 1:
+            self.conn.execute("DELETE FROM draft_working_copies WHERE draft_id=?", (int(draft_id),))
+        self.conn.commit()
         return cur.rowcount == 1
 
     def thread_started_by_us(

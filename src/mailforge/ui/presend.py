@@ -662,7 +662,7 @@ async def run_send(
                 "MailForge is stopping, so it can't say whether this went out. After the restart, look "
                 "under Sent before you send it again. The draft is kept."))
     except Exception as e:  # noqa: BLE001
-        log.warning("send failed: %s", e)
+        log.warning("send failed: %s", type(e).__name__)  # the text can name a Bcc address
         if on_failed is not None:
             try:
                 on_failed(e)

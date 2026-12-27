@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -330,6 +331,7 @@ def attach_source_files(
         held = "Held mail cannot be forwarded. Clear it first."
     if held:
         return [], [(str(r["filename"] or "file"), held) for r in rows] or [("", held)]
+    have = {f.sha256 for f in store.list_draft_attachments(int(draft_id))}  # type: ignore[attr-defined]
     added: list[str] = []
     refused: list[tuple[str, str]] = []
     for r in rows:
@@ -340,6 +342,8 @@ def attach_source_files(
         try:
             with open(str(r["stored_path"]), "rb") as handle:
                 content = handle.read()
+            if hashlib.sha256(content).hexdigest() in have:
+                continue  # on the draft already
             added.append(store.add_draft_attachment(int(draft_id), name, content).name)  # type: ignore[attr-defined]
         except OSError:
             refused.append((name, "The stored file is missing."))
@@ -725,6 +729,7 @@ def render(
 
     def _keep_mine() -> None:
         state["id"] = None
+        state["kind"] = shown_kind  # still a reply (in its thread) or a forward
         saver.resume(0)
         saver.touch()
         if saver.save_now():
@@ -1072,8 +1077,9 @@ def render(
                     f"Allow or remove the files that {who} added first.", type="warning"
                 )
                 return
-            if saver.conflict:
-                ui.notify(saver.why_not(), type="warning")
+            # Saved first: while the dialog is open nothing is, and the page may die there.
+            if not saver.save_now():
+                ui.notify(f"Nothing was sent. {saver.why_not()}", type="warning")
                 return
             client = ui.context.client  # captured before any await: the page may be gone later
             frm, to_addr, cc_v, bcc_v, subject_v, body_v = _values()

@@ -615,19 +615,21 @@ def render(
             ui.notify("A reply to this mail is being sent or is not confirmed yet. "
                       "Look in Sent before writing another.", type="warning")
             return
+        # A mail opens one reply under it, and that one is the other window's now. This text
+        # goes on in the new-mail editor, in the same thread, with its own line in Drafts.
         try:
-            new_id = store.create_draft(  # type: ignore[attr-defined]
-                int(message_id), draft["thread_id"], recipient, draft["subject"], "", "DRAFT",
-                sender_addr=draft["sender_addr"], site_id=draft["site_id"], kind="reply")
-            store.carry_author(int(new_id), presend.draft_author(draft))  # type: ignore[attr-defined]
+            new_id = store.ensure_blank_draft(  # type: ignore[attr-defined]
+                source_identity, draft["site_id"], kind="reply", about=int(message_id))
+            store.carry_author(new_id, presend.draft_author(draft))  # type: ignore[attr-defined]
             store.autosave_draft(  # type: ignore[attr-defined]
-                int(new_id), **_fields(), body=str(state["body"] or ""), expect_rev=0)
+                new_id, **{**_fields(), "from_addr": source_identity},
+                body=str(state["body"] or ""), expect_rev=0)
         except Exception as e:  # noqa: BLE001
             log.exception("could not keep the text as a new draft")
             ui.notify(f"Not saved: {e}", type="negative")
             return
         saver.stop()
-        ui.navigate.to(back_url)
+        ui.navigate.to(f"/compose?draft_id={int(new_id)}")
 
     saver = Autosave(_write, rev=int(draft["edit_rev"] or 0),
                      on_load=_load_other, on_keep=_keep_mine)
@@ -803,6 +805,7 @@ def render(
             _checks_panel()
 
     def _apply_ai_body(body: str, _draft_id: int) -> None:
+        saver.saved(saver.rev + 1)  # the revision was written as one owner's save
         body = append_signature(body, reply_sig)
         state["body"] = body
         if state["draft_state"] != "PENDING":
@@ -822,6 +825,7 @@ def render(
             draft_id=int(draft["id"]),
             current_body=lambda: str(body_area.value or state["body"] or ""),
             apply_body=_apply_ai_body,
+            current_rev=lambda: saver.rev,
         )
 
     # --- action handlers ----------------------------------------------------------
@@ -959,8 +963,9 @@ def render(
         if not _sendable():
             ui.notify("This draft is not ready to send. Revise and save it first.", type="warning")
             return
-        if saver.conflict:
-            ui.notify(saver.why_not(), type="warning")
+        # Saved first: while the dialog is open nothing is, and the page may die there.
+        if not saver.save_now():
+            ui.notify(f"Nothing was sent. {saver.why_not()}", type="warning")
             return
         client = ui.context.client  # captured before any await: the page may be gone later
         body = str(state["body"] or "").strip()

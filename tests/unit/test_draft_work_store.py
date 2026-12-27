@@ -254,6 +254,7 @@ def test_suggestions_never_offer_an_address_only_seen_coming_in(store):
     assert set(got) == {"new@example.com", "copy@example.com", "blind@example.com",
                         "old@example.com", "answered@example.com"}
     assert got.index("old@example.com") == 3 and got[-1] == "answered@example.com"
+    assert store.suggest_recipients("ld@example.com")[0][0] == "old@example.com"
     assert store.suggest_recipients("customer") == [("answered@example.com", "Customer")]
     assert store.suggest_recipients("") == []
     assert [a for a, _ in store.suggest_recipients("example.com", limit=2,
@@ -292,21 +293,36 @@ def test_an_answer_from_a_cc_ends_the_wait_and_the_monitor_sees_bcc(store):
     _save(store, did, 0, recipient="known@one.test", bcc="stranger@three.test")
     store.mark_manual_draft_sent(did)
     found = AnomalyMonitor(store)._check_first_time_external_sends()
-    assert len(found) == 1 and "three.test" in found[0]
+    assert len(found) == 1 and "(Bcc)" in found[0]
 
 
 # --- purge, forwarded files ----------------------------------------------------
-def test_purge_takes_working_copies_and_quoted_files(store):
+def test_purge_keeps_the_owners_own_mail_about_it(store):
     mid, reply = _reply(store)
     _auto(store, reply, 0)
     fwd = store.ensure_blank_draft(ME, "main", kind="forward", about=mid)
     _auto(store, fwd, 0)
-    store.add_draft_attachment(fwd, "a.txt", b"from the mail")
-    other = store.ensure_blank_draft(ME, "main")
-    _auto(store, other, 0)
+    store.add_draft_attachment(fwd, "a.txt", b"the owner's file")
     store.purge_messages([mid])
-    assert store.working_copy(reply) is None and store.working_copy(fwd) is None
-    assert store.list_draft_attachments(fwd) == [] and store.working_copy(other) is not None
+    assert store.working_copy(reply) is None
+    assert store.working_copy(fwd)["body"] == TYPED
+    assert [f.name for f in store.list_draft_attachments(fwd)] == ["a.txt"]
+    assert [d["id"] for d in store.list_open_drafts()] == [fwd]
+
+
+def test_a_refused_or_failed_autosave_leaves_a_running_send_alone(store):
+    """The send thread's rows, not committed yet, must survive whatever autosave does."""
+    did = store.create_manual_draft(ME, "amy@example.com", "Hi", "first")
+    _auto(store, did, 0)
+    store._work_conn.execute("PRAGMA busy_timeout=50")
+    store.conn.execute(
+        "INSERT INTO audit_log(ts,actor,event) VALUES('2026-01-01','user','approval-in-flight')")
+    with pytest.raises((DraftConflict, sqlite3.OperationalError)):
+        _auto(store, did, 0)
+    store.conn.commit()
+    assert store.conn.execute(
+        "SELECT COUNT(*) FROM audit_log WHERE event='approval-in-flight'").fetchone()[0] == 1
+    assert _auto(store, did, 1) == 2
 
 
 # --- machine paths --------------------------------------------------------------

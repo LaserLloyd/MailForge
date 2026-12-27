@@ -457,6 +457,9 @@ async def test_attach_the_files_of_a_forwarded_mail(tmp_path):
         await user.should_see("1 file is not attached yet: lost.txt")
         await user.should_see("lost.txt: It was not stored with the mail.")
         assert await _until(lambda: store.working_copy(did) is not None)
+        user.find(kind=ui.button, content="Attach them").click()  # still offered for lost.txt
+        await asyncio.sleep(0.3)
+        assert [f.name for f in store.list_draft_attachments(did)] == ["received.txt"]
         assert len(_rows(store)) == 1
     store.close()
 
@@ -564,3 +567,78 @@ async def test_reply_all_and_reply_to_other_people(tmp_path, scripts, monkeypatc
 
 _REAL_DO_SEND = compose._do_send
 _REAL_SEND_EMAIL = smtp_sender.send_email
+
+
+async def test_send_saves_first_so_a_page_that_dies_in_the_dialog_loses_nothing(tmp_path, monkeypatch):
+    store, _ = _store(tmp_path)
+    did = _manual(store)
+    async with user_simulation(_compose_root(store, draft_id=did)) as user:
+        await user.open("/")
+        _labelled(user, ui.textarea, "Message").value = "typed a moment ago"
+        user.find(kind=ui.button, content="Send…").click()
+        await user.should_see("Send now")
+        assert store.working_copy(did)["body"] == "typed a moment ago"
+
+    def broken(*a, **k):
+        raise OSError("disk is full")
+
+    async with user_simulation(_compose_root(store, draft_id=did)) as user:
+        await user.open("/")
+        monkeypatch.setattr(store, "autosave_draft", broken)
+        _labelled(user, ui.textarea, "Message").value = "cannot be kept"
+        user.find(kind=ui.button, content="Send…").click()
+        await user.should_see("Nothing was sent.")
+        await user.should_not_see("Send now")
+    store.close()
+
+
+async def test_a_complete_address_is_not_swapped_by_tab(tmp_path):
+    store, _ = _store(tmp_path)
+    for who in ("bob@pond.example", "jimbob@pond.example", "jimkim@example.com"):
+        store.finish_send_record(store.begin_send_record("me@example.com", who, "s", "b"), "SENT")
+    async with user_simulation(_compose_root(store)) as user:
+        await user.open("/")
+        field = _input(user, "compose-to")
+        for typed in ("bob@pond.example", "kim@example.com"):
+            field.value = typed
+            _fire(field, "keydown", "Tab")
+            assert field.value == typed
+        field.value = "bob"
+        _fire(field, "keydown", "Tab")
+        assert field.value == "bob@pond.example, "
+    store.close()
+
+
+async def test_a_reply_kept_as_a_new_draft_stays_in_its_thread_and_in_the_list(tmp_path, monkeypatch):
+    gone: list[str] = []
+    store, ids = _store(tmp_path)
+    mid = next(m for m in ids.values())
+    about = store.get_message(mid)
+    did = store.create_draft(mid, about["thread_id"], "sam@friend.example", "Re: x", "quoted", "DRAFT",
+                             sender_addr="me@example.com", kind="reply")
+    async with user_simulation(_reader_root(store, mid)) as user:
+        await user.open("/")
+        rev = store.draft_for_editor(did)["edit_rev"]
+        store.autosave_draft(did, from_addr="", recipient="", cc="", bcc="", subject="",
+                             body="theirs", expect_rev=rev)
+        _type_reply(user, "mine")
+        await user.should_see("This draft was changed in another window.")
+        monkeypatch.setattr(ui.navigate, "to", lambda url, *a, **k: gone.append(url))
+        user.find(kind=ui.button, content="Keep mine as a new draft").click()
+        assert await _until(lambda: gone)
+    new = int(gone[0].split("draft_id=")[1])
+    row = store.draft_for_editor(new)
+    assert (row["kind"], row["about_message_id"], row["body"]) == ("reply", mid, "mine")
+    assert store.working_copy(did)["body"] == "theirs"
+    assert {d["id"] for d in store.list_open_drafts()} >= {did, new}
+    # and once more from the new-mail editor: still a reply in its thread
+    async with user_simulation(_compose_root(store, draft_id=new)) as user:
+        await user.open("/")
+        store.autosave_draft(new, from_addr="me@example.com", recipient="sam@friend.example", cc="",
+                             bcc="", subject="", body="theirs", expect_rev=store.draft_for_editor(new)["edit_rev"])
+        _labelled(user, ui.textarea, "Message").value = "mine again"
+        await user.should_see("This draft was changed in another window.")
+        user.find(kind=ui.button, content="Keep mine as a new draft").click()
+        assert await _until(lambda: _rows(store)[-1]["id"] != new)
+    assert (_rows(store)[-1]["compose_kind"], _rows(store)[-1]["about_message_id"]) == ("reply", mid)
+    store.close()

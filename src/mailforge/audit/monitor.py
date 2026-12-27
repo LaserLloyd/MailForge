@@ -155,8 +155,8 @@ class AnomalyMonitor:
             if did in self._seen_send_ids:
                 continue
             self._seen_send_ids.add(did)
-            for field in (r["recipient"], r["cc"], r["bcc"]):
-                for part in str(field or "").lower().split(","):
+            for name in ("recipient", "cc", "bcc"):
+                for part in str(r[name] or "").lower().split(","):
                     recipient = part.strip()
                     if not recipient:
                         continue
@@ -165,7 +165,7 @@ class AnomalyMonitor:
                         domain = recipient.split("@")[-1] if "@" in recipient else recipient
                         findings.append(
                             f"Send to first-time/unlisted recipient on draft {did} "
-                            f"(domain {domain})"
+                            + ("(Bcc)" if name == "bcc" else f"(domain {domain})")
                         )
         return findings
 
