@@ -408,6 +408,17 @@ async def test_a_reopened_reply_stays_in_its_thread_and_the_form_is_clean(
         await asyncio.sleep(0.4)
         assert len(_rows(store)) == 1 and _rows(store)[0]["state"] == "SENT"
         assert store.get_message(mid)["answered_at"]
+        # a new mail begun before the page would have gone to a fresh one is kept, and stays
+        gone: list[str] = []
+        monkeypatch.setattr(ui.navigate, "to", lambda url, *a, **k: gone.append(url))
+        _labelled(user, ui.textarea, "Message").value = "the next mail"
+        assert await _until(lambda: len(_rows(store)) == 2)
+        new = _rows(store)[1]
+        assert store.working_copy(new["id"])["body"] == "the next mail"
+        assert (new["compose_kind"], new["about_message_id"]) == ("new", None)
+        await asyncio.sleep(2.8)
+        assert gone == [] and len(_Server.sent) == 1
+        assert _labelled(user, ui.textarea, "Message").value == "the next mail"
     store.close()
 
 
@@ -641,4 +652,63 @@ async def test_a_reply_kept_as_a_new_draft_stays_in_its_thread_and_in_the_list(t
         user.find(kind=ui.button, content="Keep mine as a new draft").click()
         assert await _until(lambda: _rows(store)[-1]["id"] != new)
     assert (_rows(store)[-1]["compose_kind"], _rows(store)[-1]["about_message_id"]) == ("reply", mid)
+    store.close()
+
+
+async def test_an_ai_revision_never_writes_over_another_windows_save(tmp_path):
+    store, ids = _store(tmp_path)
+    mid = ids["ask_en"]
+    did = store.create_draft(mid, "t", str(store.get_message(mid)["from_addr"]), "Re: x", "quoted",
+                             "DRAFT", sender_addr="me@example.com", kind="reply")
+    store.create_ai_revision(did, "", "Thanks, Friday is fine.", "test-model")
+    reply = {"from_addr": "", "recipient": "", "cc": "", "bcc": "", "subject": ""}
+    async with user_simulation(_reader_root(store, mid)) as user:
+        await user.open("/")
+        store.save_draft_by_hand(did, **reply, body="saved in the other window", expect_rev=0)
+        user.find(kind=ui.button, content="Apply this version").click()
+        await user.should_see("the revision was not applied")
+        assert store.get_draft(did)["body"] == "saved in the other window"
+    async with user_simulation(_reader_root(store, mid)) as user:
+        await user.open("/")
+        user.find(kind=ui.button, content="Apply this version").click()
+        assert await _until(lambda: "Friday is fine" in store.get_draft(did)["body"])
+        _type_reply(user, "Friday is fine, really.")  # the editor carries the new number
+        assert await _until(lambda: (store.working_copy(did) or {"body": ""})["body"] == "Friday is fine, really.")
+        await user.should_not_see("This draft was changed in another window.")
+    store.close()
+
+
+async def test_a_draft_that_lost_files_to_a_purge_says_so(tmp_path):
+    store, ids = _store(tmp_path)
+    did = store.ensure_blank_draft("me@example.com", "main", kind="forward", about=ids["ask_en"])
+    store.add_draft_attachment(did, "from-it.pdf", b"x", source_message_id=ids["ask_en"])
+    store.autosave_draft(did, from_addr="me@example.com", recipient="", cc="", bcc="", subject="Fwd",
+                         body="see this", expect_rev=0)
+    store.purge_messages([ids["ask_en"]])
+    async with user_simulation(_compose_root(store, draft_id=did)) as user:
+        await user.open("/")
+        await user.should_see("1 file came from a mail that was since deleted for good")
+        assert _labelled(user, ui.textarea, "Message").value == "see this"
+    store.close()
+
+
+async def test_a_busy_database_is_tried_again_before_it_is_a_failure(tmp_path, monkeypatch):
+    import sqlite3
+
+    store, _ = _store(tmp_path)
+    did = _manual(store)
+    real, tries = store.autosave_draft, []
+
+    def busy(*a, **k):
+        tries.append(1)
+        if len(tries) < 3:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*a, **k)
+
+    monkeypatch.setattr(store, "autosave_draft", busy)
+    async with user_simulation(_compose_root(store, draft_id=did)) as user:
+        await user.open("/")
+        _labelled(user, ui.textarea, "Message").value = "patience"
+        assert await _until(lambda: _status(user).startswith("Saved "))
+        assert len(tries) == 3 and store.working_copy(did)["body"] == "patience"
     store.close()

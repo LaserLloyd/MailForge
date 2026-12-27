@@ -56,9 +56,14 @@ bypassed, the worst case stays bounded — the only thing the model can do is
   Save draft (or sent); a new mail you never saved is not listed to them at all. A second
   window cannot overwrite the first silently: the later save is refused and you choose.
   A link or a prefilled form saves nothing until you change something.
+- **Deleting a mail for good takes what was the mail's, never what you wrote.** Its text, its
+  files and the copies of them that Attach them put on a draft are removed; a draft that lost
+  files says so when you open it. A reply you wrote under it becomes a mail of its own in
+  Drafts. What you quoted from it in your own text stays part of that text.
 - **Bcc stays private.** Bcc addresses go only on the SMTP envelope, never into a header,
   so the copy in the server's Sent folder does not hold them. MailForge's own Sent page
-  shows them to you; answers to agents and the logs do not name them.
+  shows them to you; answers to agents and the logs do not name them. When a send with Bcc
+  fails, agents read only the status code, because a server's answer can name somebody.
 - **Recipients are bound, not invented.** A draft can only go to someone already
   in the thread, in your contacts, or on the auto-built allowlist.
 - **Secrets never hit disk in plaintext.** Credentials live in your OS keyring.

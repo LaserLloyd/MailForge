@@ -344,7 +344,8 @@ def attach_source_files(
                 content = handle.read()
             if hashlib.sha256(content).hexdigest() in have:
                 continue  # on the draft already
-            added.append(store.add_draft_attachment(int(draft_id), name, content).name)  # type: ignore[attr-defined]
+            added.append(store.add_draft_attachment(  # type: ignore[attr-defined]
+                int(draft_id), name, content, source_message_id=int(message_id)).name)
         except OSError:
             refused.append((name, "The stored file is missing."))
         except DraftFileError as e:
@@ -668,7 +669,7 @@ def render(
         )
         title = {"reply": "Reply", "forward": "Forward"}.get(
             str(shown_kind or ""), "New mail" if saved is None else "Draft")
-        ui.label(title).style("font-weight: 700; font-size: 18px").props(
+        title_lbl = ui.label(title).style("font-weight: 700; font-size: 18px").props(
             "data-testid=compose-title")
         badge_box = ui.element("div")
         with badge_box:
@@ -771,6 +772,14 @@ def render(
                 saved["compose_kind"] is None or (shown_kind == "reply" and in_reply_to is None)):
             ui.label("This goes out as a new mail, not as a reply in the thread.").classes(
                 "mf-note").props("data-testid=compose-unthreaded")
+
+        lost = int(saved["files_purged"] or 0) if saved is not None else 0
+        if lost:
+            ui.label(
+                f"{lost} file{'s' if lost != 1 else ''} came from a mail that was since deleted for good, "
+                f"so {'they are' if lost != 1 else 'it is'} no longer on this draft."
+            ).style("font-size: 12.5px; color: var(--warning-text); overflow-wrap: anywhere").props(
+                "data-testid=compose-files-purged")
 
         @ui.refreshable
         def _forward_note() -> None:
@@ -1158,10 +1167,15 @@ def render(
                 refresh_files()
                 _forward_note.refresh()
                 ui.run_javascript("history.replaceState(history.state, '', '/compose')")
-                if stay:  # a warning must stay on screen: a clean new mail, right here
-                    saver.resume(0)
-                else:  # let the "sent" toast be read; a navigate right away wipes it
-                    ui.timer(2.6, lambda: ui.navigate.to("/compose"), once=True)
+                title_lbl.set_text("New mail")
+                saver.resume(0)  # whatever is typed from here on is a new mail, and is saved
+
+                def _fresh_page() -> None:
+                    if state["id"] is None and not saver.dirty and not refresh_files.busy():
+                        ui.navigate.to("/compose")
+
+                if not stay:  # let the "sent" toast be read; a navigate right away wipes it
+                    ui.timer(2.6, _fresh_page, once=True)
 
             saver.hold()
             try:

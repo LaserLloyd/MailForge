@@ -29,9 +29,10 @@ from __future__ import annotations
 
 import json
 import logging
+import smtplib
 from typing import Any, Sequence
 
-from .draft_files import OutFile, hide_addresses
+from .draft_files import OutFile
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,23 @@ def _account_for_address(settings: Any, from_addr: str) -> Any | None:
         if str(account.username or "").strip().lower() == addr:
             return account
     return None
+
+
+def _fixed_words(error: Exception) -> str:
+    """What failed, in words of ours: a server's answer can name a Bcc recipient in part
+    ("unknown user bob") or the address a mail is passed on to."""
+    codes = sorted({int(c) for c, _text in error.recipients.values()}) if isinstance(
+        error, smtplib.SMTPRecipientsRefused) else [int(error.smtp_code)] if isinstance(
+        error, smtplib.SMTPResponseException) else []
+    if codes:
+        return f"The mail server refused it (SMTP {', '.join(map(str, codes))})."
+    return f"The send failed ({type(error).__name__})."
+
+
+def _error_fields(words: str, fixed: str, bcc: str) -> dict[str, str]:
+    """``error_text`` is read by agents. A mail with Bcc keeps only fixed words there, and the
+    server's own in ``owner_error``, which only the owner's pages show."""
+    return {"error_text": fixed, "owner_error": words} if bcc else {"error_text": words}
 
 
 def transmit_and_record(
@@ -141,7 +159,7 @@ def transmit_and_record(
         if record_id:
             try:
                 outcome = "UNKNOWN" if smtp_sender.outcome_unknown(e) else "FAILED"
-                store.finish_send_record(record_id, outcome, error_text=hide_addresses(str(e), bcc))
+                store.finish_send_record(record_id, outcome, **_error_fields(str(e), _fixed_words(e), bcc))
             except Exception:  # noqa: BLE001
                 log.exception("could not record send failure")
         raise
@@ -150,10 +168,12 @@ def transmit_and_record(
     raw = getattr(result, "raw", b"") or b""
     if record_id:
         try:
-            refused = hide_addresses(", ".join(getattr(result, "refused", ()) or ()), bcc)
+            refused = list(getattr(result, "refused", ()) or ())
             store.finish_send_record(
                 record_id, "SENT", smtp_message_id=message_id or None,
-                error_text=f"The mail server refused these recipients: {refused}" if refused else None,
+                **(_error_fields(
+                    f"The mail server refused these recipients: {', '.join(refused)}",
+                    f"The mail server refused {len(refused)} of the recipients.", bcc) if refused else {}),
             )
         except Exception:  # noqa: BLE001
             log.exception("could not record send success")

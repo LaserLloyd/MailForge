@@ -12,6 +12,7 @@ chooses. A failed write is said in words; the text stays in the field.
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from datetime import datetime
 from typing import Any, Callable
@@ -23,6 +24,8 @@ from ..db.draft_work_store import DraftConflict
 log = logging.getLogger(__name__)
 
 DELAY_S = 1.0
+#: Autosaves that found the database busy before the person is told.
+_BUSY_TRIES = 10
 _TICK_S = 0.25
 _clock: Callable[[], float] = time.monotonic
 
@@ -73,6 +76,7 @@ class Autosave:
         self.failed = ""
         self.conflict = ""
         self._changed_at = 0.0
+        self._busy = 0
         self._client: Any = None
         self._els: dict[str, Any] = {}
 
@@ -159,10 +163,11 @@ class Autosave:
             self._timer(False)
         elif _clock() - self._changed_at >= DELAY_S:
             self._timer(False)
-            self.save_now()
+            self.save_now(patient=True)
 
-    def save_now(self) -> bool:
-        """Write now if anything is unsaved; True when nothing is left unsaved."""
+    def save_now(self, _event: Any = None, *, patient: bool = False) -> bool:
+        """Write now if anything is unsaved; True when nothing is left unsaved.
+        ``patient``: a busy database is tried again a second later before it is a failure."""
         if self.stopped or not self.dirty:
             return True
         if self.conflict:
@@ -173,6 +178,12 @@ class Autosave:
             self.set_conflict(e.reason)
             return False
         except Exception as e:  # noqa: BLE001
+            if patient and self._busy < _BUSY_TRIES and isinstance(e, sqlite3.OperationalError) \
+                    and "locked" in str(e):
+                self._busy += 1
+                self._changed_at = _clock()
+                self._timer(True)
+                return False
             log.warning("autosave failed: %s", type(e).__name__)
             self.failed = str(e).strip().rstrip(".") or type(e).__name__
             self._say(
@@ -187,6 +198,7 @@ class Autosave:
         """A write went through (autosave, Save draft or the save before a send)."""
         self.rev = int(rev)
         self.dirty = False
+        self._busy = 0
         self.failed = self.conflict = ""
         self._say(f"Saved {datetime.now().strftime('%H:%M')}")
         self._show_conflict()

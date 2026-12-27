@@ -7,6 +7,7 @@ import json
 import smtplib
 import sqlite3
 import threading
+import time
 
 import pytest
 
@@ -17,6 +18,7 @@ from mailforge.api.routes import _draft_mailbox
 from mailforge.db.draft_work_store import DraftConflict
 from mailforge.db.store import open_store
 from mailforge.mail import smtp_sender
+from mailforge.mail.draft_files import DraftFileError
 from mailforge.ui.pages import detail
 
 ME = USERS["sales"][1]
@@ -297,17 +299,88 @@ def test_an_answer_from_a_cc_ends_the_wait_and_the_monitor_sees_bcc(store):
 
 
 # --- purge, forwarded files ----------------------------------------------------
-def test_purge_keeps_the_owners_own_mail_about_it(store):
+def test_purge_takes_the_mails_files_and_keeps_the_owners_words(store):
     mid, reply = _reply(store)
-    _auto(store, reply, 0)
+    _auto(store, reply, 0, body="my answer, never saved")
+    other, untouched = _reply(store, uid=2)
     fwd = store.ensure_blank_draft(ME, "main", kind="forward", about=mid)
     _auto(store, fwd, 0)
     store.add_draft_attachment(fwd, "a.txt", b"the owner's file")
-    store.purge_messages([mid])
-    assert store.working_copy(reply) is None
+    store.add_draft_attachment(fwd, "from-it.txt", b"copied from the mail", source_message_id=mid)
+    store.purge_messages([mid, other])
     assert store.working_copy(fwd)["body"] == TYPED
     assert [f.name for f in store.list_draft_attachments(fwd)] == ["a.txt"]
-    assert [d["id"] for d in store.list_open_drafts()] == [fwd]
+    assert store.draft_for_editor(fwd)["files_purged"] == 1
+    kept = store.draft_for_editor(reply)  # a mail of its own now, still in the thread
+    assert (kept["body"], kept["state"], kept["message_id"], kept["about_message_id"], kept["kind"]) == (
+        "my answer, never saved", "DRAFT", None, mid, "reply")
+    assert kept["from_addr"] == ME and kept["recipient"] == "customer@example.test"
+    assert store.get_draft_for_site(reply, "main") is None  # machines gain nothing by it
+    assert store.get_draft(untouched)["state"] == "REJECTED"
+    assert {d["id"] for d in store.list_open_drafts()} == {fwd, reply}
+    assert _auto(store, reply, kept["edit_rev"]) == kept["edit_rev"] + 1
+
+
+def test_purge_keeps_a_reply_saved_by_hand(store):
+    mid, _none = _reply(store, state="REJECTED")
+    did = store.create_draft(mid, "t1", "customer@example.test", "Re: Q", "quoted", "DRAFT", kind="reply")
+    _save(store, did, 0, body="Saved answer")
+    store.purge_messages([mid])
+    assert [(d["id"], d["body"], d["url"]) for d in store.list_open_drafts()] == [
+        (did, "Saved answer", f"/compose?draft_id={did}")]
+
+
+def test_a_refused_file_leaves_a_running_send_alone(store):
+    did = store.create_manual_draft(ME, "amy@example.com", "Hi", "first")
+    for n in range(10):
+        store.add_draft_attachment(did, f"{n}.txt", b"x")
+    start = threading.Event()
+    refused_one = threading.Event()
+
+    def sending():  # another thread's row, written and not committed yet
+        store.conn.execute(
+            "INSERT INTO audit_log(ts,actor,event) VALUES('2026-01-01','user','in-flight')")
+        start.set()
+        refused_one.wait(3)
+        store.conn.commit()
+
+    real = store._draft_attachment_refusal
+    store._draft_attachment_refusal = lambda *a: (refused_one.set(), real(*a))[1]
+    t = threading.Thread(target=sending)
+    t.start()
+    start.wait()
+    try:
+        with pytest.raises(DraftFileError, match="at most 10"):
+            store.add_draft_attachment(did, "11.txt", b"x")
+    finally:
+        refused_one.set()
+        t.join()
+    assert store.conn.execute(
+        "SELECT COUNT(*) FROM audit_log WHERE event='in-flight'").fetchone()[0] == 1
+
+
+def test_an_unknown_reply_warns_the_copy_kept_in_the_new_mail_editor(store):
+    mid, reply = _reply(store)
+    kept = store.ensure_blank_draft(ME, "main", kind="reply", about=mid)
+    fwd = store.ensure_blank_draft(ME, "main", kind="forward", about=mid)
+    assert not store.send_outcome_unknown(kept)
+    store.finish_send_record(store.begin_send_record(ME, "a@example.com", "s", "b", draft_id=reply), "UNKNOWN")
+    assert store.send_outcome_unknown(kept) and store.send_outcome_unknown(reply)
+    assert not store.send_outcome_unknown(fwd)
+
+
+def test_a_busy_database_holds_autosave_up_only_briefly(store, tmp_path):
+    did = store.create_manual_draft(ME, "amy@example.com", "Hi", "first")
+    store._work_conn  # noqa: B018 - open it before the lock
+    other = sqlite3.connect(tmp_path / "s.db")
+    other.execute("BEGIN IMMEDIATE")
+    began = time.monotonic()
+    with pytest.raises(sqlite3.OperationalError):
+        _auto(store, did, 0)
+    assert time.monotonic() - began < 1.5
+    other.rollback()
+    other.close()
+    assert _auto(store, did, 0) == 1
 
 
 def test_a_refused_or_failed_autosave_leaves_a_running_send_alone(store):

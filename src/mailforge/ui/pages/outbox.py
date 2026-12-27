@@ -89,7 +89,7 @@ def status_of(row: Any, kind: str) -> tuple[str, str, str]:
     if outcome == "SENT":
         return ("SENT", f"Sent {_local(_value(row, 'completed_at'))}".strip(), "success")
     if outcome == "FAILED":
-        reason = " ".join(str(_value(row, "error_text", "") or "").split())[:60]
+        reason = " ".join(str(_error(row) or "").split())[:60]
         return ("FAILED", f"Failed: {reason or 'SMTP refused it'}", "error")
     return ("IN_FLIGHT", "Sending, result not recorded", "error")
 
@@ -141,6 +141,11 @@ def _recipients(kind: str, row: Any) -> str:
         (_value(row, "recipient", "") if kind == "staged" else _value(row, "to_addrs", ""))
         or ""
     )
+
+
+def _error(row: Any) -> str:
+    """The mail server's own words, for the owner."""
+    return str(_value(row, "owner_error", "") or _value(row, "error_text", "") or "")
 
 
 def _copies(kind: str, row: Any) -> list[tuple[str, str]]:
@@ -404,13 +409,13 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
             note = _append_note(row)
             if note is not None:
                 ui.label(note[0]).style(f"font-size: 12px; color: {note[1]}")
-            if state == "SENT" and _value(row, "error_text", ""):
-                ui.label(str(_value(row, "error_text", ""))).style(
+            if state == "SENT" and _error(row):
+                ui.label(str(_error(row))).style(
                     "font-size: 12.5px; color: var(--danger-text); overflow-wrap: anywhere"
                 )
             if state == "FAILED":
                 ui.label(
-                    f"SMTP error: {str(_value(row, 'error_text', '') or '')}"
+                    f"SMTP error: {str(_error(row) or '')}"
                 ).style("font-size: 12.5px; color: var(--danger-text); overflow-wrap: anywhere")
             if state == "IN_FLIGHT":
                 ui.label(

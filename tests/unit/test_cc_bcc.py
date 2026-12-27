@@ -19,6 +19,7 @@ from mailforge.config import Settings
 from mailforge.db.store import open_store
 from mailforge.mail import sent_append, smtp_sender
 from mailforge.ui import presend
+from mailforge.ui.pages import outbox as outbox_page
 from mailforge.ui.pages import compose
 
 ME = USERS["sales"][1]
@@ -127,7 +128,7 @@ def test_the_confirm_holds_each_field(store):
 def test_a_refused_bcc_is_not_named_to_machines(store, monkeypatch, how):
     def send(**kwargs):
         if how == "refused_all":
-            raise smtplib.SMTPRecipientsRefused({kwargs["bcc"]: (550, f"no {BCC.upper()} here".encode())})
+            raise smtplib.SMTPRecipientsRefused({kwargs["bcc"]: (550, b'unknown user "hidden", see also elsewhere@forward.test')})
         return smtp_sender.SendResult("<m@example.test>", b"", refused=(kwargs["bcc"],))
 
     monkeypatch.setattr(smtp_sender, "send_email", send)
@@ -138,13 +139,19 @@ def test_a_refused_bcc_is_not_named_to_machines(store, monkeypatch, how):
     except smtplib.SMTPRecipientsRefused:
         pass
     row = store.list_sent_messages()[0]
-    assert "a Bcc recipient" in row["error_text"] and "hidden.one" not in row["error_text"].lower()
+    words = {"refused_all": "The mail server refused it (SMTP 550).",
+             "refused_some": "The mail server refused 1 of the recipients."}[how]
+    assert row["error_text"] == words
+    assert "hidden" in row["owner_error"]  # the owner's own page keeps the server's words
+    assert "hidden" in outbox_page._error(row)
     seen = json.dumps([
         triage_ops._outbox({"kind": "sent"}, "main", store, s),
         triage_ops._sent({"id": row["id"]}, "main", store, s),
         triage_ops._activity({}, "main", store, s),
     ], default=str)
-    assert "hidden.one" not in seen.lower() and "a Bcc recipient" in seen
+    assert words in seen and "a Bcc recipient" in seen
+    for part in ("hidden", "forward.test", "unknown user"):
+        assert part not in seen.lower()
 
 
 @pytest.mark.parametrize("field", ["cc", "bcc"])

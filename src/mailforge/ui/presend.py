@@ -631,7 +631,7 @@ def append_warning(store: Any, record_id: int | None) -> str:
         return "Sent. MailForge couldn't confirm whether the copy reached your Sent folder."
     if row is None:
         return ""
-    refused = str(_value(row, "error_text", "") or "").strip()
+    refused = str(_value(row, "owner_error", "") or _value(row, "error_text", "") or "").strip()
     if refused:  # the server took the mail for some recipients and refused others
         return f"Sent, but not to everyone. {refused}"
     status = str(_value(row, "imap_append", "") or "").upper()

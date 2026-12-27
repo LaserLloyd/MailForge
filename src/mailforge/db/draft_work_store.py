@@ -24,8 +24,10 @@ DRAFT_WORK_COLUMNS = {
         "compose_kind": "TEXT",  # new|reply|forward; NULL = written before this column
         "edit_rev": "INTEGER NOT NULL DEFAULT 0",
         "autosave_only": "INTEGER NOT NULL DEFAULT 0",  # never saved by hand: hidden from machines
+        "files_purged": "INTEGER NOT NULL DEFAULT 0",  # files that went with the mail they came from
     },
-    "sent_messages": {"cc_addrs": "TEXT", "bcc_addrs": "TEXT"},
+    # owner_error: the mail server's own words when a mail had Bcc; error_text is for everybody
+    "sent_messages": {"cc_addrs": "TEXT", "bcc_addrs": "TEXT", "owner_error": "TEXT"},
 }
 
 DRAFT_WORK_DDL = """
@@ -121,6 +123,8 @@ class DraftWorkStoreMixin:
         self.conn.executescript(DRAFT_WORK_DDL)
         self.conn.commit()
 
+    AUTOSAVE_WAIT_MS = 200
+
     # ------------------------------------------------------------------ writes
     @property
     def _work_conn(self) -> sqlite3.Connection:
@@ -176,6 +180,41 @@ class DraftWorkStoreMixin:
             )
             self._work_conn.commit()
 
+    def _keep_own_words(self, ids: list[int]) -> None:
+        """For a purge, inside its transaction: a reply the owner wrote in becomes a mail of
+        its own in Drafts (hidden from machines until saved by hand), and files copied from the
+        purged mail leave every draft, which then says so. Does NOT commit."""
+        marks = ",".join("?" for _ in ids)
+        mine = [int(r["id"]) for r in self.conn.execute(
+            f"SELECT id FROM drafts d WHERE message_id IN ({marks}) AND state IN {_REPLY_OPEN_SQL} AND ("
+            "EXISTS (SELECT 1 FROM draft_working_copies w WHERE w.draft_id=d.id) "
+            "OR COALESCE(human_edited,0)=1 OR (compose_kind='reply' AND updated_at<>created_at))",
+            tuple(ids))]
+        for did in mine:
+            self.conn.execute(
+                "UPDATE drafts SET sender_addr=COALESCE(NULLIF(sender_addr,''),(SELECT a.username "
+                "FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=drafts.message_id)), "
+                "about_message_id=message_id, message_id=NULL, compose_kind='reply', state='DRAFT', "
+                "autosave_only=1, edit_rev=edit_rev+1, "
+                # empty for machines anyway; the owner's page lists it by its working copy
+                "human_opened_at=COALESCE(human_opened_at, ?) WHERE id=?", (_now(), did))
+            self.conn.execute(
+                "INSERT OR IGNORE INTO draft_working_copies"
+                "(draft_id,from_addr,recipient,cc,bcc,subject,body,saved_at) "
+                "SELECT id,sender_addr,recipient,COALESCE(cc,''),COALESCE(bcc,''),subject,body,updated_at "
+                "FROM drafts WHERE id=?", (did,))
+            self.conn.execute(
+                "UPDATE draft_working_copies SET from_addr=(SELECT sender_addr FROM drafts WHERE id=?) "
+                "WHERE draft_id=? AND COALESCE(from_addr,'')=''", (did, did))
+        self._revoke_authorizations(mine, commit=False)  # type: ignore[attr-defined]
+        self.conn.execute(
+            "UPDATE drafts SET files_purged=files_purged+(SELECT COUNT(*) FROM draft_attachments f "
+            f"WHERE f.draft_id=drafts.id AND f.source_message_id IN ({marks})) WHERE id IN "
+            f"(SELECT draft_id FROM draft_attachments WHERE source_message_id IN ({marks}))",
+            (*ids, *ids))
+        self.conn.execute(
+            f"DELETE FROM draft_attachments WHERE source_message_id IN ({marks})", tuple(ids))
+
     def _refused(self, draft_id: int) -> DraftConflict:
         row = self._work_conn.execute(
             f"SELECT 1 FROM drafts WHERE id=? AND {_OPEN_SQL}", (int(draft_id),)
@@ -192,6 +231,8 @@ class DraftWorkStoreMixin:
         did = int(draft_id)
         with self._draft_lock:
             try:
+                # Runs on the page's event loop: a short wait, and the editor tries again.
+                self._work_conn.execute(f"PRAGMA busy_timeout={self.AUTOSAVE_WAIT_MS}")
                 cur = self._work_conn.execute(
                     f"UPDATE drafts SET edit_rev=edit_rev+1 WHERE id=? AND edit_rev=? AND {_OPEN_SQL}",
                     (did, int(expect_rev)),
@@ -216,6 +257,8 @@ class DraftWorkStoreMixin:
             except BaseException:
                 self._work_conn.rollback()
                 raise
+            finally:
+                self._work_conn.execute("PRAGMA busy_timeout=5000")
         return int(expect_rev) + 1
 
     def save_draft_by_hand(

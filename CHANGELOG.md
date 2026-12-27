@@ -15,6 +15,7 @@ Published by Laser Lloyd — https://www.laserlloyd.com
 - **A reopened reply stays in its thread** and marks the answered mail when it goes.
 - The new-mail page has Discard draft and a link to all drafts; its two lists of saved and sent mail are gone (see Drafts and Sent).
 - The Sent page shows Cc and Bcc.
+- Deleting a mail for good keeps a reply you wrote under it (in Drafts) and removes the files a draft took from it; the draft says so.
 
 **Going back to 0.15.0:** it ignores the Cc and Bcc of drafts that are still open (check before you send one), and it does not show text that was only autosaved, not saved with Save draft.
 

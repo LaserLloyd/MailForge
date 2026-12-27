@@ -54,6 +54,9 @@ class DraftFilesStoreMixin:
         sent = {r["name"] for r in self.conn.execute("PRAGMA table_info(sent_messages)")}
         if "files_json" not in sent:
             self.conn.execute("ALTER TABLE sent_messages ADD COLUMN files_json TEXT")
+        kept = {r["name"] for r in self.conn.execute("PRAGMA table_info(draft_attachments)")}
+        if "source_message_id" not in kept:
+            self.conn.execute("ALTER TABLE draft_attachments ADD COLUMN source_message_id INTEGER")
         self.conn.commit()
 
     # ------------------------------------------------------------------ reads
@@ -85,8 +88,10 @@ class DraftFilesStoreMixin:
 
     # ----------------------------------------------------------------- writes
     def add_draft_attachment(
-        self, draft_id: int, name: str, content: bytes, *, added_by: str = "user"
+        self, draft_id: int, name: str, content: bytes, *, added_by: str = "user",
+        source_message_id: int | None = None,
     ) -> DraftFile:
+        """``source_message_id`` = the mail this file was copied from; purged with it."""
         blob = bytes(content)
         if not blob:
             raise DraftFileError("An empty file cannot be added to a draft.")
@@ -99,35 +104,44 @@ class DraftFilesStoreMixin:
         max_files = _df.MAX_FILES
         max_total = _df.MAX_TOTAL_BYTES
         agent_total = _df.MAX_AGENT_STORED_BYTES
-        cur = self.conn.execute(
-            "INSERT INTO draft_attachments(draft_id,filename,size_bytes,sha256,added_by,"
-            "created_at,allowed_at,content) "
-            "SELECT :d,:name,:size,:sha,:by,:now,"
-            "CASE WHEN :agent=1 THEN NULL ELSE :now END,:content "
-            "WHERE EXISTS (SELECT 1 FROM drafts WHERE id=:d AND state IN "
-            f"{_OPEN_STATES} AND (:agent=0 OR (author=:by AND human_opened_at IS NULL "
-            "AND COALESCE(human_edited,0)=0))) "
-            "AND (SELECT COUNT(*) FROM draft_attachments WHERE draft_id=:d) < :max_files "
-            "AND (SELECT COALESCE(SUM(size_bytes),0) FROM draft_attachments WHERE draft_id=:d) "
-            "+ :size <= :max_total "
-            "AND (:agent=0 OR (SELECT COALESCE(SUM(size_bytes),0) FROM draft_attachments) "
-            "+ :size <= :agent_total)",
-            {
-                "d": int(draft_id),
-                "name": clean,
-                "size": size,
-                "sha": sha,
-                "by": by,
-                "now": now,
-                "agent": is_agent,
-                "content": sqlite3.Binary(blob),
-                "max_files": max_files,
-                "max_total": max_total,
-                "agent_total": agent_total,
-            },
-        )
+        # Not on the shared connection: undoing a refusal there would also undo what
+        # another thread has written and not committed yet, such as a send record.
+        with self._draft_lock:  # type: ignore[attr-defined]
+            conn = self._work_conn  # type: ignore[attr-defined]
+            try:
+                cur = conn.execute(
+                    "INSERT INTO draft_attachments(draft_id,filename,size_bytes,sha256,added_by,"
+                    "created_at,allowed_at,content,source_message_id) "
+                    "SELECT :d,:name,:size,:sha,:by,:now,"
+                    "CASE WHEN :agent=1 THEN NULL ELSE :now END,:content,:source "
+                    "WHERE EXISTS (SELECT 1 FROM drafts WHERE id=:d AND state IN "
+                    f"{_OPEN_STATES} AND (:agent=0 OR (author=:by AND human_opened_at IS NULL "
+                    "AND COALESCE(human_edited,0)=0))) "
+                    "AND (SELECT COUNT(*) FROM draft_attachments WHERE draft_id=:d) < :max_files "
+                    "AND (SELECT COALESCE(SUM(size_bytes),0) FROM draft_attachments WHERE draft_id=:d) "
+                    "+ :size <= :max_total "
+                    "AND (:agent=0 OR (SELECT COALESCE(SUM(size_bytes),0) FROM draft_attachments) "
+                    "+ :size <= :agent_total)",
+                    {
+                        "d": int(draft_id),
+                        "name": clean,
+                        "size": size,
+                        "sha": sha,
+                        "by": by,
+                        "now": now,
+                        "agent": is_agent,
+                        "content": sqlite3.Binary(blob),
+                        "max_files": max_files,
+                        "max_total": max_total,
+                        "agent_total": agent_total,
+                        "source": source_message_id,
+                    },
+                )
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
         if cur.rowcount == 1:
-            self.conn.commit()
             return DraftFile(
                 id=int(cur.lastrowid),
                 name=clean,
@@ -136,7 +150,6 @@ class DraftFilesStoreMixin:
                 added_by=by,
                 allowed=not is_agent,
             )
-        self.conn.rollback()
         raise DraftFileError(self._draft_attachment_refusal(
             int(draft_id), by, size, max_files, max_total, agent_total,
         ))

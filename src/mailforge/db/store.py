@@ -1632,6 +1632,7 @@ class Store(
         *,
         smtp_message_id: str | None = None,
         error_text: str | None = None,
+        owner_error: str | None = None,
     ) -> None:
         """Stamp the transmission result on an open send record."""
         value = str(outcome or "").upper()
@@ -1639,11 +1640,12 @@ class Store(
             raise ValueError("outcome must be SENT|FAILED|UNKNOWN")
         self.conn.execute(
             "UPDATE sent_messages SET outcome=?,smtp_message_id=?,error_text=?,"
-            "completed_at=? WHERE id=?",
+            "owner_error=?,completed_at=? WHERE id=?",
             (
                 value,
                 smtp_message_id,
                 (str(error_text)[:500] if error_text else None),
+                (str(owner_error)[:500] if owner_error else None),
                 _now(),
                 int(record_id),
             ),
@@ -1686,12 +1688,17 @@ class Store(
 
     def send_outcome_unknown(self, draft_id: int) -> bool:
         """True when a transmission of this draft, or of another reply to the same mail, was
-        started, nobody knows how it ended, and no reply to that mail went out since."""
+        started, nobody knows how it ended, and no reply to that mail went out since. A
+        reply written in the new-mail editor counts like one under the mail; a forward does not."""
+        def answers(t: str) -> str:
+            return (f"COALESCE({t}.message_id, CASE WHEN COALESCE({t}.compose_kind,'')<>'forward' "
+                    f"THEN {t}.about_message_id END)")
+
         return self.conn.execute(
-            "SELECT 1 FROM sent_messages s JOIN drafts d ON d.id=s.draft_id, drafts me "
-            "WHERE me.id=? AND s.outcome='UNKNOWN' AND (d.id=me.id OR d.message_id=me.message_id) "
+            f"SELECT 1 FROM sent_messages s JOIN drafts d ON d.id=s.draft_id, drafts me "
+            f"WHERE me.id=? AND s.outcome='UNKNOWN' AND (d.id=me.id OR {answers('d')}={answers('me')}) "
             "AND NOT EXISTS (SELECT 1 FROM sent_messages s2 JOIN drafts d2 ON d2.id=s2.draft_id "
-            "WHERE s2.outcome='SENT' AND s2.id>s.id AND d2.message_id=me.message_id) LIMIT 1",
+            f"WHERE s2.outcome='SENT' AND s2.id>s.id AND d2.message_id={answers('me')}) LIMIT 1",
             (int(draft_id),),
         ).fetchone() is not None
 
@@ -2087,15 +2094,9 @@ class Store(
             self.conn.execute(
                 f"DELETE FROM attachments WHERE message_id IN ({placeholders})", tuple(ids)
             )
+            self._keep_own_words(ids)
             self.conn.execute(
                 "DELETE FROM draft_attachments WHERE draft_id IN "
-                f"(SELECT id FROM drafts WHERE message_id IN ({placeholders}))",
-                tuple(ids),
-            )
-            # The autosaved copy of a reply under it goes with the reply. A mail of the
-            # owner's own that only quotes or forwards it stays: those are their words.
-            self.conn.execute(
-                "DELETE FROM draft_working_copies WHERE draft_id IN "
                 f"(SELECT id FROM drafts WHERE message_id IN ({placeholders}))",
                 tuple(ids),
             )
