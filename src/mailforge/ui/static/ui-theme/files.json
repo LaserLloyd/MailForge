@@ -1,7 +1,7 @@
 {
   "name": "ThemeForge",
-  "version": "2.4.3",
-  "hash": "f4a531940a21",
+  "version": "2.4.4",
+  "hash": "640c8390c208",
   "repo": "LaserLloyd/ThemeForge",
   "parts": {
     "core": {
@@ -130,16 +130,16 @@
     }
   },
   "files": {
-    "VERSION": "1b9e6cfe84bb1f290b0d194b44fcb0a414715677d6da0cabadf57ba3a12eb948",
-    "adapters/quasar.css": "a014ab4b6d8b96d21892dd0be2e1ad2d54982c5f92a9e9490604678e0c7b6c3d",
-    "adapters/quasar.js": "e79a0912cda1143dc8073341e5eb0f66e6e2bd55bd488f6fc5cd39fe9b4169e1",
+    "VERSION": "0e657b8e67f69d84482b524ce01bdadf549f8e7c2692cc4f3dfd05655bb80056",
+    "adapters/quasar.css": "1b976282cb269467d9ed65f898256685e827f85ae6ac4b3b8dcda221652f2f94",
+    "adapters/quasar.js": "ab8705e3a83baced7a1f5c5413c64974523403258862bffa380cd4c713d8228f",
     "parts/core.md": "349fa70466533d6a4ed670b7c17fbc3f44b1d5c404b2500a08b2e513f90ce6b6",
     "parts/index.md": "bdc1d63ee5915f184bd90102636bc92462b25264272a081dbf09c955bec75495",
-    "themes.json": "57953aca56616596174319919a266a73331f24553c153ac85d563206e511bd8e",
-    "ui-components.css": "915632267f4da332bb9746681554a7fb31a32949fc404cbcf8b933aa494654ef",
-    "ui-theme-base.css": "a34a2f1b8321ac6efac4cd7df5cf0ed4c8ddba75654220f893cacc45b5b79817",
-    "ui-theme.css": "4f2d98fb91049986d68539f52798b8679f5b6b89f703f6b6ea2b3d3d77406f89",
-    "ui-theme.js": "bb3568ac3abcb40c1adfed3475dd684c8d6064136a4ca5cb10ab90548f47203b"
+    "themes.json": "089b6f3ab38c6d419bbaf8bc337c9fb94e5593367181ad1935225ce8f9fe2f6c",
+    "ui-components.css": "b952683eff0f6cb2166891dee77c158b046765bea64bc73599023b99d611d96d",
+    "ui-theme-base.css": "15551e33a6716a272fc22e888eaa7b3c6897bf9e155a0b93532d21f61e1310b4",
+    "ui-theme.css": "d194df292c0be6b599f067fa0ec1f95ea5db31ea35903e95cb56dfbb41d1eeb6",
+    "ui-theme.js": "277c8aece7d193a55787899c0fab076641e3700e667ea5bf0c214549d1494b2d"
   },
   "subset": {
     "adapters": [
