@@ -619,6 +619,7 @@ def render(
             new_id = store.create_draft(  # type: ignore[attr-defined]
                 int(message_id), draft["thread_id"], recipient, draft["subject"], "", "DRAFT",
                 sender_addr=draft["sender_addr"], site_id=draft["site_id"], kind="reply")
+            store.carry_author(int(new_id), presend.draft_author(draft))  # type: ignore[attr-defined]
             store.autosave_draft(  # type: ignore[attr-defined]
                 int(new_id), **_fields(), body=str(state["body"] or ""), expect_rev=0)
         except Exception as e:  # noqa: BLE001

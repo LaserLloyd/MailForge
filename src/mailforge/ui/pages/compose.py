@@ -701,6 +701,7 @@ def render(
             frm, _site_for_sender(settings, frm),
             kind=state["kind"] or "new", about=state["about"],
         ))
+        store.carry_author(state["id"], state["author"])  # type: ignore[attr-defined]
         saver.rev = 0
         _new_draft_shown()
         return True

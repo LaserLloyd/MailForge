@@ -141,6 +141,19 @@ class DraftWorkStoreMixin:
             self.conn.commit()
         return int(cur.lastrowid or 0)
 
+    def carry_author(self, draft_id: int, author: str | None) -> None:
+        """The owner kept an agent's (edited) text as a new draft: the Send confirm must still
+        say who wrote it and ask for the read tick. Opened and edited, so no agent owns it."""
+        if not author:
+            return
+        with self._draft_lock:
+            now = _now()
+            self.conn.execute(
+                "UPDATE drafts SET author=?, human_opened_at=?, human_edited=1 WHERE id=?",
+                (str(author), now, int(draft_id)),
+            )
+            self.conn.commit()
+
     def _refused(self, draft_id: int) -> DraftConflict:
         row = self.conn.execute(
             f"SELECT 1 FROM drafts WHERE id=? AND {_OPEN_SQL}", (int(draft_id),)

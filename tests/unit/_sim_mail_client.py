@@ -296,6 +296,30 @@ async def test_conflict_load_the_other_version_or_keep_mine(tmp_path, monkeypatc
     store.close()
 
 
+async def test_an_agents_text_kept_as_a_new_draft_still_names_the_agent(tmp_path):
+    """Its Send confirm asks for the read tick, after a reload too, and no agent owns it."""
+    from mailforge.ui import presend
+
+    store, _ = _store(tmp_path)
+    did = _manual(store)
+    store.conn.execute("UPDATE drafts SET author='agent:helper' WHERE id=?", (did,))
+    store.conn.commit()
+    async with user_simulation(_compose_root(store, draft_id=did)) as user:
+        await user.open("/")
+        store.mark_manual_draft_sent(did)
+        _labelled(user, ui.textarea, "Message").value = "Hi Bob, changed"
+        await user.should_see("This draft was already sent or deleted.")
+        user.find(kind=ui.button, content="Keep mine as a new draft").click()
+        assert await _until(lambda: len(_rows(store)) == 1 and _rows(store)[0]["id"] != did)
+    row = store.draft_for_editor(_rows(store)[0]["id"])
+    assert presend.draft_author(row) == "agent:helper"
+    assert row["human_opened_at"] and row["human_edited"] == 1
+    info = presend.make_confirm_info(store, recipients="new@example.test", subject="s", body=row["body"],
+                                     author=presend.draft_author(row), draft_id=row["id"])
+    assert info.needs_read_tick
+    store.close()
+
+
 async def test_a_draft_sent_elsewhere_offers_only_keeping_mine(tmp_path):
     store, _ = _store(tmp_path)
     did = _manual(store)
