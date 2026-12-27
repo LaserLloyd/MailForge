@@ -389,7 +389,7 @@ async def test_a_reopened_reply_stays_in_its_thread_and_the_form_is_clean(
     monkeypatch.setattr(smtp_sender, "send_email", _REAL_SEND_EMAIL)
     monkeypatch.setattr("mailforge.secrets.get_smtp_secret", lambda _u: SecretStr("test-only"))
     _Server.sent = []
-    monkeypatch.setattr("mailforge.mail.sent_append.append_to_sent", lambda *a: ("SKIPPED", "", ""))
+    monkeypatch.setattr("mailforge.mail.sent_append.append_to_sent", lambda *a: ("OK", "Sent", ""))
     async with user_simulation(_compose_root(store, draft_id=did)) as user:
         await user.open("/")
         assert _by_testid(user, "compose-title")[0].text == "Reply"
@@ -670,7 +670,9 @@ async def test_an_ai_revision_never_writes_over_another_windows_save(tmp_path):
         assert store.get_draft(did)["body"] == "saved in the other window"
     async with user_simulation(_reader_root(store, mid)) as user:
         await user.open("/")
-        user.find(kind=ui.button, content="Apply this version").click()
+        # the editor's own drawer; the reader's is the first and is not offered beside an editor
+        _fire([e for e in user.client.elements.values()
+               if isinstance(e, ui.button) and e.text == "Apply this version"][-1], "click")
         assert await _until(lambda: "Friday is fine" in store.get_draft(did)["body"])
         _type_reply(user, "Friday is fine, really.")  # the editor carries the new number
         assert await _until(lambda: (store.working_copy(did) or {"body": ""})["body"] == "Friday is fine, really.")

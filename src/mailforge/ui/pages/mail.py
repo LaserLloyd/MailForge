@@ -701,6 +701,7 @@ def _message_reader(
         draft_id=int(_value(working, "id")) if working is not None else None,
         current_body=_current_body,
         apply_body=_apply_body,
+        current_rev=lambda: int(_value(working, "edit_rev", 0) or 0),
     )
 
     def _quick_reader(action: str, role: str = "", day: str = "") -> None:
