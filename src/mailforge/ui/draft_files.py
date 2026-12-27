@@ -78,6 +78,7 @@ def render(
     draft_id: Callable[[], int | None],
     ensure_draft: Callable[[], int],
     editable: Callable[[], bool],
+    on_change: Callable[[], Any] | None = None,
 ) -> Callable[[], None]:
     """Draw the block where it is called; returns the function that redraws it.
     Its ``busy()`` says whether a file is still on its way."""
@@ -309,6 +310,8 @@ def render(
     def refresh() -> None:
         _list.refresh()
         _sync_uploader()
+        if on_change is not None:
+            on_change()
 
     with block:
         watch = ui.timer(1.0, _watch, active=False)

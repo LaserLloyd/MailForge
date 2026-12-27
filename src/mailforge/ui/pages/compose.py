@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
@@ -12,12 +13,15 @@ from urllib.parse import urlencode
 
 from nicegui import run, ui
 
-from ...mail.draft_files import DraftFileError
+from ...db.draft_work_store import DraftConflict
+from ...mail.draft_files import DraftFileError, clean_name
 from ...mail.markdown import markdown_to_safe_html
 from ...response_templates import expand_template
 from ...security.inbound_screening import ai_may_read
 from ...signatures import append_signature, signature_for, swap_signature
 from .. import draft_files, presend, theme
+from ..address_field import AddressField
+from ..autosave import Autosave
 from ..confirm import ask_first
 from ..markdown import safe_markdown
 
@@ -460,6 +464,25 @@ def evaluate_compose(
     )
 
 
+def _unavailable(title: str, text: str, *, link: tuple[str, str] | None = None,
+                 retry: str = "") -> None:
+    """A draft that cannot be edited: say why, and never show an empty editor that
+    could write over it."""
+    with ui.card().classes("w-full bb-card").style(
+        "padding: 16px; max-width: 820px; gap: 8px"
+    ).props("data-testid=compose-unavailable"):
+        ui.label(title).classes("mf-h")
+        ui.label(text).style("color: var(--text-secondary); overflow-wrap: anywhere")
+        with ui.row().classes("items-center bb-toolbar").style("gap: 12px"):
+            if retry:
+                ui.button("Try again", on_click=lambda: ui.navigate.to(retry)).props(
+                    "outline no-caps color=primary")
+            if link is not None:
+                ui.link(link[0], link[1])
+            ui.link("Drafts", "/drafts")
+            ui.link("Sent", "/sent")
+
+
 def render(
     store: object,
     settings: object,
@@ -470,6 +493,7 @@ def render(
     account: str = "",
     reply_to: int | None = None,
     forward: int | None = None,
+    cc: str = "",
 ) -> None:
     """Render compose; Reply query values and saved drafts are safely reopened.
 
@@ -478,34 +502,16 @@ def render(
     config. ``reply_to`` is the local id of the message being answered: its
     Message-ID becomes In-Reply-To/References so the recipient's client
     threads it, and its text is quoted under the cursor. ``forward`` is the
-    local id of a mail to pass on: text only, to nobody until an address is typed.
+    local id of a mail to pass on: to nobody until an address is typed.
+    A link can only fill the form in: it never saves or sends.
     """
     usernames = _account_usernames(settings)
     if not usernames:
         ui.label("No mailbox configured. Finish setup first.").style("color: var(--danger-text)")
         return
 
-    replied: Any = None
-    if reply_to is not None:
-        try:
-            replied = store.get_message(int(reply_to))  # type: ignore[attr-defined]
-        except Exception as e:  # noqa: BLE001
-            log.warning("could not load reply target %s: %s", reply_to, e)
-        if replied is not None and not account:
-            try:
-                account = store.account_username(_value(replied, "account_id")) or ""  # type: ignore[attr-defined]
-            except Exception:  # noqa: BLE001
-                account = ""
-    in_reply_to = str(_value(replied, "message_id", "") or "") or None
-    passed_on: Any = store.get_message(int(forward)) if forward is not None and draft_id is None else None  # type: ignore[attr-defined]
-    if passed_on is not None and (_value(passed_on, "purged_at") or bool(_value(passed_on, "quarantined", 0))
-                                  or not ai_may_read(_value(passed_on, "screening_status", ""))):
-        ui.notify("Held mail cannot be forwarded. Clear it first.", type="warning")
-        passed_on = None
-    if passed_on is not None and not account:
-        account = store.account_username(_value(passed_on, "account_id")) or ""  # type: ignore[attr-defined]
-
-    saved = None
+    saved: Any = None
+    original = ""  # the text saved in the draft, without what autosave holds
     if draft_id is not None:
         # The owner has the draft open: no agent may change it from now on.
         # Marked BEFORE the text is read, so nothing can be swapped in between.
@@ -516,11 +522,54 @@ def render(
             except Exception as e:  # noqa: BLE001
                 log.warning("mark_draft_human_opened failed: %s", e)
         try:
-            saved = store.get_manual_draft(int(draft_id))  # type: ignore[attr-defined]
+            saved = store.draft_for_editor(int(draft_id))  # type: ignore[attr-defined]
+            if saved is not None:
+                original = str(_value(store.get_draft(int(draft_id)), "body", "") or "")  # type: ignore[attr-defined]
         except Exception as e:  # noqa: BLE001
-            log.warning("could not load manual draft %s: %s", draft_id, e)
+            log.warning("could not load draft %s: %s", draft_id, e)
+            _unavailable("This draft could not be loaded", f"{e}. Nothing was changed.",
+                         retry=_draft_url(draft_id))
+            return
         if saved is None:
-            ui.notify("Saved draft not found.", type="warning")
+            _unavailable("This draft does not exist any more", "It was sent or deleted.")
+            return
+        if saved["message_id"] is not None:
+            _unavailable(
+                "This draft is a reply under its mail", "It is written there.",
+                link=("Open the mail", f"/mail/{int(saved['message_id'])}?draft=open"))
+            return
+        if str(saved["state"] or "").upper() != "DRAFT":
+            _unavailable("This mail was already sent", "A sent mail cannot be edited.")
+            return
+
+    replied: Any = None
+    passed_on: Any = None
+    if saved is None:
+        if reply_to is not None:
+            try:
+                replied = store.get_message(int(reply_to))  # type: ignore[attr-defined]
+            except Exception as e:  # noqa: BLE001
+                log.warning("could not load reply target %s: %s", reply_to, e)
+        if forward is not None:
+            passed_on = store.get_message(int(forward))  # type: ignore[attr-defined]
+        if passed_on is not None and (
+                _value(passed_on, "purged_at") or bool(_value(passed_on, "quarantined", 0))
+                or not ai_may_read(_value(passed_on, "screening_status", ""))):
+            ui.notify("Held mail cannot be forwarded. Clear it first.", type="warning")
+            passed_on = None
+    elif saved["about_message_id"] is not None and saved["compose_kind"] in ("reply", "forward"):
+        about_row = store.get_message(int(saved["about_message_id"]))  # type: ignore[attr-defined]
+        if saved["compose_kind"] == "reply":
+            replied = about_row
+        else:
+            passed_on = about_row
+    source = passed_on if passed_on is not None else replied
+    if saved is None and source is not None and not account:
+        try:
+            account = store.account_username(_value(source, "account_id")) or ""  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            account = ""
+    in_reply_to = str(_value(replied, "message_id", "") or "") or None
 
     selected_template = None
     if saved is None and template_id is not None:
@@ -568,26 +617,37 @@ def render(
                 _value(replied, "received_at"),
                 str(_value(replied, "sanitized_text", "") or ""),
             )
-    if passed_on is not None:
+    if saved is None and passed_on is not None:
         old = theme.clean_subject(_value(passed_on, "subject"))
         subject = old if old.lower().startswith(("fwd:", "fw:")) else f"Fwd: {old}"
         prefill_body = forwarded_body(passed_on)
-    source = passed_on if passed_on is not None else replied
+
+    if saved is None:
+        new_kind = "forward" if passed_on is not None else "reply" if replied is not None else None
+        shown_kind = new_kind
+        about = int(_value(source, "id")) if source is not None else None
+    else:
+        new_kind = None  # a saved draft keeps its own
+        shown_kind = saved["compose_kind"]
+        about = saved["about_message_id"]
     state: dict[str, Any] = {
         "id": int(_value(saved, "id")) if saved is not None else None,
-        "rev": int(_value(saved, "edit_rev", 0) or 0) if saved is not None else None,
-        "about": int(_value(source, "id")) if source is not None else None,
-        "kind": ("forward" if passed_on is not None else "reply" if replied is not None else None)
-        if saved is None else None,  # a saved draft keeps its own
+        "about": about,
+        "kind": new_kind,
+        "forward": shown_kind == "forward" and about is not None,
+        "refused": [],
         "from": from_addr,
         "to": str(_value(saved, "recipient", to) or ""),
+        "cc": str(_value(saved, "cc", cc) or ""),
+        "bcc": str(_value(saved, "bcc", "") or ""),
         "subject": str(_value(saved, "subject", subject or template_subject) or ""),
         "body": str(_value(saved, "body", prefill_body) or ""),
         "in_reply_to": in_reply_to,
+        "replied": int(_value(replied, "id")) if replied is not None else None,
         "sig": "",  # the signature text MailForge itself last inserted
         # who wrote the saved text, and what it was when the page opened
         "author": presend.draft_author(saved) if saved is not None else None,
-        "loaded": str(_value(saved, "body", "") or "").strip() if saved is not None else "",
+        "loaded": original.strip(),
         "edited": bool(int(_value(saved, "human_edited", 0) or 0)) if saved is not None else True,
     }
     if saved is None:
@@ -596,22 +656,90 @@ def render(
         state["body"] = append_signature(state["body"], _sig)
         state["sig"] = _sig if state["body"] != prefill_body else ""
 
-    with ui.row().classes("w-full items-center no-wrap").style("gap: 8px"):
+    page_client = ui.context.client
+
+    with ui.row().classes("w-full items-center").style("gap: 8px"):
         ui.button(icon="arrow_back", on_click=lambda: ui.navigate.to("/mail")).props(
             'flat round dense aria-label="Back to the inbox"'
         )
-        ui.label("New mail" if state["id"] is None else "Edit saved draft").style(
-            "font-weight: 700; font-size: 18px"
-        )
-        if state["id"] is not None:
-            theme.badge(f"Draft {state['id']}", "accent")
+        title = {"reply": "Reply", "forward": "Forward"}.get(
+            str(shown_kind or ""), "New mail" if saved is None else "Draft")
+        ui.label(title).style("font-weight: 700; font-size: 18px").props(
+            "data-testid=compose-title")
+        badge_box = ui.element("div")
+        with badge_box:
+            if state["id"] is not None:
+                theme.badge(f"Draft {state['id']}", "accent")
         author_lbl = None
         if presend.agent_label(state["author"]):
             author_lbl = ui.label(f"Written by {presend.agent_label(state['author'])}").style(
                 "font-size: 12.5px; font-weight: 700; color: var(--text-secondary)"
             ).props("data-testid=compose-author")
+        ui.space()
+        ui.link("All drafts", "/drafts").classes("mf-alllink").props(
+            "data-testid=compose-all-drafts")
 
-    with ui.card().classes("w-full bb-card").style(
+    def _new_draft_shown() -> None:
+        """A draft now exists: the address leads back to it."""
+        try:
+            page_client.run_javascript(
+                f"history.replaceState(history.state, '', {json.dumps(_draft_url(state['id']))})")
+            discard_btn.set_visibility(True)
+            badge_box.clear()
+            with badge_box:
+                theme.badge(f"Draft {state['id']}", "accent")
+        except Exception as e:  # noqa: BLE001 - the page is gone; the draft is kept
+            log.debug("could not update the page for a new draft: %s", e)
+
+    def _ensure() -> bool:
+        """The one step that makes the draft autosave, uploads and "Attach them" need;
+        True when it made it."""
+        if state["id"] is not None:
+            return False
+        frm = _values()[0]
+        state["id"] = int(store.ensure_blank_draft(  # type: ignore[attr-defined]
+            frm, _site_for_sender(settings, frm),
+            kind=state["kind"] or "new", about=state["about"],
+        ))
+        saver.rev = 0
+        _new_draft_shown()
+        return True
+
+    def _write() -> int:
+        _ensure()
+        return int(store.autosave_draft(  # type: ignore[attr-defined]
+            state["id"],
+            from_addr=str(from_sel.value or state["from"]),
+            recipient=to_field.value,
+            cc=cc_field.value,
+            bcc=bcc_field.value,
+            subject=str(subj_in.value or ""),
+            body=str(body_in.value or ""),
+            expect_rev=saver.rev,
+        ))
+
+    def _load_other() -> None:
+        saver.stop()
+        ui.navigate.to(_draft_url(state["id"]))
+
+    def _keep_mine() -> None:
+        state["id"] = None
+        saver.resume(0)
+        saver.touch()
+        if saver.save_now():
+            refresh_files()
+            ui.notify("Kept as a new draft. Files stay with the old one.", type="positive")
+
+    saver = Autosave(
+        _write, rev=int(_value(saved, "edit_rev", 0) or 0),
+        on_load=_load_other, on_keep=_keep_mine,
+    )
+
+    def _typed(key: str, value: Any) -> None:
+        state[key] = value or ""
+        saver.touch()
+
+    with ui.card().classes("w-full bb-card mf-autosave").style(
         "gap: 12px; padding: 16px; max-width: 820px"
     ):
         from_sel = ui.select(
@@ -620,6 +748,7 @@ def render(
             label="From",
             on_change=lambda e: _from_changed(e.value),
         ).props("outlined dense").classes("w-full")
+
         def _from_changed(value: Any) -> None:
             state.update({"from": value})
             new_sig = signature_for(settings, value)
@@ -630,24 +759,90 @@ def render(
                 state["sig"] = new_sig
             elif not state["sig"] and not current.strip():
                 state["sig"] = new_sig
+            saver.touch()
 
-        if passed_on is not None and _value(passed_on, "has_attachments", 0):
-            names = [str(a["filename"] or "") for a in store.list_attachments(int(_value(passed_on, "id")))]  # type: ignore[attr-defined]
-            ui.label("Only the text is forwarded. These files stay behind: "
-                     + ", ".join(n for n in names if n)[:300]
-                     + ". Download them from the mail and add them below if they should go along."
-                     ).style(
-                "font-size: 12.5px; color: var(--warning-text); overflow-wrap: anywhere").props(
-                "data-testid=forward-note")
-        to_in = ui.input(
-            "To",
-            value=state["to"],
-            on_change=lambda e: state.update(to=e.value or ""),
-        ).props("outlined dense").classes("w-full")
+        if saved is not None and saved["about_message_id"] is not None and (
+                saved["compose_kind"] is None or (shown_kind == "reply" and in_reply_to is None)):
+            ui.label("This goes out as a new mail, not as a reply in the thread.").classes(
+                "mf-note").props("data-testid=compose-unthreaded")
+
+        @ui.refreshable
+        def _forward_note() -> None:
+            if not state["forward"]:
+                return
+            sources = [clean_name(str(a["filename"] or "file"))
+                       for a in store.list_attachments(int(state["about"]))]  # type: ignore[attr-defined]
+            have = ([f.name for f in store.list_draft_attachments(state["id"])]  # type: ignore[attr-defined]
+                    if state["id"] is not None else [])
+            missing = [n for n in sources if n not in have]
+            if not missing:
+                return
+            count = len(missing)
+            with ui.column().classes("w-full").style("gap: 4px"):
+                ui.label(
+                    f"{count} file{'s are' if count != 1 else ' is'} not attached yet: "
+                    + ", ".join(missing)[:300]
+                ).style("font-size: 12.5px; color: var(--warning-text); overflow-wrap: anywhere"
+                        ).props("data-testid=forward-note")
+                for name, why in state["refused"]:
+                    ui.label(f"{name}: {why}" if name else why).style(
+                        "font-size: 12.5px; color: var(--danger-text); overflow-wrap: anywhere"
+                    ).props("data-testid=forward-refused")
+                ui.button("Attach them", icon="attach_file", on_click=_attach).props(
+                    "outline dense no-caps color=primary data-testid=forward-attach")
+
+        def _attach() -> None:
+            if not _may_change_files():
+                ui.notify("This draft can no longer be changed.", type="warning")
+                return
+            try:
+                created = _ensure()
+                added, refused = attach_source_files(store, state["id"], int(state["about"]))
+            except Exception as e:  # noqa: BLE001
+                log.warning("could not attach the forwarded files: %s", type(e).__name__)
+                ui.notify(f"The files could not be attached: {e}", type="negative")
+                return
+            state["refused"] = refused
+            if created:
+                saver.touch()
+            refresh_files()
+            _forward_note.refresh()
+            for name, why in refused:
+                ui.notify(f"{name}: {why}" if name else why, type="warning")
+            if added:
+                ui.notify(f"Attached {', '.join(added)}.", type="positive")
+
+        _forward_note()
+
+        def _others(own: str):
+            return lambda: [f.value for f in (to_field, cc_field, bcc_field)
+                            if f is not fields[own]]
+
+        fields: dict[str, AddressField] = {}
+        to_field = fields["to"] = AddressField(
+            store, "To", value=state["to"], testid="compose-to",
+            on_change=lambda v: _typed("to", v), others=_others("to"))
+        more_btn = ui.button("Cc/Bcc", on_click=lambda: _show_copies()).props(
+            "flat dense no-caps color=primary data-testid=compose-ccbcc").classes("self-start")
+        with ui.column().classes("w-full").style("gap: 12px") as copies:
+            cc_field = fields["cc"] = AddressField(
+                store, "Cc", value=state["cc"], testid="compose-cc",
+                on_change=lambda v: _typed("cc", v), others=_others("cc"))
+            bcc_field = fields["bcc"] = AddressField(
+                store, "Bcc", value=state["bcc"], testid="compose-bcc",
+                on_change=lambda v: _typed("bcc", v), others=_others("bcc"))
+
+        def _show_copies() -> None:
+            copies.set_visibility(True)
+            more_btn.set_visibility(False)
+
+        filled = bool(state["cc"].strip() or state["bcc"].strip())
+        copies.set_visibility(filled)
+        more_btn.set_visibility(not filled)
         subj_in = ui.input(
             "Subject",
             value=state["subject"],
-            on_change=lambda e: state.update(subject=e.value or ""),
+            on_change=lambda e: _typed("subject", e.value),
         ).props("outlined dense").classes("w-full")
 
         template_rows: list[Any] = []
@@ -733,7 +928,7 @@ def render(
                     "Message",
                     value=state["body"],
                     on_change=lambda e: (
-                        state.update(body=e.value or ""),
+                        _typed("body", e.value),
                         _preview.refresh(),
                     ),
                 ).props("outlined autogrow").classes("w-full mf-body")
@@ -754,18 +949,10 @@ def render(
 
                 _preview()
 
-        def _ensure_draft() -> int:
+        def _files_draft() -> int:
             """A file needs a draft to live on; an empty one is fine."""
-            if state["id"] is None:
-                frm, to_addr, subject_v, body_v = _values()
-                state["id"] = int(
-                    store.create_manual_draft(  # type: ignore[attr-defined]
-                        frm, to_addr, subject_v, body_v,
-                        site_id=_site_for_sender(settings, frm), about=state["about"],
-                    )
-                )
-                state["rev"] = 0
-                _saved_drafts.refresh()
+            if _ensure():
+                saver.touch()
             return state["id"]
 
         def _may_change_files() -> bool:
@@ -775,15 +962,21 @@ def render(
             return row is not None and str(row["state"] or "").upper() == "DRAFT"
 
         refresh_files = draft_files.render(
-            store, draft_id=lambda: state["id"], ensure_draft=_ensure_draft,
-            editable=_may_change_files,
+            store, draft_id=lambda: state["id"], ensure_draft=_files_draft,
+            editable=_may_change_files, on_change=_forward_note.refresh,
         )
         warn = ui.label("").style("font-size: 12.5px; color: var(--warning-text)")
 
-        def _values() -> tuple[str, str, str, str]:
+        def _values() -> tuple[str, str, str, str, str, str]:
+            """From, To, Cc, Bcc, subject, body as they would be saved and sent."""
+            def addresses(field: AddressField) -> str:
+                return field.value.strip().rstrip(",; ")
+
             return (
                 str(from_sel.value or state["from"]).strip(),
-                str(to_in.value or "").strip(),
+                addresses(to_field),
+                addresses(cc_field),
+                addresses(bcc_field),
                 str(subj_in.value or "").strip(),
                 str(body_in.value or "").strip(),
             )
@@ -795,7 +988,8 @@ def render(
                 for d in getattr(sec, "recipient_allowlist_domains", set()) or set()
             }
             outside = [
-                _domain(r) for r in split_recipients(str(to_in.value or ""))
+                _domain(r)
+                for r in split_recipients(",".join(f.value for f in (to_field, cc_field, bcc_field)))
                 if allow and _domain(r) and _domain(r) not in allow
             ]
             warn.set_text(
@@ -804,7 +998,8 @@ def render(
                 else ""
             )
 
-        to_in.on("blur", lambda _e: _refresh_warn())
+        for field in (to_field, cc_field, bcc_field):
+            field.input.on("blur", lambda _e: _refresh_warn())
 
         def _note_edit(body_v: str) -> bool:
             """True when the text is no longer what the agent wrote; remembered."""
@@ -820,22 +1015,48 @@ def render(
             return bool(state["edited"] or not state["author"] or changed)
 
         def _save() -> None:
-            frm, to_addr, subject_v, body_v = _values()
-            if not any((to_addr, subject_v, body_v)):
+            frm, to_addr, cc_v, bcc_v, subject_v, body_v = _values()
+            if not any((to_addr, cc_v, bcc_v, subject_v, body_v)):
                 ui.notify("Add a recipient, subject, or message before saving.", type="warning")
                 return
+            if saver.conflict:
+                ui.notify(saver.why_not(), type="warning")
+                return
             try:
-                state["id"], state["rev"] = save_for_send(
+                _ensure()
+                _id, rev = save_for_send(
                     store, settings, state["id"], frm, to_addr, subject_v, body_v,
-                    state["about"], expect_rev=state["rev"], kind=state["kind"],
+                    state["about"], cc=cc_v, bcc=bcc_v, expect_rev=saver.rev,
+                    kind=state["kind"],
                 )
-                state.update({"from": frm, "to": to_addr, "subject": subject_v, "body": body_v})
+                saver.saved(rev)
                 _note_edit(body_v)
                 ui.notify("Draft saved locally.", type="positive")
-                _saved_drafts.refresh()
+            except DraftConflict as e:
+                saver.set_conflict(e.reason)
+                ui.notify(f"Not saved: {e}", type="negative")
             except Exception as e:  # noqa: BLE001
                 log.exception("manual draft save failed")
                 ui.notify(f"Save draft failed: {e}", type="negative")
+
+        def _discard() -> None:
+            if state["id"] is None:
+                return
+            rev = saver.rev
+            saver.stop()
+            try:
+                gone = store.delete_open_draft(int(state["id"]))  # type: ignore[attr-defined]
+            except Exception as e:  # noqa: BLE001
+                log.exception("could not discard the draft")
+                saver.resume(rev)
+                ui.notify(f"Delete failed: {e}", type="negative")
+                return
+            if not gone:
+                saver.resume(rev)
+                saver.set_conflict("closed")
+                ui.notify("This draft was already sent or deleted.", type="warning")
+                return
+            ui.navigate.to("/drafts")
 
         async def _confirm() -> None:
             if refresh_files.busy():
@@ -850,189 +1071,141 @@ def render(
                     f"Allow or remove the files that {who} added first.", type="warning"
                 )
                 return
+            if saver.conflict:
+                ui.notify(saver.why_not(), type="warning")
+                return
             client = ui.context.client  # captured before any await: the page may be gone later
-            frm, to_addr, subject_v, body_v = _values()
+            frm, to_addr, cc_v, bcc_v, subject_v, body_v = _values()
             seen: dict[str, Any] = {"flags": {}}
             ticks: dict[str, bool] = {}
+            replied_row = (store.get_message(state["replied"])  # type: ignore[attr-defined]
+                           if state["replied"] is not None else None)
             info = presend.make_confirm_info(
                 store,
                 recipients=to_addr,
                 subject=subject_v,
                 body=body_v,
-                participants=[str(_value(replied, "from_addr", "") or "")] if replied is not None else (),
+                participants=[str(_value(replied_row, "from_addr", "") or "")]
+                if replied_row is not None else (),
                 author=state["author"],
                 edited_by_you=(
                     bool(state["edited"]) or body_v.strip() != state["loaded"]
                     if state["author"] else True
                 ),
                 draft_id=state["id"],
+                cc=cc_v,
+                bcc=bcc_v,
             )
 
             def _collect() -> list[presend.Check]:
                 ev = evaluate_compose(
-                    store, settings, state["id"], frm, to_addr, subject_v, body_v
+                    store, settings, state["id"], frm, to_addr, subject_v, body_v,
+                    cc=cc_v, bcc=bcc_v,
                 )
                 seen["flags"] = ev.flags
                 return ev.checks
 
             async def _transmit(overridden: list[presend.Check]) -> int | None:
-                saved = await run.io_bound(
-                    save_for_send, store, settings, state["id"], frm, to_addr, subject_v, body_v,
-                    state["about"], expect_rev=state["rev"], kind=state["kind"],
-                )
-                if saved is None:
+                _ensure()
+                try:
+                    done = await run.io_bound(
+                        save_for_send, store, settings, state["id"], frm, to_addr, subject_v,
+                        body_v, state["about"], cc=cc_v, bcc=bcc_v, expect_rev=saver.rev,
+                        kind=state["kind"],
+                    )
+                except DraftConflict as e:
+                    seen["conflict"] = e.reason
+                    raise
+                if done is None:
                     raise RuntimeError("MailForge is stopping, so nothing was sent.")
-                state["id"], state["rev"] = saved
+                state["id"] = done[0]
+                saver.saved(done[1])
                 return await run.io_bound(
                     send_manual, store, settings, state["id"], frm, to_addr, subject_v,
-                    body_v, state.get("in_reply_to"), seen["flags"], overridden,
+                    body_v, state["in_reply_to"], seen["flags"], overridden,
                     info.body_hash, state["author"], bool(ticks.get("read_tick")),
-                    expect_files=info.files,
+                    expect_files=info.files, cc=cc_v, bcc=bcc_v,
                 )
 
             def _persist(_record_id: Any) -> None:
-                sent_id = state["id"]
-                state.update({"id": None, "rev": None, "to": "", "subject": "", "body": "",
-                              "author": None, "loaded": "", "edited": True})
+                sent_id, replied_id = state["id"], state["replied"]
+                saver.stop()
+                state.update({"id": None, "about": None, "kind": None, "forward": False,
+                              "replied": None, "in_reply_to": None, "to": "", "cc": "",
+                              "bcc": "", "subject": "", "body": "", "author": None,
+                              "loaded": "", "edited": True})
                 mark_manual_sent(store, int(sent_id))
-                if replied is not None:
-                    store.mark_replied(int(_value(replied, "id")))  # type: ignore[attr-defined]
+                if replied_id is not None:
+                    store.mark_replied(int(replied_id))  # type: ignore[attr-defined]
                 from .detail import learn_from_send
 
                 learn_from_send(store, settings, int(sent_id), body_v)
 
-            def _reset_form() -> None:
-                to_in.value = subj_in.value = body_in.value = ""
+            def _reset_form(stay: bool) -> None:
+                to_field.input.value = cc_field.input.value = bcc_field.input.value = ""
+                subj_in.value = body_in.value = ""
                 if author_lbl is not None:
                     author_lbl.set_visibility(False)
+                badge_box.clear()
+                discard_btn.set_visibility(False)
                 refresh_files()
-                _saved_drafts.refresh()
-                _sent_history.refresh()
+                _forward_note.refresh()
+                ui.run_javascript("history.replaceState(history.state, '', '/compose')")
+                if stay:  # a warning must stay on screen: a clean new mail, right here
+                    saver.resume(0)
+                else:  # let the "sent" toast be read; a navigate right away wipes it
+                    ui.timer(2.6, lambda: ui.navigate.to("/compose"), once=True)
 
-            result = await presend.confirm(
-                title="Send this email?",
-                info=info,
-                body_now=lambda: str(body_in.value or "").strip(),
-                facts=[
-                    ("From", frm),
-                    ("To", to_addr or "(nobody yet)"),
-                    ("Subject", subject_v or "(none)"),
-                ],
-                collect=_collect,
-                transmit=_transmit,
-                persist=_persist,
-                store=store,
-                flight_key=f"draft:{state['id']}" if state["id"] is not None else None,
-                ticks=ticks,
-                hold=lambda: draft_files.UPLOADING if refresh_files.busy() else "",
-            )
+            saver.hold()
+            try:
+                result = await presend.confirm(
+                    title="Send this email?",
+                    info=info,
+                    body_now=lambda: str(body_in.value or "").strip(),
+                    facts=[
+                        ("From", frm),
+                        ("To", to_addr or "(nobody yet)"),
+                        # with a To, the confirm lists every address with its field
+                        *([(label, value) for label, value in (("Cc", cc_v), ("Bcc", bcc_v))
+                           if value and not info.recipients]),
+                        ("Subject", subject_v or "(none)"),
+                    ],
+                    collect=_collect,
+                    transmit=_transmit,
+                    persist=_persist,
+                    store=store,
+                    flight_key=f"draft:{state['id']}" if state["id"] is not None else None,
+                    ticks=ticks,
+                    hold=lambda: draft_files.UPLOADING if refresh_files.busy() else "",
+                )
+            finally:
+                saver.release()
             if result is None:
                 return
             presend.notify_result(
                 client, result, sent_text=f"Sent to {to_addr}.", failed_prefix="Not sent"
             )
             if result.sent:
-                presend.safe_ui(client, _reset_form)
+                presend.safe_ui(client, _reset_form, presend.stay_on_page(result))
+            elif seen.get("conflict"):
+                presend.safe_ui(client, saver.set_conflict, seen["conflict"])
 
-        with ui.row().classes("w-full justify-end bb-toolbar").style("gap: 8px"):
+        with ui.row().classes("w-full items-center justify-end bb-toolbar").style("gap: 8px"):
             ui.label("Drafts stay on this computer. Nothing sends by itself.").style(
-                "font-size: 12.5px; color: var(--text-tertiary); align-self: center"
+                "font-size: 12.5px; color: var(--text-tertiary)"
             )
+            saver.render()
             ui.space()
+            discard_btn = ui.button("Discard draft", icon="delete_outline", on_click=lambda: ask_first(
+                "Discard this draft?",
+                "Its text is gone for good. This cannot be undone.",
+                "Discard draft", _discard,
+            )).props("outline no-caps color=negative data-testid=compose-discard")
+            discard_btn.set_visibility(state["id"] is not None)
             with ui.row().classes("no-wrap").style("gap: 8px"):  # they wrap as one
                 ui.button("Save draft", icon="save", on_click=_save).props(
-                    "outline no-caps color=primary"
+                    "outline no-caps color=primary data-testid=compose-save"
                 )
                 ui.button("Send…", icon="send", on_click=_confirm).props(
                     "unelevated no-caps color=primary data-testid=editor-send"
                 )
-
-    @ui.refreshable
-    def _saved_drafts() -> None:
-        try:
-            rows = list(store.list_manual_drafts())  # type: ignore[attr-defined]
-        except Exception as e:  # noqa: BLE001
-            log.warning("could not list manual drafts: %s", e)
-            rows = []
-        with ui.card().classes("w-full bb-card").style(
-            "padding: 14px; max-width: 820px; gap: 8px"
-        ):
-            ui.label("Saved drafts").classes("mf-h")
-            if not rows:
-                ui.label("No saved drafts.").style("color: var(--text-secondary)")
-                return
-
-            def _delete(did: int) -> None:
-                try:
-                    store.delete_manual_draft(did)  # type: ignore[attr-defined]
-                    if state["id"] == did:
-                        state["id"] = state["rev"] = None
-                        refresh_files()
-                    _saved_drafts.refresh()
-                    ui.notify("Saved draft deleted.", type="positive")
-                except Exception as e:  # noqa: BLE001
-                    ui.notify(f"Delete failed: {e}", type="negative")
-
-            for row in rows:
-                did = int(_value(row, "id"))
-                with ui.element("div").classes("bb-row w-full"):
-                    with ui.row().classes("w-full items-center no-wrap").style("gap: 8px"):
-                        with ui.column().classes("col").style("gap: 2px; min-width: 0"):
-                            ui.link(
-                                theme.clean_subject(_value(row, "subject", "")),
-                                _draft_url(did),
-                            ).classes("bb-subject").style("font-weight: 700")
-                            with ui.row().classes("items-center no-wrap").style("gap: 4px"):
-                                small = "font-size: 12.5px; color: var(--text-tertiary)"
-                                ui.label("To:").style(small)
-                                theme.copyable_address(
-                                    _value(row, "recipient", ""),
-                                    str(_value(row, "recipient", "") or "(not set)"),
-                                    style=small,
-                                )
-                                ui.label(
-                                    "· "
-                                    + str(_value(row, "updated_at", "") or "")[:19].replace("T", " ")
-                                ).style(small)
-                        ui.button(
-                            icon="delete", on_click=lambda _e, i=did: ask_first(
-                                "Delete this saved draft?",
-                                "Its text is gone for good. This cannot be undone.",
-                                "Delete draft", lambda: _delete(i),
-                            )
-                        ).props('flat round dense color=negative aria-label="Delete draft"')
-
-    _saved_drafts()
-
-    @ui.refreshable
-    def _sent_history() -> None:
-        try:
-            rows = list(store.list_manual_drafts(state="SENT"))  # type: ignore[attr-defined]
-        except Exception as e:  # noqa: BLE001
-            log.warning("could not list manual sent history: %s", e)
-            rows = []
-        with ui.expansion(
-            f"Sent by you ({len(rows)})", icon="outbox"
-        ).classes("w-full bb-card").style("max-width: 820px"):
-            if not rows:
-                ui.label("Nothing sent from here yet.").style(
-                    "color: var(--text-secondary)"
-                )
-                return
-            for row in rows[:50]:
-                with ui.row().classes("w-full items-center no-wrap").style("gap: 8px"):
-                    ui.label(theme.clean_subject(_value(row, "subject", ""))).classes(
-                        "col bb-clip-1"
-                    )
-                    theme.copyable_address(
-                        _value(row, "recipient", ""),
-                        str(_value(row, "recipient", "") or ""),
-                        style="font-size: 12.5px; color: var(--text-tertiary)",
-                    )
-                    theme.badge("Sent", "success")
-                    ui.label(
-                        str(_value(row, "sent_at", "") or _value(row, "updated_at", ""))[:19]
-                        .replace("T", " ")
-                    ).style("font-size: 12.5px; color: var(--text-tertiary)")
-
-    _sent_history()

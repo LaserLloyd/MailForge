@@ -46,6 +46,7 @@ from .. import links as links_ui
 from .. import markdown as markdown_ui
 from ..interrupt import ApprovalRecord
 from .. import draft_files, presend
+from ..autosave import Autosave
 from ..confirm import ask_first
 from . import assistant
 
@@ -494,13 +495,17 @@ def render(
     *,
     embedded: bool = False,
     back_url: str = "/drafts",
-) -> None:
+) -> Autosave | None:
     """Render the draft editor (spec §5, §9).
 
     ``embedded`` = inside the reader of the mail it answers: the original mail,
     the title row and the thread list are the reader's own, so only the editor
-    is drawn. ``back_url`` is where a send, a discard or Back leads."""
+    is drawn. ``back_url`` is where a send, a discard or Back leads.
+
+    Returns the editor's autosave, which a page must ``flush()`` before it takes
+    the editor away (None when there is no editor)."""
     draft = None
+    original = ""  # the text saved in the draft, without what autosave holds
     # The owner has the draft open in the editor: no agent may change it from now
     # on. Marked BEFORE the text is read, so an agent cannot swap it in between.
     mark = getattr(store, "mark_draft_human_opened", None)
@@ -510,16 +515,22 @@ def render(
         except Exception as e:  # noqa: BLE001
             log.warning("mark_draft_human_opened failed: %s", e)
     try:
-        draft = store.get_draft(int(draft_id))  # type: ignore[attr-defined]
-    except Exception as e:
-        log.warning("get_draft failed: %s", e)
+        draft = store.draft_for_editor(int(draft_id))  # type: ignore[attr-defined]
+        if draft is not None:
+            original = str(_value(store.get_draft(int(draft_id)), "body", "") or "")  # type: ignore[attr-defined]
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not load draft %s: %s", draft_id, e)
+        ui.label(
+            f"This draft could not be loaded: {e}. Nothing was changed. Reload the page."
+        ).style("color: var(--danger-text); overflow-wrap: anywhere")
+        return None
 
     if draft is None:
         with ui.column().classes("w-full items-center q-pa-xl").style("gap: 8px"):
             ui.icon("search_off", size="40px").style("color: var(--text-tertiary)")
             ui.label(f"Draft {draft_id} not found.").classes("text-h6")
             ui.button("Back", on_click=lambda: ui.navigate.to(back_url)).props("flat")
-        return
+        return None
 
     message_id = draft["message_id"]
     recipient = draft["recipient"] or ""
@@ -533,7 +544,7 @@ def render(
     state: dict[str, Any] = {
         "body": draft["body"] or "",
         "draft_state": str(draft["state"] or "").upper(),
-        "loaded": str(draft["body"] or "").strip(),
+        "loaded": original.strip(),
         "orig_edited": bool(int(_value(draft, "human_edited", 0) or 0)),
     }
 
@@ -584,6 +595,45 @@ def render(
 
     def _has_text(text: str) -> bool:
         return bool(swap_signature(str(text or ""), reply_sig, "").strip())
+
+    def _fields() -> dict[str, str]:
+        """What a reply keeps however it is saved."""
+        return {"from_addr": str(draft["sender_addr"] or ""), "recipient": recipient,
+                "cc": "", "bcc": "", "subject": str(draft["subject"] or "")}
+
+    def _write() -> int:
+        return int(store.autosave_draft(  # type: ignore[attr-defined]
+            int(draft["id"]), **_fields(), body=str(state["body"] or ""), expect_rev=saver.rev))
+
+    def _load_other() -> None:
+        saver.stop()
+        ui.navigate.to(back_url)
+
+    def _keep_mine() -> None:
+        latest = store.latest_draft_for_message(int(message_id))  # type: ignore[attr-defined]
+        if latest is not None and str(latest["state"] or "").upper() == "APPROVED":
+            ui.notify("A reply to this mail is being sent or is not confirmed yet. "
+                      "Look in Sent before writing another.", type="warning")
+            return
+        try:
+            new_id = store.create_draft(  # type: ignore[attr-defined]
+                int(message_id), draft["thread_id"], recipient, draft["subject"], "", "DRAFT",
+                sender_addr=draft["sender_addr"], site_id=draft["site_id"], kind="reply")
+            store.autosave_draft(  # type: ignore[attr-defined]
+                int(new_id), **_fields(), body=str(state["body"] or ""), expect_rev=0)
+        except Exception as e:  # noqa: BLE001
+            log.exception("could not keep the text as a new draft")
+            ui.notify(f"Not saved: {e}", type="negative")
+            return
+        saver.stop()
+        ui.navigate.to(back_url)
+
+    saver = Autosave(_write, rev=int(draft["edit_rev"] or 0),
+                     on_load=_load_other, on_keep=_keep_mine)
+
+    def _typed() -> None:
+        if state["draft_state"] in EDITABLE:
+            saver.touch()
 
     if not embedded:
         with ui.row().classes("w-full no-wrap").style("gap: 10px"):
@@ -665,7 +715,7 @@ def render(
         _checks_panel()
 
     # --- the reply: who it goes to, the text, what can be done with it ----------
-    editor = ui.element("div").classes("bb-card w-full mf-editor")
+    editor = ui.element("div").classes("bb-card w-full mf-editor mf-autosave")
     with editor:
         with ui.column().classes("mf-editor__head"):
             with ui.row().classes("w-full items-center").style("gap: 4px 12px"):
@@ -725,6 +775,7 @@ def render(
                         "update:model-value",
                         lambda e: (
                             state.update(body=e.args or ""),
+                            _typed(),
                             _sync_buttons(),
                             _draft_preview.refresh(),
                         ),
@@ -756,6 +807,7 @@ def render(
         if state["draft_state"] != "PENDING":
             state["draft_state"] = "DRAFT"
         body_area.value = body
+        _typed()
         _draft_preview.refresh()
         _sync_buttons()
 
@@ -800,19 +852,28 @@ def render(
             files_state["shown"] = state["draft_state"]
             refresh_files()
 
-    def _guard_current() -> Any | None:
+    def _mark_edited(body: str) -> None:
+        if author_name and body != state["loaded"]:
+            try:  # a person changed an agent's text
+                store.mark_draft_human_edited(int(draft["id"]))  # type: ignore[attr-defined]
+                state["orig_edited"] = True
+            except Exception:  # noqa: BLE001
+                log.exception("could not record the owner's edit")
+
+    def _save_changes() -> None:
+        if not _editable():
+            ui.notify("This draft is immutable in its current state.", type="warning")
+            return
+        if _refuse_if_stale(EDITABLE):
+            return
+        if saver.conflict:
+            ui.notify(saver.why_not(), type="warning")
+            return
         body = str(state["body"] or "").strip()
         if not _has_text(body):
             ui.notify("Draft body is empty. Draft or write a response first.", type="negative")
-            return None
-        participants: set[str] = set()
-        for msg in thread:
-            for key in ("from_addr", "to_addrs", "cc_addrs"):
-                participants |= {
-                    addr.strip().lower()
-                    for addr in str(msg[key] or "").split(",")
-                    if addr.strip()
-                }
+            return
+        participants = _participants()
         edited = {
             "recipient": recipient,
             "body": body,
@@ -834,14 +895,29 @@ def render(
         except Exception as e:  # noqa: BLE001
             log.exception("guardrail re-run failed")
             ui.notify(f"Guardrail error (send blocked): {e}", type="negative")
-            return None
+            return
 
         guard_box.clear()
-        if not save_draft_text(
-            store, draft["id"], state["draft_state"], body, report.flags
-        ):
-            _refuse_if_stale(EDITABLE)
-            return None
+        # One write. Blocked text is kept, but the draft's state does not move.
+        new_state = None
+        if report.passed:
+            new_state = "PENDING" if state["draft_state"] == "PENDING" else "DRAFT"
+        try:
+            rev = store.save_draft_by_hand(  # type: ignore[attr-defined]
+                int(draft["id"]), **_fields(), body=body, expect_rev=saver.rev,
+                new_state=new_state, guardrail_flags=report.flags,
+            )
+        except DraftConflict as e:
+            if not _refuse_if_stale(EDITABLE):
+                saver.set_conflict(e.reason)
+                ui.notify(f"Not saved: {e}", type="negative")
+            return
+        except Exception as e:  # noqa: BLE001
+            log.exception("saving the draft failed")
+            ui.notify(f"Save draft failed: {e}", type="negative")
+            return
+        saver.saved(rev)
+        _mark_edited(body)
         if not report.passed:
             _audit(store, "guardrail", "block", draft["id"], {"reasons": report.reasons})
             with guard_box:
@@ -852,31 +928,8 @@ def render(
                     ui.label(f"• {reason}").style("color: var(--danger-text); font-size: 13px")
                 ui.code(json.dumps(report.flags, indent=2, default=str)).classes("w-full")
             ui.notify("Current draft is blocked by guardrails.", type="negative")
-            return None
-        return report
-
-    def _save_changes() -> None:
-        if not _editable():
-            ui.notify("This draft is immutable in its current state.", type="warning")
-            return
-        if _refuse_if_stale(EDITABLE):
-            return
-        report = _guard_current()
-        if report is None:
-            return
-        new_state = "PENDING" if state["draft_state"] == "PENDING" else "DRAFT"
-        if not save_draft_text(
-            store, draft["id"], new_state, str(state["body"] or "").strip(), report.flags
-        ):
-            _refuse_if_stale(EDITABLE)
             return
         state["draft_state"] = new_state
-        if author_name and str(state["body"] or "").strip() != state["loaded"]:
-            try:  # a person changed an agent's text
-                store.mark_draft_human_edited(int(draft["id"]))  # type: ignore[attr-defined]
-                state["orig_edited"] = True
-            except Exception:  # noqa: BLE001
-                log.exception("could not record the owner's edit")
         ui.notify("Draft saved; checks passed. Nothing was sent.", type="positive")
         _sync_buttons()
 
@@ -904,6 +957,9 @@ def render(
             return
         if not _sendable():
             ui.notify("This draft is not ready to send. Revise and save it first.", type="warning")
+            return
+        if saver.conflict:
+            ui.notify(saver.why_not(), type="warning")
             return
         client = ui.context.client  # captured before any await: the page may be gone later
         body = str(state["body"] or "").strip()
@@ -947,15 +1003,22 @@ def render(
             seen["flags"] = ev.flags
             return ev.checks
 
+        rev = saver.rev  # another window saving after this means: not sent
+
         async def _transmit(overridden: list[presend.Check]) -> int | None:
-            return await run.io_bound(
-                approve_and_transmit,
-                store, settings, draft, body, recipient, seen["flags"], overridden,
-                info.body_hash, bool(ticks.get("read_tick")),
-                expect_files=info.files,
-            )
+            try:
+                return await run.io_bound(
+                    approve_and_transmit,
+                    store, settings, draft, body, recipient, seen["flags"], overridden,
+                    info.body_hash, bool(ticks.get("read_tick")),
+                    expect_files=info.files, expect_rev=rev,
+                )
+            except DraftConflict as e:
+                seen["conflict"] = e.reason
+                raise
 
         def _persist(_record_id: Any) -> None:
+            saver.stop()
             mark_sent(store, int(draft["id"]), body, recipient)
             state["draft_state"] = "SENT"
             learn_from_send(store, settings, int(draft["id"]), body)
@@ -963,25 +1026,30 @@ def render(
         def _failed(error: Exception) -> None:
             if restore_after_failed_send(store, int(draft["id"]), body, seen["flags"], error):
                 state["draft_state"] = "PENDING"
+                saver.saved(rev + 1)  # approving counted as a write, and kept this text
 
-        result = await presend.confirm(
-            title="Send this reply?",
-            info=info,
-            body_now=lambda: str(state["body"] or "").strip(),
-            facts=[
-                ("From", source_identity),
-                ("To", recipient),
-                ("Subject", str(draft["subject"] or "")),
-            ],
-            collect=_collect,
-            transmit=_transmit,
-            persist=_persist,
-            on_failed=_failed,
-            store=store,
-            flight_key=f"draft:{int(draft['id'])}",
-            ticks=ticks,
-            hold=lambda: draft_files.UPLOADING if refresh_files.busy() else "",
-        )
+        saver.hold()
+        try:
+            result = await presend.confirm(
+                title="Send this reply?",
+                info=info,
+                body_now=lambda: str(state["body"] or "").strip(),
+                facts=[
+                    ("From", source_identity),
+                    ("To", recipient),
+                    ("Subject", str(draft["subject"] or "")),
+                ],
+                collect=_collect,
+                transmit=_transmit,
+                persist=_persist,
+                on_failed=_failed,
+                store=store,
+                flight_key=f"draft:{int(draft['id'])}",
+                ticks=ticks,
+                hold=lambda: draft_files.UPLOADING if refresh_files.busy() else "",
+            )
+        finally:
+            saver.release()
         if result is None:
             return
         presend.notify_result(
@@ -992,6 +1060,8 @@ def render(
         )
         if result.sent:
             presend.safe_ui(client, refresh_files)  # a sent draft takes no more files
+        elif seen.get("conflict"):
+            presend.safe_ui(client, saver.set_conflict, seen["conflict"])
         if result.sent and not presend.stay_on_page(result):
             # Let the "sent" toast be read; a navigate right away wipes it.
             presend.safe_ui(
@@ -1006,9 +1076,10 @@ def render(
         if _refuse_if_stale(REJECTABLE):
             return
         try:
-            if not reject_draft(store, draft["id"]):
+            if not store.delete_open_draft(int(draft["id"])):  # type: ignore[attr-defined]
                 _refuse_if_stale(REJECTABLE)
                 return
+            saver.stop()
             _audit(store, "user", "block", draft["id"], {"action": "reject"})
             state["draft_state"] = "REJECTED"
             ui.notify("Draft discarded.", type="info")
@@ -1028,6 +1099,8 @@ def render(
     with editor, ui.row().classes(
         "items-center justify-end mf-editor__foot" + ("" if embedded else " bb-sticky-actions")
     ):
+        saver.render()
+        ui.space()
         if ai_drawer is not None:
             ui.button("Redraft", icon="auto_awesome", on_click=ai_drawer.show).props(
                 "outline no-caps color=primary"
@@ -1049,3 +1122,4 @@ def render(
             ).props("unelevated no-caps color=primary data-testid=editor-send")
 
     _sync_buttons()
+    return saver

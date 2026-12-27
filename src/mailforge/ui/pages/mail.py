@@ -362,11 +362,14 @@ def reply_compose_url(
     template_id: int | None = None,
     account: str = "",
     reply_to: int | None = None,
+    cc: str = "",
 ) -> str:
     """Compose link for a reply. ``account`` = the mailbox the mail arrived on
     (so the reply goes out from it, not from the first configured mailbox);
     ``reply_to`` = local message id (threading headers + quoted text)."""
     values: dict[str, Any] = {"to": to_addr or "", "subject": subject or ""}
+    if cc:
+        values["cc"] = cc
     if template_id is not None:
         values["template_id"] = int(template_id)
     if account:
@@ -1072,10 +1075,12 @@ def _message_reader(
         if "reply_btn" in bar:  # the editor has its own Send: one Reply is enough
             bar["reply_btn"].set_visibility(False)
         with editor_box:
-            detail_page.render(
+            saver = detail_page.render(
                 store, settings, int(_value(working, "id")), bridge,
                 embedded=True, back_url=self_url,
             )
+        if hooks is not None and saver is not None:
+            hooks["leave"] = saver  # flushed before the editor is taken away
 
     if editable_draft:
         ui.timer(0.3, lambda: ui.run_javascript(
@@ -1109,9 +1114,18 @@ def _message_reader(
             ui.icon("check_circle", size="20px").style("color: var(--text-secondary)")
             ui.label("You replied to this mail.").style("color: var(--text-secondary)")
 
+    def _leave_to(url: str) -> None:
+        """Another page: what is in the editor is saved first, or the mail stays."""
+        saver = hooks.get("leave") if hooks is not None else None
+        if saver is not None and not saver.flush():
+            ui.notify(f"The mail stays open. {saver.why_not()}", type="warning")
+            return
+        ui.navigate.to(url)
+
     def _reply() -> None:
         if editable_draft:
-            _show_editor()
+            if not bar.get("editing"):  # drawing it again would lose what is being typed
+                _show_editor()
             ui.run_javascript(_GO_TO_EDITOR)
             return
         try:
@@ -1160,14 +1174,24 @@ def _message_reader(
             box = store.account_username(_value(msg, "account_id")) or ""  # type: ignore[attr-defined]
             all_of_them = everyone_on(msg, [box, *(a.username for a in getattr(settings, "imap_accounts", []) or [])])
             if len(all_of_them) > 1:
-                TV.menu_entry("Reply all", "reply_all", lambda: ui.navigate.to(reply_compose_url(
-                    ", ".join(all_of_them), reply_subject, account=box, reply_to=message_id)),
+                TV.menu_entry("Reply all", "reply_all", lambda: _leave_to(reply_compose_url(
+                    all_of_them[0], reply_subject, cc=", ".join(all_of_them[1:]),
+                    account=box, reply_to=message_id)),
                     act="reply-all", testid="reader-reply-all")
-            TV.menu_entry("Forward", "forward", lambda: ui.navigate.to(
+            if "@" in str(_value(msg, "from_addr", "") or ""):
+                started = any(d["message_id"] == int(message_id)
+                              for d in store.list_open_drafts())  # type: ignore[attr-defined]
+                TV.menu_entry(
+                    "Reply to other people…", "group_add", lambda: _leave_to(reply_compose_url(
+                        ", ".join(all_of_them[:1]), reply_subject, account=box,
+                        reply_to=message_id)),
+                    hint="Your reply under this mail stays in Drafts" if started else "",
+                    testid="reader-reply-others")
+            TV.menu_entry("Forward", "forward", lambda: _leave_to(
                 f"/compose?forward={int(message_id)}"), act="forward", testid="reader-forward")
         TV.menu_entry(
             "Reply with template", "content_copy",
-            lambda: ui.navigate.to("/settings/drafting/templates?" + urlencode(
+            lambda: _leave_to("/settings/drafting/templates?" + urlencode(
                 {"to": reply_to, "subject": reply_subject, "message_id": message_id})),
             act="template", disabled=held)
         ui.separator()
@@ -2255,9 +2279,11 @@ def render(
         if sent is None:
             return
         subject = theme.clean_subject(sent["subject"])
-        ui.navigate.to("/compose?" + urlencode({
-            "to": str(sent["to_addrs"] or ""),
-            "subject": subject if subject.lower().startswith("re:") else f"Re: {subject}"}))
+        query = {"to": str(sent["to_addrs"] or ""),
+                 "subject": subject if subject.lower().startswith("re:") else f"Re: {subject}"}
+        if sent["cc_addrs"]:  # never Bcc: who got a hidden copy is not written again unasked
+            query["cc"] = str(sent["cc_addrs"])
+        ui.navigate.to("/compose?" + urlencode(query))
 
     def _stop_waiting(sent_id: int) -> None:
         store.stop_followup(int(sent_id))  # type: ignore[attr-defined]
@@ -2275,7 +2301,19 @@ def render(
         return (visible_ids[i - 1] if i > 0 else None,
                 visible_ids[i + 1] if i + 1 < len(visible_ids) else None)
 
+    def _can_leave() -> bool:
+        """True when what is in the open editor is saved; else the mail stays, and why."""
+        saver = reader_hooks.get("leave")
+        if saver is None or saver.flush():
+            return True
+        with workspace:
+            ui.notify(f"The mail stays open. {saver.why_not()}", type="warning")
+        return False
+
     def _drop_reader() -> None:
+        saver = reader_hooks.get("leave")
+        if saver is not None:
+            saver.stop()
         nav_buttons.clear()
         reader_hooks.clear()
         drawer, open_state["drawer"] = open_state["drawer"], None
@@ -2326,6 +2364,8 @@ def render(
     def _open(mid: int, *, seen: bool = True, from_history: bool = False) -> None:
         """Show ``mid`` in the pane without loading the page again."""
         mid = int(mid)
+        if not _can_leave():
+            return
         before = open_state["id"]
         open_state.update(id=mid, pos=None)
         with workspace:
@@ -2356,6 +2396,12 @@ def render(
         current = open_state["id"]
         if current is None:
             return
+        if not _can_leave():
+            if not history:  # the browser already went back: name the open mail again
+                url = json.dumps(_message_url(int(current), **filters))
+                ui.run_javascript(f"history.pushState({{mf: {int(current)}}}, '', {url});")
+                open_state["pushed"] = True
+            return
         open_state.update(id=None, pos=visible_ids.index(int(current)) if int(current) in visible_ids else None)
         pushed, open_state["pushed"] = open_state["pushed"], False
         with workspace:
@@ -2366,11 +2412,12 @@ def render(
             el = row_elements.get(int(current))
             if el is not None:
                 el.classes(remove="bb-row--selected")
-        if history:
-            list_url = json.dumps("/mail?" + urlencode({k: v for k, v in filters.items() if v}))
-            ui.run_javascript("history.back();" if pushed
-                              else f"history.replaceState(null, '', {list_url});")
-        ui.run_javascript("window.scrollTo(0, window.__mfListY || 0);")
+        with workspace:  # the Back button that was pressed went with the pane
+            if history:
+                list_url = json.dumps("/mail?" + urlencode({k: v for k, v in filters.items() if v}))
+                ui.run_javascript("history.back();" if pushed
+                                  else f"history.replaceState(null, '', {list_url});")
+            ui.run_javascript("window.scrollTo(0, window.__mfListY || 0);")
 
     def _on_history(e: Any) -> None:
         """The browser's Back or Forward: close the open mail, or open the one it names."""
@@ -2430,8 +2477,8 @@ def render(
     def _refresh_reader() -> None:
         """The open message's action row, state and chips, from the store."""
         for name, refresh in list(reader_hooks.items()):
-            if name == "reply":
-                continue  # an action, not a redraw
+            if name in ("reply", "leave"):
+                continue  # an action or the editor's autosave, not a redraw
             try:
                 refresh()
             except Exception:  # noqa: BLE001 - the reader must never break an action
@@ -2539,7 +2586,7 @@ def render(
                     )
             empty.move(mail_list, target_index=0)  # above the pager, if any
         current = open_state["id"]
-        if current is not None and int(current) in gone and keep_open:
+        if current is not None and int(current) in gone and (keep_open or not _can_leave()):
             # Still reading it: only j/k carry on from where its row was.
             open_state["pos"] = old_positions.get(int(current))
         elif current is not None and int(current) in gone:
@@ -2552,8 +2599,6 @@ def render(
                 return
             open_state["pos"] = at
             open_state["id"] = None
-            nav_buttons.clear()
-            reader_hooks.clear()
             # The open message left: empty the pane, show the list again on a
             # phone, and point the address bar at the list (a reload must not
             # reopen it).
@@ -3046,7 +3091,7 @@ def render_detail(
 
     def _refresh() -> None:
         for name, refresh in list(hooks.items()):
-            if name != "reply":  # an action, not a redraw
+            if name not in ("reply", "leave"):  # actions, not redraws
                 refresh()
 
     # Changed in another tab or window (the list it was opened from, say): the

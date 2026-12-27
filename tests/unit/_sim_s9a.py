@@ -249,7 +249,7 @@ class _Spy:
 
     def __getattr__(self, name):
         attr = getattr(self._s, name)
-        if name in {"mark_draft_human_opened", "get_draft", "get_manual_draft"}:
+        if name in {"mark_draft_human_opened", "get_draft", "draft_for_editor"}:
             def call(*a, **k):
                 self._log.append(name)
                 return attr(*a, **k)
@@ -321,7 +321,7 @@ async def test_owner_opening_marks_before_reading_the_text(tmp_path, monkeypatch
 
     async with user_simulation(root2) as user2:
         await user2.open("/")
-    assert log.index("mark_draft_human_opened") < log.index("get_manual_draft")
+    assert log.index("mark_draft_human_opened") < log.index("draft_for_editor")
     store.close()
 
 

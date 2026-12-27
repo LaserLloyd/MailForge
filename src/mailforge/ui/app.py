@@ -725,6 +725,7 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         account: str = "",
         reply_to: str = "",
         forward: str = "",
+        cc: str = "",
         token: str | None = None,
     ) -> None:
         if not _gate(token):
@@ -741,6 +742,7 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
                 account=account,
                 reply_to=_int_or_none(reply_to),
                 forward=_int_or_none(forward),
+                cc=cc,
             )
 
     def _settings_page(section: str | None, sub: str, arg: str, token: str | None,

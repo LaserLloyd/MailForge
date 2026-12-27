@@ -11,14 +11,14 @@ import pytest
 if os.environ.get("MAILFORGE_PAGE_TESTS") != "1":
     pytest.skip("run by test_harden_actions_ui.py", allow_module_level=True)
 
-from nicegui import ui
+from nicegui import events, ui
 from nicegui.testing import UserInteraction, user_simulation
 
 from mailforge.agents.gate import call
 from mailforge.db.store import open_store
 from mailforge.db.triage_store import MoveInProgress
 from mailforge.triage import actions as A
-from mailforge.ui.pages import compose as compose_page
+from mailforge.ui.pages import drafts as drafts_page
 from mailforge.ui.pages import mail as mail_page
 from mailforge.ui.pages import spam as spam_page
 
@@ -113,10 +113,13 @@ async def test_teaching_rules_from_the_spam_page_asks_first(store):
 
 async def test_deleting_a_saved_draft_asks_first(store):
     did = store.create_manual_draft("sales@example.test", "b@example.test", "s", "text")
-    async with user_simulation(lambda: compose_page.render(store, settings())) as user:
+    async with user_simulation(lambda: drafts_page.render(store, settings())) as user:
         await user.open("/")
-        button = next(b for b in _all(user, ui.button) if b._props.get("icon") == "delete")
-        UserInteraction(user, {button}, None).click()
+        button = next(b for b in _all(user, ui.button) if "draft-delete" in b._markers)
+        for listener in [h for h in button._event_listeners.values() if h.type == "click"]:
+            with button:
+                events.handle_event(listener.handler, events.GenericEventArguments(
+                    sender=button, client=button.client, args=None))
         assert store.get_manual_draft(did) is not None and _yes(user) is not None
         await _confirm(user)
         assert store.get_manual_draft(did) is None

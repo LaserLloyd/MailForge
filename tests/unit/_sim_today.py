@@ -178,7 +178,7 @@ async def test_a_forward_starts_with_nobody_in_to_and_names_what_stays_behind(tm
     async with user_simulation(lambda: compose.render(store, _own(), forward=ids["invoice"])) as user:
         await user.open("/")
         assert _values(user)["To"] == "" and _values(user)["Subject"] == "Fwd: Invoice INV-9"
-        assert any("Only the text is forwarded" in t and "INV-9.pdf" in t for t in _texts(user))
+        assert any("not attached yet" in t and "INV-9.pdf" in t for t in _texts(user))
         body = next(e.value for e in user.client.elements.values() if isinstance(e, ui.textarea))
         assert "Forwarded message" in body and "Amount due: $300.00" in body
     store.conn.execute("UPDATE messages SET screening_status='POTENTIAL_ISSUE' WHERE id=?", (ids["invoice"],))
