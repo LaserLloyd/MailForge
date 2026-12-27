@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 
 from nicegui import run, ui
 
+from ...mail.draft_files import DraftFileError
 from ...mail.markdown import markdown_to_safe_html
 from ...response_templates import expand_template
 from ...security.inbound_screening import ai_may_read
@@ -150,6 +151,8 @@ def _do_send(
     author: str | None = None,
     read_tick: bool = False,
     files=(),
+    cc: str = "",
+    bcc: str = "",
 ) -> int | None:
     """Privileged SMTP transmit called only after the pre-send dialog."""
     sec = getattr(settings, "security", None)
@@ -167,8 +170,11 @@ def _do_send(
         )
     block = {d.lower() for d in getattr(sec, "recipient_block_domains", set()) or set()}
     to_addr = presend.wire_recipients(to_addr)  # exactly what the confirm listed
-    recipients = split_recipients(to_addr)
-    for r in recipients:
+    cc = presend.wire_recipients(cc) if split_recipients(cc) else ""
+    bcc = presend.wire_recipients(bcc) if split_recipients(bcc) else ""
+    to_list, cc_list, bcc_list = presend.address_fields(to_addr, cc, bcc)  # each once
+    to_addr, cc, bcc = ", ".join(to_list), ", ".join(cc_list), ", ".join(bcc_list)
+    for r in [*to_list, *cc_list, *bcc_list]:
         if _domain(r) in block:
             raise RuntimeError(f"Recipient domain '{_domain(r)}' is on the block list.")
 
@@ -206,6 +212,12 @@ def _do_send(
         approval_detail["files"] = [
             {"sha256": f.sha256, "size": len(f.content)} for f in files
         ]
+    copies: dict[str, Any] = {}  # named in the log: Cc; only counted: Bcc
+    if cc:
+        copies["cc"] = cc
+    if bcc:
+        copies["bcc_count"] = len(bcc_list)
+    approval_detail.update(copies)
     AuditLog(store).record(
         actor="user",
         event="approval",
@@ -216,6 +228,10 @@ def _do_send(
     send_kwargs: dict[str, Any] = {}
     if files:
         send_kwargs["files"] = files
+    if cc:
+        send_kwargs["cc"] = cc
+    if bcc:
+        send_kwargs["bcc"] = bcc
     record_id = transmit_and_record(
         store,
         settings,
@@ -246,6 +262,7 @@ def _do_send(
                 "to": to_addr,
                 "subject_chars": len(subject),
                 "chars": len(body),
+                **copies,
             },
         )
     except Exception:  # noqa: BLE001
@@ -266,16 +283,65 @@ def save_for_send(
     subject: str,
     body: str,
     about: int | None = None,
-) -> int:
-    """Persist the text before transport so any SMTP failure leaves a retryable draft."""
+    *,
+    cc: str = "",
+    bcc: str = "",
+    expect_rev: int | None = None,
+    kind: str | None = None,
+) -> tuple[int, int]:
+    """Persist the text before transport so any SMTP failure leaves a retryable draft.
+
+    Returns ``(draft_id, edit_rev)``. Raises :class:`DraftConflict` when nothing was
+    written: another window saved since ``expect_rev``, or the draft is closed.
+    ``expect_rev`` None means "as it is now" (no other window to lose)."""
     if draft_id is None:
-        return int(
-            store.create_manual_draft(  # type: ignore[attr-defined]
-                frm, to_addr, subject, body, site_id=_site_for_sender(settings, frm), about=about
-            )
+        draft_id = store.ensure_blank_draft(  # type: ignore[attr-defined]
+            frm, _site_for_sender(settings, frm), kind=kind or "new", about=about
         )
-    store.update_manual_draft(draft_id, frm, to_addr, subject, body)  # type: ignore[attr-defined]
-    return int(draft_id)
+        expect_rev = 0
+    elif expect_rev is None:
+        row = store.get_draft(int(draft_id))  # type: ignore[attr-defined]
+        expect_rev = int(_value(row, "edit_rev", 0) or 0)
+    rev = store.save_draft_by_hand(  # type: ignore[attr-defined]
+        int(draft_id), from_addr=frm, recipient=to_addr, cc=cc, bcc=bcc, subject=subject,
+        body=body, expect_rev=expect_rev, kind=kind,
+    )
+    return int(draft_id), rev
+
+
+def attach_source_files(
+    store: object, draft_id: int, message_id: int
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """Put a forwarded mail's stored files on the draft, as the owner adding them.
+    Returns ``(added names, [(name, why refused)])``. The mail is read again now:
+    one that has been held or deleted since the page opened gives nothing."""
+    msg = store.get_message(int(message_id))  # type: ignore[attr-defined]
+    if msg is None:
+        return [], [("", "That mail no longer exists.")]
+    rows = list(store.list_attachments(int(message_id)))  # type: ignore[attr-defined]
+    held = None
+    if _value(msg, "purged_at"):
+        held = "That mail was deleted."
+    elif bool(_value(msg, "quarantined", 0)) or not ai_may_read(_value(msg, "screening_status", "")):
+        held = "Held mail cannot be forwarded. Clear it first."
+    if held:
+        return [], [(str(r["filename"] or "file"), held) for r in rows] or [("", held)]
+    added: list[str] = []
+    refused: list[tuple[str, str]] = []
+    for r in rows:
+        name = str(r["filename"] or "file")
+        if r["skipped_reason"] or not r["stored_path"]:
+            refused.append((name, "It was not stored with the mail."))
+            continue
+        try:
+            with open(str(r["stored_path"]), "rb") as handle:
+                content = handle.read()
+            added.append(store.add_draft_attachment(int(draft_id), name, content).name)  # type: ignore[attr-defined]
+        except OSError:
+            refused.append((name, "The stored file is missing."))
+        except DraftFileError as e:
+            refused.append((name, str(e)))
+    return added, refused
 
 
 def send_manual(
@@ -293,6 +359,9 @@ def send_manual(
     author: str | None = None,
     read_tick: bool = False,
     expect_files=(),
+    *,
+    cc: str = "",
+    bcc: str = "",
 ) -> int | None:
     """Everything up to and including the transmit; any failure means not sent.
     ``expect_hash`` = fingerprint of the text the Send confirm showed."""
@@ -305,9 +374,13 @@ def send_manual(
         row = store.get_manual_draft(draft_id)  # type: ignore[attr-defined]
         if row is None or str(_value(row, "state", "") or "").upper() != "DRAFT":
             raise RuntimeError("This draft was already sent, so it was not sent again.")
+        # What was saved is what was confirmed: a Cc or Bcc is never dropped or added.
+        if (str(_value(row, "cc", "") or "").strip(), str(_value(row, "bcc", "") or "").strip()) != (
+                cc.strip(), bcc.strip()):
+            raise RuntimeError("This draft's Cc or Bcc changed, so it was not sent.")
         files = presend.confirmed_files(store, draft_id, expect_files)
         ids = presend.record_override(  # fails closed: no audit row, no send
-            store, draft_id=draft_id, recipient=to_addr, overridden=overridden
+            store, draft_id=draft_id, recipient=to_addr, overridden=overridden, bcc=bcc
         )
         if ids:
             if not store.update_draft_state(  # type: ignore[attr-defined]
@@ -321,6 +394,10 @@ def send_manual(
             send_kwargs: dict[str, Any] = {}
             if files:
                 send_kwargs["files"] = files
+            if cc:
+                send_kwargs["cc"] = cc
+            if bcc:
+                send_kwargs["bcc"] = bcc
             return _do_send(
                 store, settings, frm, to_addr, subject, body, in_reply_to, draft_id,
                 author=author, read_tick=read_tick,
@@ -349,6 +426,9 @@ def evaluate_compose(
     to_addr: str,
     subject: str,
     body: str,
+    *,
+    cc: str = "",
+    bcc: str = "",
 ) -> presend.Evaluation:
     """The pre-send checks for a human-written email (guardrails included)."""
     site: str | None
@@ -375,6 +455,8 @@ def evaluate_compose(
         require_subject=True,
         scan_subject=True,
         draft_id=draft_id,
+        cc=cc,
+        bcc=bcc,
     )
 
 
@@ -493,7 +575,10 @@ def render(
     source = passed_on if passed_on is not None else replied
     state: dict[str, Any] = {
         "id": int(_value(saved, "id")) if saved is not None else None,
+        "rev": int(_value(saved, "edit_rev", 0) or 0) if saved is not None else None,
         "about": int(_value(source, "id")) if source is not None else None,
+        "kind": ("forward" if passed_on is not None else "reply" if replied is not None else None)
+        if saved is None else None,  # a saved draft keeps its own
         "from": from_addr,
         "to": str(_value(saved, "recipient", to) or ""),
         "subject": str(_value(saved, "subject", subject or template_subject) or ""),
@@ -679,6 +764,7 @@ def render(
                         site_id=_site_for_sender(settings, frm), about=state["about"],
                     )
                 )
+                state["rev"] = 0
                 _saved_drafts.refresh()
             return state["id"]
 
@@ -739,21 +825,10 @@ def render(
                 ui.notify("Add a recipient, subject, or message before saving.", type="warning")
                 return
             try:
-                if state["id"] is None:
-                    state["id"] = int(
-                        store.create_manual_draft(  # type: ignore[attr-defined]
-                            frm,
-                            to_addr,
-                            subject_v,
-                            body_v,
-                            site_id=_site_for_sender(settings, frm),
-                            about=state["about"],
-                        )
-                    )
-                else:
-                    store.update_manual_draft(  # type: ignore[attr-defined]
-                        state["id"], frm, to_addr, subject_v, body_v
-                    )
+                state["id"], state["rev"] = save_for_send(
+                    store, settings, state["id"], frm, to_addr, subject_v, body_v,
+                    state["about"], expect_rev=state["rev"], kind=state["kind"],
+                )
                 state.update({"from": frm, "to": to_addr, "subject": subject_v, "body": body_v})
                 _note_edit(body_v)
                 ui.notify("Draft saved locally.", type="positive")
@@ -803,11 +878,11 @@ def render(
             async def _transmit(overridden: list[presend.Check]) -> int | None:
                 saved = await run.io_bound(
                     save_for_send, store, settings, state["id"], frm, to_addr, subject_v, body_v,
-                    state["about"],
+                    state["about"], expect_rev=state["rev"], kind=state["kind"],
                 )
                 if saved is None:
                     raise RuntimeError("MailForge is stopping, so nothing was sent.")
-                state["id"] = saved
+                state["id"], state["rev"] = saved
                 return await run.io_bound(
                     send_manual, store, settings, state["id"], frm, to_addr, subject_v,
                     body_v, state.get("in_reply_to"), seen["flags"], overridden,
@@ -817,7 +892,7 @@ def render(
 
             def _persist(_record_id: Any) -> None:
                 sent_id = state["id"]
-                state.update({"id": None, "to": "", "subject": "", "body": "",
+                state.update({"id": None, "rev": None, "to": "", "subject": "", "body": "",
                               "author": None, "loaded": "", "edited": True})
                 mark_manual_sent(store, int(sent_id))
                 if replied is not None:
@@ -891,7 +966,7 @@ def render(
                 try:
                     store.delete_manual_draft(did)  # type: ignore[attr-defined]
                     if state["id"] == did:
-                        state["id"] = None
+                        state["id"] = state["rev"] = None
                         refresh_files()
                     _saved_drafts.refresh()
                     ui.notify("Saved draft deleted.", type="positive")

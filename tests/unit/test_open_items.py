@@ -152,7 +152,7 @@ def test_a_forward_or_quote_of_a_private_mail_is_private_too(box):
     mid = box(raw(1, body=b"Name: Kim Example\r\nPhone: 555 0100"))[0]["id"]
     key = agent(st, "bot", {"sales": ["read_list", "read_body", "draft_new"]})
     text = compose.forwarded_body(st.get_message(mid))
-    did = compose.save_for_send(st, s, None, ME, "partner@x.example", "Fwd: Date 1", text, mid)
+    did, _ = compose.save_for_send(st, s, None, ME, "partner@x.example", "Fwd: Date 1", text, mid)
     rec = st.begin_send_record(ME, "partner@x.example", "Fwd: Date 1", text, draft_id=did, site_id=st.get_draft(did)["site_id"])
     from mailforge import privacy
     from mailforge.bridge_ops import triage_ops

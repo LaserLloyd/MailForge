@@ -34,8 +34,9 @@ from typing import Any, Awaitable, Callable, Iterable
 
 from nicegui import run, ui
 
+from ..db.draft_work_store import draft_author  # noqa: F401 - the pages use presend.draft_author
 from ..llm.frames import strip_format_chars
-from ..mail.draft_files import DraftFile, OutFile, size_label
+from ..mail.draft_files import DraftFile, OutFile, hide_addresses, size_label
 from ..security import run_output_guardrails
 from ..security.inbound_screening import ai_may_read
 
@@ -144,6 +145,18 @@ def wire_recipients(value: str) -> str:
     return ", ".join(addrs)
 
 
+def address_fields(to: str, cc: str = "", bcc: str = "") -> tuple[list[str], list[str], list[str]]:
+    """The addresses of To, Cc and Bcc; one that is in several goes once, in the first."""
+    seen: set[str] = set()
+    out: tuple[list[str], list[str], list[str]] = ([], [], [])
+    for field_no, value in enumerate((to, cc, bcc)):
+        for addr in split_recipients(value):
+            if addr.lower() not in seen:
+                seen.add(addr.lower())
+                out[field_no].append(addr)
+    return out
+
+
 def _domain(addr: str) -> str:
     return addr.rsplit("@", 1)[-1].strip().lower() if "@" in addr else ""
 
@@ -182,6 +195,7 @@ def _gate_checks(
     rate: tuple[bool, int] | None,
     sender_ok: bool | None,
     require_subject: bool,
+    has_to: bool,
 ) -> list[Check]:
     sec = getattr(settings, "security", None)
     out: list[Check] = []
@@ -211,14 +225,14 @@ def _gate_checks(
         )
 
     bad = [r for r in recipients if not _plain(r) or "." not in _domain(r)]
-    valid = bool(recipients) and not bad
+    valid = has_to and not bad
     out.append(
         Check(
             "recipient_valid",
             "The recipient address looks right",
             valid,
             "" if valid else (
-                "Add who this is going to." if not recipients
+                "Add who this is going to." if not has_to
                 else "These don't look like email addresses: " + ", ".join(bad)
             ),
             overridable=False,
@@ -399,9 +413,12 @@ def evaluate(
     scan_subject: bool = False,
     bridge: Any = None,
     draft_id: int | None = None,
+    cc: str = "",
+    bcc: str = "",
 ) -> Evaluation:
     """Run every check once. Never raises: a crashing guard is itself a row."""
-    addrs = split_recipients(recipients)
+    to_list, cc_list, bcc_list = address_fields(recipients, cc, bcc)
+    addrs = [*to_list, *cc_list, *bcc_list]
     checks = _gate_checks(
         store,
         settings,
@@ -414,6 +431,7 @@ def evaluate(
         rate=rate,
         sender_ok=sender_ok,
         require_subject=require_subject,
+        has_to=bool(to_list),
     )
     sec = getattr(settings, "security", settings)
     people = {a.lower() for a in participants}
@@ -547,10 +565,11 @@ def record_override(
     draft_id: int | None,
     recipient: str,
     overridden: Iterable[Check],
+    bcc: str = "",
 ) -> list[str]:
     """Audit that the owner sent anyway. Raises on failure, so the send aborts
     (a send past a warning with no evidence of who allowed it must not happen).
-    Returns the overridden check ids."""
+    Bcc addresses are not named in it, only counted. Returns the overridden check ids."""
     from ..audit.log import AuditLog
 
     items = list(overridden)
@@ -563,19 +582,23 @@ def record_override(
             site_id = store.get_draft(int(draft_id))["site_id"]
     except Exception:  # noqa: BLE001 — the site tag is for the brief only
         site_id = None
+    hidden = ", ".join(split_recipients(bcc))
+    detail = {
+        "action": "guardrail_override",
+        "site_id": site_id,
+        "draft_id": draft_id,
+        "recipient": hide_addresses(recipient, hidden),
+        "overridden": ids,
+        "reasons": [hide_addresses(c.detail or c.label, hidden) for c in items],
+    }
+    if hidden:
+        detail["bcc_count"] = len(split_recipients(bcc))
     AuditLog(store).record(
         actor="user",
         event="approval",
         subject_table="drafts" if draft_id is not None else None,
         subject_id=draft_id,
-        detail={
-            "action": "guardrail_override",
-            "site_id": site_id,
-            "draft_id": draft_id,
-            "recipient": recipient,
-            "overridden": ids,
-            "reasons": [c.detail or c.label for c in items],
-        },
+        detail=detail,
     )
     return ids
 
@@ -775,35 +798,6 @@ def preview_text(
     return head[:chars].rstrip() + (" ..." if cut else "")
 
 
-def draft_author(row: Any) -> str | None:
-    """Who wrote a draft: its author column, else what the guardrail flags say
-    (an agent that revised or wrote it through the bridge left its name there)."""
-    import json
-
-    def _get(key: str) -> Any:
-        try:
-            return row[key]
-        except (KeyError, IndexError, TypeError):
-            return None
-
-    author = str(_get("author") or "").strip()
-    if author:
-        return author
-    raw = _get("guardrail_flags")
-    try:
-        flags = json.loads(raw) if isinstance(raw, str) and raw else (raw or {})
-    except ValueError:
-        flags = {}
-    if not isinstance(flags, dict):
-        return None
-    revised = str(flags.get("revised_by") or "").strip()
-    if revised:
-        return f"agent:{revised}"
-    if flags.get("agent_written"):
-        return f"agent:{str(flags.get('author') or 'agent').strip() or 'agent'}"
-    return None
-
-
 def agent_label(author: str | None) -> str:
     """``agent:mailreader`` -> ``mailreader``; a human draft -> ``""``."""
     a = str(author or "").strip()
@@ -845,6 +839,8 @@ class ConfirmInfo:
     edited_by_you: bool = True
     needs_read_tick: bool = False
     files: tuple[DraftFile, ...] = ()
+    cc: tuple[str, ...] = ()
+    bcc: tuple[str, ...] = ()
 
 
 def make_confirm_info(
@@ -857,13 +853,17 @@ def make_confirm_info(
     author: str | None = None,
     edited_by_you: bool = True,
     draft_id: int | None = None,
+    cc: str = "",
+    bcc: str = "",
 ) -> ConfirmInfo:
-    addrs = split_recipients(recipients)
-    first = first_time_recipients(store, addrs, participants)
+    to_list, cc_list, bcc_list = address_fields(recipients, cc, bcc)
+    first = first_time_recipients(store, [*to_list, *cc_list, *bcc_list], participants)
     agent = agent_label(author)
     files = tuple(store.list_draft_attachments(int(draft_id))) if draft_id is not None else ()
     return ConfirmInfo(
-        recipients=tuple(addrs),
+        recipients=tuple(to_list),
+        cc=tuple(cc_list),
+        bcc=tuple(bcc_list),
         first_time=frozenset(a.lower() for a in first),
         subject=subject,
         body=body,
@@ -1019,9 +1019,11 @@ async def _confirm_dialog(
         with ui.column().classes("w-full").style("gap: 2px"):
             for caption, text in facts:
                 if caption == "To" and info is not None and info.recipients:
-                    for addr in info.recipients:
+                    listed = [(label, a) for label, group in (
+                        ("To", info.recipients), ("Cc", info.cc), ("Bcc", info.bcc)) for a in group]
+                    for label, addr in listed:
                         with ui.row().classes("items-center no-wrap").style("gap: 8px"):
-                            ui.label(f"To: {addr}").style(
+                            ui.label(f"{label}: {addr}").style(
                                 "font-size: 16px; font-weight: 800; overflow-wrap: anywhere"
                             ).props("data-testid=presend-recipient")
                             if addr.lower() in info.first_time:

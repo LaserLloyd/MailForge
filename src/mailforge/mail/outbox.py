@@ -31,7 +31,7 @@ import json
 import logging
 from typing import Any, Sequence
 
-from .draft_files import OutFile
+from .draft_files import OutFile, hide_addresses
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +63,8 @@ def transmit_and_record(
     authorization_id: int | None = None,
     append_to_sent_folder: bool = True,
     files: Sequence[OutFile] = (),
+    cc: str = "",
+    bcc: str = "",
 ) -> int:
     """Send one message and record it. Returns the ``sent_messages`` row id.
 
@@ -101,6 +103,10 @@ def transmit_and_record(
                 ],
                 ensure_ascii=False,
             )
+        if cc:
+            record_kwargs["cc"] = cc
+        if bcc:
+            record_kwargs["bcc"] = bcc
         record_id = int(store.begin_send_record(
             from_addr, to_addr, subject, body, **record_kwargs,
         ))
@@ -126,12 +132,16 @@ def transmit_and_record(
         )
         if files:
             send_kwargs["attachments"] = files
+        if cc:
+            send_kwargs["cc"] = cc
+        if bcc:
+            send_kwargs["bcc"] = bcc
         result = smtp_sender.send_email(**send_kwargs)
     except Exception as e:
         if record_id:
             try:
                 outcome = "UNKNOWN" if smtp_sender.outcome_unknown(e) else "FAILED"
-                store.finish_send_record(record_id, outcome, error_text=str(e))
+                store.finish_send_record(record_id, outcome, error_text=hide_addresses(str(e), bcc))
             except Exception:  # noqa: BLE001
                 log.exception("could not record send failure")
         raise
@@ -140,7 +150,7 @@ def transmit_and_record(
     raw = getattr(result, "raw", b"") or b""
     if record_id:
         try:
-            refused = ", ".join(getattr(result, "refused", ()) or ())
+            refused = hide_addresses(", ".join(getattr(result, "refused", ()) or ()), bcc)
             store.finish_send_record(
                 record_id, "SENT", smtp_message_id=message_id or None,
                 error_text=f"The mail server refused these recipients: {refused}" if refused else None,

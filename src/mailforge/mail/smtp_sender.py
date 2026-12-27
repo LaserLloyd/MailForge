@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from email import message_from_bytes, policy
 from email.headerregistry import HeaderRegistry, UnstructuredHeader
 from email.message import EmailMessage
-from email.utils import format_datetime, make_msgid
+from email.utils import format_datetime, getaddresses, make_msgid
 
 from pydantic import SecretStr
 
@@ -124,10 +124,13 @@ def _build_message(
     references: str | None,
     html_body: str | None = None,
     attachments=(),
+    cc: str = "",
 ) -> EmailMessage:
     msg = EmailMessage(policy=_POLICY)
     msg["From"] = from_addr
     msg["To"] = to_addr
+    if cc:
+        msg["Cc"] = cc
     msg["Subject"] = subject
     msg["Date"] = format_datetime(datetime.now(timezone.utc))
     # The sender's domain, not make_msgid's default: this computer's name.
@@ -179,6 +182,8 @@ def send_email(
     references: str | None = None,
     html_body: str | None = None,
     attachments=(),
+    cc: str = "",
+    bcc: str = "",
 ) -> SendResult:
     """Send one email over SMTP submission with STARTTLS.
 
@@ -187,6 +192,9 @@ def send_email(
     convention. Standard password ``login`` is attempted first; on an auth
     error we fall back to SASL XOAUTH2 treating ``secret`` as an OAuth2 access
     token.
+
+    ``cc`` goes in a Cc header. ``bcc`` goes on the envelope only: never in a
+    header, so not in ``raw`` (the Sent-folder copy) either.
 
     Raises on any transport/auth failure — the UI surfaces the error. There is
     NO retry and NO queue here; this is a single human-approved transmission.
@@ -206,7 +214,19 @@ def send_email(
         references,
         html_body,
         attachments=attachments,
+        cc=cc,
     )
+    # Named only when there is more than To; each address once.
+    envelope: dict[str, str] = {}
+    if cc or bcc:
+        for field in (to_addr, cc, bcc):
+            if not field:
+                continue
+            found = [addr for _name, addr in getaddresses([field]) if "@" in addr]
+            if not found:  # never drop a recipient without saying so
+                raise RuntimeError("Send blocked: a recipient list cannot be read. Nothing was sent.")
+            for addr in found:
+                envelope.setdefault(addr.lower(), addr)
     # Before the socket: nothing after the transmission may fail.
     raw = msg.as_bytes()
     if attachments:
@@ -248,7 +268,8 @@ def send_email(
                 code, _reply = server.docmd("")
             if code != 235:
                 raise refused_login
-        refused = server.send_message(msg)
+        refused = (server.send_message(msg, to_addrs=list(envelope.values())) if envelope
+                   else server.send_message(msg))
     finally:
         # The mail is delivered once send_message returns; an odd reply to QUIT
         # must never turn it into "Not sent" (a retry would duplicate it).

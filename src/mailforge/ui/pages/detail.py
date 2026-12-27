@@ -36,6 +36,7 @@ from typing import Any
 
 from nicegui import run, ui
 
+from ...db.draft_work_store import DraftConflict
 from ...mail.markdown import markdown_to_safe_html
 from ...security import run_output_guardrails
 from ...security.inbound_screening import ai_may_read
@@ -296,13 +297,16 @@ def approve_and_transmit(
     expect_hash: str | None = None,
     read_tick: bool = False,
     expect_files=(),
+    *,
+    expect_rev: int | None = None,
 ) -> int | None:
     """Approve and send one draft. Everything in here happens BEFORE or DURING
     the transmit, so any failure means "not sent" and the draft may go back to
     Pending. Marking it SENT is :func:`mark_sent`, which runs after, apart.
 
     ``expect_hash`` = the fingerprint of the text the Send confirm showed: the
-    text sent must be exactly it."""
+    text sent must be exactly it. ``expect_rev`` = the ``edit_rev`` the editor
+    started from: when another window wrote since, nothing is sent."""
     presend.check_body_hash(body, expect_hash)
     draft_id = int(draft["id"])
     with _inflight_lock:
@@ -335,8 +339,12 @@ def approve_and_transmit(
             approved_at=approved_at,
             body=body,
             guardrail_flags=saved_flags,
+            expect_rev=expect_rev,
         ):
-            raise RuntimeError("This draft changed while it was being approved, so nothing was sent.")
+            refusal = "This draft changed while it was being approved, so nothing was sent."
+            if expect_rev is not None:
+                raise DraftConflict("changed", refusal)
+            raise RuntimeError(refusal)
         approval = ApprovalRecord(
             draft_id=draft_id,
             approved_by="ui-user",

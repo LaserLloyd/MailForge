@@ -121,7 +121,7 @@ def test_compose_send_body_hash_matches_confirm(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(compose, "_do_send", lambda *a, **k: calls.append(a[5]) or 1)
     with open_store(tmp_path / "c.db") as store:
-        did = compose.save_for_send(store, _settings(), None, "me@example.com", "c@new.test", "Hi", "Shown")
+        did, _ = compose.save_for_send(store, _settings(), None, "me@example.com", "c@new.test", "Hi", "Shown")
         with pytest.raises(PermissionError):
             compose.send_manual(store, _settings(), did, "me@example.com", "c@new.test", "Hi",
                                 "Swapped", None, {}, [], presend.body_digest("Shown"))

@@ -58,7 +58,7 @@ def _settings(port: int) -> Settings:
 
 
 def _send(store, s, to, body="hello", overridden=(), draft_id=None):
-    did = compose.save_for_send(store, s, draft_id, ME, to, "Subject", body)
+    did, _ = compose.save_for_send(store, s, draft_id, ME, to, "Subject", body)
     compose.send_manual(store, s, did, ME, to, "Subject", body, None, {}, list(overridden),
                         presend.body_digest(body))
     return did
@@ -102,7 +102,7 @@ def test_a_dropped_connection_after_the_text_is_unknown_and_warns_before_a_resen
     store, dropping_sink
 ):
     s = _settings(dropping_sink.port)
-    did = compose.save_for_send(store, s, None, ME, "bob@example.test", "Subject", "hello")
+    did, _ = compose.save_for_send(store, s, None, ME, "bob@example.test", "Subject", "hello")
 
     async def transmit():
         return compose.send_manual(store, s, did, ME, "bob@example.test", "Subject", "hello",
@@ -157,7 +157,7 @@ def test_a_recipient_the_server_refused_is_reported(store, sink, monkeypatch):
 
 def test_a_crash_mid_send_warns_when_the_saved_draft_is_opened_again(store, sink):
     s = _settings(sink.port)
-    did = compose.save_for_send(store, s, None, ME, "bob@example.test", "Subject", "hello")
+    did, _ = compose.save_for_send(store, s, None, ME, "bob@example.test", "Subject", "hello")
     store.begin_send_record(ME, "bob@example.test", "Subject", "hello", draft_id=did)  # then: crash
     checks = compose.evaluate_compose(store, s, did, ME, "bob@example.test", "Subject", "hello").checks
     warned = [c for c in presend.warnings(checks) if c.id == "earlier_attempt"]

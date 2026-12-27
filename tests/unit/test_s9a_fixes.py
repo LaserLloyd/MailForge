@@ -134,7 +134,7 @@ def test_compose_approval_audit_has_hash_author_tick(tmp_path, monkeypatch):
     monkeypatch.setattr(secret_store, "get_smtp_secret", lambda a: "x")
     monkeypatch.setattr(outbox, "transmit_and_record", lambda *a, **k: 1)
     with open_store(tmp_path / "c.db") as store:
-        did = compose.save_for_send(store, _settings(), None, "me@example.com", "c@new.test", "Hi", "Shown")
+        did, _ = compose.save_for_send(store, _settings(), None, "me@example.com", "c@new.test", "Hi", "Shown")
         compose.send_manual(store, _settings(), did, "me@example.com", "c@new.test", "Hi", "Shown",
                             None, {}, [], presend.body_digest("Shown"), "agent:mailreader", True)
         rows = [d for d in _approvals(store) if d.get("kind") == "manual_compose"]
@@ -159,7 +159,7 @@ def test_compose_refuses_a_draft_with_a_sent_record(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(compose, "_do_send", lambda *a, **k: calls.append(1) or 1)
     with open_store(tmp_path / "c.db") as store:
-        did = compose.save_for_send(store, _settings(), None, "me@example.com", "c@new.test", "Hi", "Shown")
+        did, _ = compose.save_for_send(store, _settings(), None, "me@example.com", "c@new.test", "Hi", "Shown")
         store.conn.execute(
             "INSERT INTO sent_messages(draft_id,site_id,origin,from_addr,to_addrs,subject,body,"
             "outcome,created_at) VALUES(?, 'main','ui_compose','me@example.com','c@new.test','Hi',"

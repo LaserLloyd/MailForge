@@ -7,6 +7,7 @@ reads them once, checks their digests and puts the same bytes on the wire.
 from __future__ import annotations
 
 import mimetypes
+import re
 import unicodedata
 from dataclasses import dataclass, field
 
@@ -53,6 +54,15 @@ def clean_name(raw):
         stem, dot, ext = name.rpartition(".")
         name = stem[: 119 - len(ext)] + "." + ext if dot and len(ext) <= 10 else name[:120]
     return name or "file"
+
+
+def hide_addresses(text: str, addresses: str) -> str:
+    """``text`` with each of ``addresses`` (comma-separated) unnamed: what is kept
+    about a send can be read by agents, who must not learn a Bcc recipient."""
+    for addr in str(addresses or "").split(","):
+        if addr.strip():
+            text = re.sub(re.escape(addr.strip()), "a Bcc recipient", text, flags=re.IGNORECASE)
+    return text
 
 
 def content_type(name):

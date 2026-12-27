@@ -232,7 +232,7 @@ def test_compose_sent_draft_cannot_be_sent_twice(store, monkeypatch):
     calls = []
     monkeypatch.setattr(compose, "_do_send", lambda *a, **k: calls.append(1) or 2)
     s = _settings()
-    did = compose.save_for_send(store, s, None, "inbox@main.example", "c@new.test", "Hi", "Body")
+    did, _ = compose.save_for_send(store, s, None, "inbox@main.example", "c@new.test", "Hi", "Body")
     compose.send_manual(store, s, did, "inbox@main.example", "c@new.test", "Hi", "Body", None, {}, [])
     compose.mark_manual_sent(store, did)
     assert store.get_manual_draft(did)["state"] == "SENT"
@@ -247,18 +247,18 @@ def test_compose_failed_send_keeps_the_draft_for_a_retry(store, monkeypatch):
 
     monkeypatch.setattr(compose, "_do_send", down)
     s = _settings()
-    did = compose.save_for_send(store, s, None, "inbox@main.example", "c@new.test", "Hi", "Body")
+    did, _ = compose.save_for_send(store, s, None, "inbox@main.example", "c@new.test", "Hi", "Body")
     with pytest.raises(ConnectionError):
         compose.send_manual(store, s, did, "inbox@main.example", "c@new.test", "Hi", "Body", None, {}, [])
     assert store.get_manual_draft(did)["state"] == "DRAFT"
     # saving again updates the same draft instead of creating a second one
-    assert compose.save_for_send(store, s, did, "inbox@main.example", "c@new.test", "Hi", "B2") == did
+    assert compose.save_for_send(store, s, did, "inbox@main.example", "c@new.test", "Hi", "B2")[0] == did
 
 
 def test_compose_override_is_kept_on_the_draft(store, monkeypatch):
     monkeypatch.setattr(compose, "_do_send", lambda *a, **k: 2)
     s = _settings()
-    did = compose.save_for_send(store, s, None, "inbox@main.example", "c@new.test", "Hi", "Body")
+    did, _ = compose.save_for_send(store, s, None, "inbox@main.example", "c@new.test", "Hi", "Body")
     soft = [presend.Check("secrets", "s", False, "Looks like it contains: AWSKeyDetector.")]
     compose.send_manual(store, s, did, "inbox@main.example", "c@new.test", "Hi", "Body", None,
                         {"secrets": ["AWSKeyDetector"]}, soft)
