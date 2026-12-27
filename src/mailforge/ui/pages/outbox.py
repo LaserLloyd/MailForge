@@ -143,6 +143,14 @@ def _recipients(kind: str, row: Any) -> str:
     )
 
 
+def _copies(kind: str, row: Any) -> list[tuple[str, str]]:
+    """Cc and Bcc of a sent mail, those it had. Bcc is shown to the owner only."""
+    if kind != "sent":
+        return []
+    return [(label, str(value)) for label, value in (
+        ("Cc", _value(row, "cc_addrs", "")), ("Bcc", _value(row, "bcc_addrs", ""))) if value]
+
+
 def _from_addr(kind: str, row: Any) -> str:
     return str(_value(row, "from_addr", "") or "")
 
@@ -243,7 +251,8 @@ def render(store: object, settings: object, *, view: str = "all", page: int = 0)
             ):
                 ui.label(f"{n} {label}").style(f"color: {theme.tone_text(tone)}; font-weight: 600" if n else "")
 
-    theme.note("Nothing on this page can send a message. A message waiting for approval is approved on its own draft.")
+    theme.note("Nothing on this page can send a message. A message waiting for approval is approved on its own draft. "
+               "It covers mail sent from MailForge, not mail sent from other programs.")
 
     def _open_relative(step: int) -> None:
         if keys:
@@ -307,6 +316,9 @@ def _render_row(kind: str, row: Any) -> None:
                         theme.copyable_addresses(_recipients(kind, row), style=small)
                     else:
                         ui.label("(none)").style(small)
+                    for caption, value in _copies(kind, row):
+                        ui.label(f"· {caption}:").style(small)
+                        theme.copyable_addresses(value, style=small)
                     ui.label("· From:").style(small)
                     theme.copyable_address(
                         _from_addr(kind, row) or "", _from_addr(kind, row) or "(unknown)", style=small
@@ -358,6 +370,7 @@ def render_detail(store: object, settings: object, kind: str, row_id: int) -> No
         for caption, value in (
             ("From (sending mailbox)", _from_addr(kind, row) or "(unknown)"),
             ("To", _recipients(kind, row) or "(none)"),
+            *_copies(kind, row),
             ("Recorded", _local(_value(row, "created_at"))),
         ):
             with ui.row().classes("w-full no-wrap bb-kv").style("gap: 8px"):

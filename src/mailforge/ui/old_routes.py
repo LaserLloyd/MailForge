@@ -1,6 +1,6 @@
 """Addresses the menu used to have, and where they lead now (S9b).
 
-The menu went from 13 entries to 6 (theme.NAV). Bookmarks, links in other tools and
+The menu went from 13 entries to a few (theme.NAV). Bookmarks, links in other tools and
 DisPatch's Emails tab still use the old addresses, so each one redirects, query string
 and all (a one-shot ``?token=`` launch link keeps working through the hop).
 
@@ -8,15 +8,14 @@ and all (a one-shot ``?token=`` launch link keeps working through the hop).
 old address           now
 ====================  ==========================================================
 /dashboard            /  (the Inbox; mailbox switcher with counts in its header)
-/drafts               /mail?ready=1  (the Inbox filtered to "Draft ready")
 /detail/<id>          the mail's reader with the draft open (``/mail/<m>?draft=open``),
                       or ``/compose?draft_id=<id>`` for a draft with no source mail
 /outbox               /sent  (same ``view`` and ``page``)
 /outbox/<kind>/<id>   /sent/<kind>/<id>
 ====================  ==========================================================
 
-``/mail?filter=new|later|done|archived``, ``/spam``, ``/taxes``, ``/compose`` and
-``/settings/...`` are not old: they keep their addresses. ``/detail/<id>`` needs the
+``/mail?filter=new|later|done|archived``, ``/mail?ready=1``, ``/drafts`` (the Drafts
+page), ``/spam``, ``/taxes``, ``/compose`` and ``/settings/...`` are not old: they keep their addresses. ``/detail/<id>`` needs the
 store, so it is a page behind the sign-in gate (:func:`draft_target`).
 """
 
@@ -37,8 +36,6 @@ def redirect_target(path: str, query: str = "") -> str | None:
     path = path.rstrip("/") or "/"
     if path == "/dashboard":
         return _with_query("/", query)
-    if path == "/drafts":
-        return _with_query("/mail", query, ready="1")
     if path == "/outbox":
         return _with_query("/sent", query)
     if path.startswith("/outbox/") and len(path) > len("/outbox/"):
@@ -60,5 +57,5 @@ def draft_target(store: Any, draft_id: int) -> str:
     return "/compose?" + urlencode({"draft_id": int(draft_id)})
 
 
-OLD_PATHS = ("/dashboard", "/drafts", "/outbox")
+OLD_PATHS = ("/dashboard", "/outbox")
 __all__ = ["redirect_target", "draft_target", "OLD_PATHS", "quote"]

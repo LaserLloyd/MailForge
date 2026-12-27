@@ -1,4 +1,4 @@
-"""S9b: six menu entries, old addresses redirect."""
+"""S9b: the short menu, old addresses redirect."""
 
 from __future__ import annotations
 
@@ -17,9 +17,7 @@ def test_old_routes_redirect(tmp_path):
     # every removed address, with and without a query string (a launch token survives the hop)
     assert rt("/dashboard") == "/"
     assert rt("/dashboard", "token=abc") == "/?token=abc"
-    assert rt("/drafts") == "/mail?ready=1"
-    assert rt("/drafts", "account=Work") == "/mail?account=Work&ready=1"
-    assert rt("/drafts", "ready=0") == "/mail?ready=1"
+    assert rt("/drafts") is None  # the Drafts page is a page again
     assert rt("/outbox") == "/sent"
     assert rt("/outbox", "view=problems&page=2") == "/sent?view=problems&page=2"
     assert rt("/outbox/sent/7") == "/sent/sent/7"

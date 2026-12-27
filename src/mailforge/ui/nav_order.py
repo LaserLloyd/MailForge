@@ -25,7 +25,7 @@ META_KEY = "nav_order"
 #: same new one sets its place.
 LEGACY_KEYS: dict[str, str | None] = {
     "dashboard": "inbox", "new": "inbox", "later": "inbox", "done": "inbox",
-    "outbox": "sent", "drafts": None, "compose": None,
+    "outbox": "sent", "compose": None,
 }
 
 

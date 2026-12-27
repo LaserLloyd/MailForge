@@ -33,11 +33,12 @@ from . import pwa
 log = logging.getLogger(__name__)
 
 # (key, label, material icon, route) — order = the DEFAULT sidebar order; the owner's
-# own order (ui/nav_order.py) wins. Six entries (S9b): the Inbox page holds the New /
+# own order (ui/nav_order.py) wins. Seven entries: the Inbox page holds the New /
 # Later / Done views; the old menu items (Dashboard, New, Later, Done, AI Review, Compose,
 # Outbox) are redirects or buttons on those pages (ui/old_routes.py, nav_order.LEGACY_KEYS).
 NAV: list[tuple[str, str, str, str]] = [
     ("inbox", "Inbox", "inbox", "/mail?filter=now"),
+    ("drafts", "Drafts", "edit_note", "/drafts"),
     ("saved", "Saved", "bookmark", "/mail?filter=archived"),
     ("sent", "Sent", "send", "/sent"),
     ("spam", "Spam and held", "gpp_maybe", "/spam"),
@@ -48,7 +49,7 @@ NAV: list[tuple[str, str, str, str]] = [
 #: Page keys that highlight a menu entry other than their own.
 ACTIVE_ALIASES: dict[str, str] = {
     "new": "inbox", "later": "inbox", "done": "inbox", "mail": "inbox", "dashboard": "inbox",
-    "drafts": "inbox", "compose": "inbox", "outbox": "sent",
+    "compose": "inbox", "outbox": "sent",
 }
 
 # The themes come from the shared folder static/ui-theme/: a copy of ThemeForge,
@@ -581,6 +582,16 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
 .mf-list > .bb-row + .bb-row { border-top: 1px solid var(--border); }
 .mf-list > .bb-row:hover { background: var(--surface-3); }
 .mf-list > .bb-row--still, .mf-list > .bb-row--still:hover { cursor: default; background: transparent; }
+/* the editors: address suggestions under their field, and the autosave line */
+.mf-addr { position: relative; }
+.mf-addr__list { position: absolute; left: 0; right: 0; top: 100%; z-index: 30; max-height: 280px; overflow-y: auto;
+  background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
+.mf-addr__option { display: flex; flex-direction: column; justify-content: center; min-height: 44px;
+  padding: 6px 12px; cursor: pointer; overflow-wrap: anywhere; }
+.mf-addr__option:hover, .mf-addr__option[aria-selected="true"] { background: var(--surface-3); }
+.mf-save { min-width: 0; }
+.mf-save__status { font-size: 12.5px; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .mf-alllink { display: inline-flex; align-items: center; min-height: 44px; } }
 .mf-boxhead { padding: 14px 16px 12px; gap: 4px; }
 .mf-bulk { gap: 4px 8px; padding: 6px 16px; min-height: 48px; border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border); }

@@ -40,6 +40,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from . import file_viewer, pin_auth, pwa, theme
 from .pages import compose as compose_page
+from .pages import drafts as drafts_page
 from . import old_routes
 from .pages import dashboard as dashboard_page
 from .pages import inbox as inbox_page
@@ -683,6 +684,14 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
                 store, settings, message_id, bridge, open_draft=(draft == "open")
             )
 
+    @ui.page("/drafts")
+    def _drafts(view: str = "all", token: str | None = None) -> None:
+        if not _gate(token):
+            _denied()
+            return
+        with theme.shell("drafts", "Drafts", bridge, store, max_width=1180):
+            drafts_page.render(store, settings, view=view)
+
     @ui.page("/sent")
     def _outbox(view: str = "all", page: str = "", token: str | None = None) -> None:
         if not _gate(token):
@@ -789,7 +798,7 @@ def _register_old_addresses() -> None:
         return RedirectResponse(target or "/", status_code=307)
 
     # the menu entries of 0.10.0.dev1 and before (S9b)
-    for _old in ("/dashboard", "/drafts", "/outbox"):
+    for _old in ("/dashboard", "/outbox"):
         nicegui_app.get(_old)(_menu_address)
 
     @nicegui_app.get("/outbox/{kind}/{row_id}")

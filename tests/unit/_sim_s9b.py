@@ -18,8 +18,6 @@ pytestmark = pytest.mark.asyncio
 TABLE = {
     "/dashboard": "/",
     "/dashboard?token=abc": "/?token=abc",
-    "/drafts": "/mail?ready=1",
-    "/drafts?account=Work": "/mail?account=Work&ready=1",
     "/outbox": "/sent",
     "/outbox?view=problems&page=2": "/sent?view=problems&page=2",
     "/outbox/sent/7": "/sent/sent/7",
@@ -42,7 +40,7 @@ async def test_removed_routes_redirect_on_the_real_app():
 
 
 async def test_every_nav_entry_has_a_page(tmp_path):
-    """The routes the six entries point at are registered pages (not 404)."""
+    """The routes the menu entries point at are registered pages (not 404)."""
     store = open_store(tmp_path / "n.db")
 
     def root():

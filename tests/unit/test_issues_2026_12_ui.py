@@ -118,11 +118,11 @@ def test_simulated_page_tests_pass_in_their_own_process(tmp_path):
 # ------------------------------------------------------- the menu order (owner request)
 
 
-def test_default_menu_order_is_the_six_entries():
+def test_default_menu_order_is_the_seven_entries():
     from mailforge.ui import nav_order, theme
 
     keys = nav_order.default_keys(theme.NAV)
-    assert keys == ["inbox", "saved", "sent", "spam", "taxes", "settings"]
+    assert keys == ["inbox", "drafts", "saved", "sent", "spam", "taxes", "settings"]
     assert nav_order.resolve_order(None, theme.NAV) == keys
 
 
@@ -163,7 +163,7 @@ def test_menu_order_reset_and_bad_values(tmp_path):
     # unknown and repeated keys are ignored; an item the list lacks goes after its
     # nearest default neighbour
     got = nav_order.resolve_order('["gone", "sent", "sent", "inbox"]', theme.NAV)
-    assert got == ["sent", "spam", "taxes", "settings", "inbox", "saved"]
+    assert got == ["sent", "spam", "taxes", "settings", "inbox", "drafts", "saved"]
 
 
 def test_custom_order_naming_removed_entries_migrates(tmp_path):
@@ -175,17 +175,18 @@ def test_custom_order_naming_removed_entries_migrates(tmp_path):
     default = nav_order.default_keys(theme.NAV)
     old = ["taxes", "later", "dashboard", "new", "done", "drafts", "outbox", "compose", "settings"]
     got = nav_order.resolve_order(json.dumps(old), theme.NAV)
-    assert got == ["taxes", "inbox", "saved", "sent", "spam", "settings"]
+    assert got == ["taxes", "inbox", "drafts", "saved", "sent", "spam", "settings"]
     assert sorted(got) == sorted(default) and len(got) == len(set(got))
     # the old default order lands on the new default order
     old_default = ["dashboard", "new", "later", "done", "saved", "taxes", "drafts", "spam",
                    "compose", "outbox", "settings"]
     assert nav_order.resolve_order(old_default, theme.NAV) == [
-        "inbox", "saved", "taxes", "spam", "sent", "settings"]
+        "inbox", "saved", "taxes", "drafts", "spam", "sent", "settings"]
     # and through the store, the landing page follows the migrated first item
     with open_store(tmp_path / "m.db") as store:
         store.set_triage_meta(nav_order.META_KEY, json.dumps(["compose", "taxes", "new"]))
-        assert nav_order.load_order(store, theme.NAV) == ["taxes", "settings", "inbox", "saved", "sent", "spam"]
+        assert nav_order.load_order(store, theme.NAV) == [
+            "taxes", "settings", "inbox", "drafts", "saved", "sent", "spam"]
         assert nav_order.landing_route(store, theme.NAV) == "/taxes"
 
 
@@ -199,15 +200,15 @@ def test_a_new_menu_item_goes_after_its_default_neighbour():
     assert nav_order.resolve_order(None, theme.NAV) == nav_order.default_keys(theme.NAV)
 
 
-def test_nav_has_six_entries():
+def test_nav_has_seven_entries():
     from mailforge.ui import theme
 
     labels = [e[1] for e in theme.NAV]
-    assert labels == ["Inbox", "Saved", "Sent", "Spam and held", "Taxes", "Settings"]
+    assert labels == ["Inbox", "Drafts", "Saved", "Sent", "Spam and held", "Taxes", "Settings"]
     routes = {e[0]: e[3] for e in theme.NAV}
     assert routes["inbox"] == "/mail?filter=now" and routes["sent"] == "/sent"
-    # every page key a page passes to the shell highlights one of the six
-    for page_key in ("new", "later", "done", "mail", "dashboard", "drafts", "compose", "outbox"):
+    # every page key a page passes to the shell highlights a menu entry
+    for page_key in ("new", "later", "done", "mail", "dashboard", "compose", "outbox"):
         assert theme.ACTIVE_ALIASES[page_key] in {e[0] for e in theme.NAV}
 
 
