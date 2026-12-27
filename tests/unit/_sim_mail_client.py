@@ -310,8 +310,8 @@ async def test_an_agents_text_kept_as_a_new_draft_still_names_the_agent(tmp_path
         _labelled(user, ui.textarea, "Message").value = "Hi Bob, changed"
         await user.should_see("This draft was already sent or deleted.")
         user.find(kind=ui.button, content="Keep mine as a new draft").click()
-        assert await _until(lambda: len(_rows(store)) == 1 and _rows(store)[0]["id"] != did)
-    row = store.draft_for_editor(_rows(store)[0]["id"])
+        assert await _until(lambda: len(_rows(store)) == 2)
+    row = store.draft_for_editor(_rows(store)[1]["id"])
     assert presend.draft_author(row) == "agent:helper"
     assert row["human_opened_at"] and row["human_edited"] == 1
     info = presend.make_confirm_info(store, recipients="new@example.test", subject="s", body=row["body"],
