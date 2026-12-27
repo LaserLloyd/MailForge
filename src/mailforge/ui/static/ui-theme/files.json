@@ -1,7 +1,7 @@
 {
   "name": "ThemeForge",
   "version": "2.4.4",
-  "hash": "640c8390c208",
+  "hash": "087d8894ac66",
   "repo": "LaserLloyd/ThemeForge",
   "parts": {
     "core": {
@@ -130,7 +130,7 @@
     }
   },
   "files": {
-    "VERSION": "0e657b8e67f69d84482b524ce01bdadf549f8e7c2692cc4f3dfd05655bb80056",
+    "VERSION": "f2792d1b1be9e4755e3bc8de60382b19e9ccf87ea3da05437f1cc41554dcd439",
     "adapters/quasar.css": "1b976282cb269467d9ed65f898256685e827f85ae6ac4b3b8dcda221652f2f94",
     "adapters/quasar.js": "ab8705e3a83baced7a1f5c5413c64974523403258862bffa380cd4c713d8228f",
     "parts/core.md": "349fa70466533d6a4ed670b7c17fbc3f44b1d5c404b2500a08b2e513f90ce6b6",
