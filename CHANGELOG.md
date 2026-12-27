@@ -3,6 +3,21 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## 0.16.0 (unreleased)
+
+**Writing mail**
+
+- **A Drafts page** in the menu after Inbox: your own mails, replies being written and replies prepared for you, with delete for one or several. A reply nobody typed in is not listed. `/drafts` is this page again (the "Draft ready" filter stays in Filter).
+- **Autosave** in both editors, about a second after you stop typing and before you leave. A line says "Saved", or why not. Two windows cannot overwrite each other silently. Agents keep seeing only what you saved with Save draft.
+- **Cc and Bcc** on a new mail. Reply all puts the sender in To and the others in Cc. "Reply to other people…" in the More menu lets you choose who gets the answer.
+- **Address completion** in To, Cc and Bcc, from people you wrote to from MailForge and senders you answered.
+- **Attach them** on a forward adds the files of the mail.
+- **A reopened reply stays in its thread** and marks the answered mail when it goes.
+- The new-mail page has Discard draft and a link to all drafts; its two lists of saved and sent mail are gone (see Drafts and Sent).
+- The Sent page shows Cc and Bcc.
+
+**Going back to 0.15.0:** it ignores the Cc and Bcc of drafts that are still open (check before you send one), and it does not show text that was only autosaved, not saved with Save draft.
+
 ## 0.15.0 — 2026-12-26
 
 **Files on drafts**

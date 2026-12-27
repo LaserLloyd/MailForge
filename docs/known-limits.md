@@ -6,9 +6,13 @@
 - **"No answer yet" knows only mail sent from MailForge**, not mail you wrote in
   another program, and any later mail from the same company counts as an answer.
 - **Only the first configured folder is watched** per account (`folders[0]`).
-- **There is no Cc field**: Reply all puts everybody in To.
-- **Files you can send.** A draft carries at most 10 files, 18 MB together. Forward
-  still passes on the text only and names the files left behind.
+- **The reply under a mail goes to one address** and has no Cc or Bcc. To add people, use
+  Reply all or Reply to other people… in the More menu.
+- **Files you can send.** A draft carries at most 10 files, 18 MB together. A forwarded
+  mail's files are added only when you press Attach them.
+- **Drafts stay on this computer.** They are not copied to the mail server's Drafts folder.
+- **There is no conversation view yet**: an open mail does not list the other mails of its
+  thread or what you sent in it.
 - **Files on a draft are not scanned** by the checks. Look at them before you send.
 - Files of a sent or discarded draft are kept 7 days, then removed.
 - **Previews** are for PDF, PNG, JPEG, GIF, WebP and plain text. Other files can be

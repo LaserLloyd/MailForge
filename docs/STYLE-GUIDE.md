@@ -437,6 +437,11 @@ security actions, the user opens the provider's known site independently.
 - **Icon-only buttons always get a `.tooltip(...)`** (e.g.
   `ui.button(icon="download", ...)`, `ui.button(icon="mark_email_unread",
   ...)`) — never ship an icon-only control without a hover/focus label.
+- **Suggestions under a field** (`address_field.py`): a `role="listbox"` of 44 px
+  `role="option"` lines; the focus stays in the field, Up/Down/Enter/Tab/Escape work only
+  while the list is open, and a click or tap picks.
+- **A save that failed is said by the buttons** in `--danger-text` with what to do, and
+  never only in a toast (`autosave.py`).
 - **Keyboard/focus rides on Quasar's defaults** — buttons, inputs, tabs,
   the drawer toggle keep native focus rings and `Enter`/`Space`
   activation; don't add `outline: none` when reskinning a component. The

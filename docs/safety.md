@@ -51,6 +51,14 @@ bypassed, the worst case stays bounded — the only thing the model can do is
   the text was handed over, or MailForge stops in the middle of a send, the result is
   recorded as unknown, the draft waits for you again, and the next Send warns that the
   mail may already be out.
+- **Autosave never sends and is not shown to agents.** What you type is kept in a working
+  copy of the draft. Agents, the API and the bridge keep seeing only what you saved with
+  Save draft (or sent); a new mail you never saved is not listed to them at all. A second
+  window cannot overwrite the first silently: the later save is refused and you choose.
+  A link or a prefilled form saves nothing until you change something.
+- **Bcc stays private.** Bcc addresses go only on the SMTP envelope, never into a header,
+  so the copy in the server's Sent folder does not hold them. MailForge's own Sent page
+  shows them to you; answers to agents and the logs do not name them.
 - **Recipients are bound, not invented.** A draft can only go to someone already
   in the thread, in your contacts, or on the auto-built allowlist.
 - **Secrets never hit disk in plaintext.** Credentials live in your OS keyring.

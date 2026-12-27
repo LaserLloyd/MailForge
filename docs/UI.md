@@ -18,6 +18,12 @@ looks and words; read it before a visible change.
 - A refused value stays in its field with the reason below it.
 - Held and blocked mail is always loud: the danger colours with an icon.
 
+Both editors save by themselves (`autosave.py`): about a second after a change, one write at a
+time, into the draft's working copy, and `flush()` before an editor is taken off the page. Any new
+way of leaving an editor without loading a page must call it and stay when it answers False.
+To, Cc and Bcc in the new-mail editor complete addresses (`address_field.py`): a plain listbox
+under the field, because a Quasar menu would take the focus from the input.
+
 Both editors have a Files block (`draft_files.py`): Add files or drop them on it, then preview,
 download, rename or remove each one. A file an agent added is marked "not yet allowed" and offers
 Preview, Allow and Remove. A click on a name opens the preview panel (`file_viewer.py`) beside the

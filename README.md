@@ -36,7 +36,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 **Additionally:**
 - Mail is screened before any model sees it: cleaned, scored for prompt injection, quarantined when too risky, links inert until you confirm ([How a message flows](docs/how-it-works.md#how-a-message-flows))
 - A first screen that says what needs you today (bills by due date, people waiting, reminders, questions of yours nobody answered), then New / Later / Done, local full-text search, automatic tags for receipts, payments, tax and compliance mail, one-tap actions and keyboard shortcuts with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
-- Reply, Reply all and Forward (text only); mail you answered in another program moves to Done by itself
+- Reply, Reply all and Forward, with Cc, Bcc and address completion; drafts save by themselves and have their own page; mail you answered in another program moves to Done by itself
 - One label per mail saying what it needs from you (Reply, Pay, File, FYI, Junk), with a one-line reason
 - Several IMAP mailboxes, a phone-friendly UI you can install as an app, drafts in your own style ([Configuration](docs/configuration.md))
 - Automatic translation of non-English mail, shown under the original

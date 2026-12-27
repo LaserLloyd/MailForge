@@ -47,7 +47,8 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   `has:attachment`, `before:`/`after:`, `is:`/`in:`; mail in Trash is left out unless you add `in:trash`). Messages show the sender's
   own layout in a sandboxed frame (no scripts, forms or remote images until you
   allow them) or as plain text. Under a message: Reply, Reply all (when there is
-  anybody else on it) and Forward (text only). A mail that asks for answers at another
+  anybody else on it; the sender goes in To, the others in Cc), Reply to other people…
+  and Forward. A mail that asks for answers at another
   address says so. Mail you answered in another program moves to Done by itself.
 - **Taxes** — one year's receipts, payments, tax and statement mail by month or
   vendor, totals per currency (read from the mail text, unverified), and CSV or
@@ -66,9 +67,11 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   Save draft and Send…. Send opens a pre-send check popup: hard
   failures (empty body, placeholders, an invalid or blocked recipient) hide Send;
   warnings, including an address you have never written to, need an explicit
-  "I've read these warnings" tick.
-- **An open mail** — Reply, AI draft, Done, Until and a More menu (Reply all, Forward,
-  a template, Translate, Save, Spam, Delete, Flag for review), then one quiet line with what the
+  "I've read these warnings" tick. What you type is saved by itself about a second after
+  you stop, and before the mail is closed or another opened; a line by the buttons says
+  so, or says why it could not be saved, in which case the mail stays open.
+- **An open mail** — Reply, AI draft, Done, Until and a More menu (Reply all, Reply to other
+  people…, Forward, a template, Translate, Save, Spam, Delete, Flag for review), then one quiet line with what the
   mail needs and its tags. On a phone the buttons are a bar at the bottom that never
   covers the text. Formatted (sandboxed) or Text, an attachments card (download-only,
   never read by any AI), click-to-copy addresses, *Show links*, and a machine
@@ -78,8 +81,15 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   Done / Save / Spam / Delete / Restore, and every action has Undo. Save moves mail to
   **Saved**, never auto-deleted; Delete is reversible until its retention period is up
   (see **Spam and held** below). Press `?` for the keys.
-- **New mail** — a mail of your own, kept as a draft until you press Send. Replies always
+- **New mail** — a mail of your own, kept as a draft until you press Send. To, with Cc and
+  Bcc behind a button; all three complete addresses from the people you wrote to from
+  MailForge and the senders you answered. It is saved by itself as you type, and a reload
+  comes back to it. A forwarded mail's files are added with **Attach them**. Replies always
   go out through the mailbox that received the original, with that mailbox's signature.
+- **Drafts** (`/drafts`) — every mail being written: your own, replies under a mail, and
+  replies prepared by MailForge or an agent (tabs All, Yours, Prepared for you). Open one,
+  delete one or several. A reply nobody typed in is not listed. Drafts stay on this
+  computer, and nothing on the page can send.
 - **Spam and held** — everything the screener held back from the AI, in three boxes
   ordered by how likely a message is to be a scam (*Potential spam* → *Likely
   scam or phishing* → *Confirmed spam*), plus the **Scheduled for deletion**
@@ -100,7 +110,8 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   approval and mail that was actually transmitted. Each row carries exactly one
   status (*not sent, awaiting approval*, *expired*, *sent*, *failed*, or an
   explicit "result unknown"); none of the uncertain states ever reads as sent.
-  The page has no send control of its own.
+  The page has no send control of its own. It shows Cc and Bcc, and covers mail sent
+  from MailForge, not mail sent from another program.
 - **AI response workshop** — a right-side chat drawer: ask for a first response,
   give feedback ("shorter", "warmer"), review revisions, apply one explicitly.
   Applying never sends, and the applied text is re-checked by the guardrails.
