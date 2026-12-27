@@ -95,7 +95,7 @@ async def test_menu_default_saved_arranged_and_reset(tmp_path):
 
 async def test_menu_renders_with_unknown_or_stale_saved_items(tmp_path):
     store = open_store(tmp_path / "stale.db")
-    store.set_triage_meta(nav_order.META_KEY, '["gone", "settings", "settings", 7, "taxes"]')
+    store.set_triage_meta(nav_order.META_KEY, '["gone", "settings", "settings", 7, "taxes", "inbox", "saved", "sent", "spam"]')
 
     def root():
         theme._nav_menu("taxes", store)

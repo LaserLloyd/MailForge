@@ -7,7 +7,8 @@ every restart sees the same menu. The app opens on the FIRST item of that order.
 
 Rules, all in :func:`resolve_order`: an item an older version had maps to its successor
 (:data:`LEGACY_KEYS`), any other unknown key is ignored, a repeated key counts once, an item the saved list does not
-know (a newer version added it) joins at the end in its default place, and an
+know (a newer version added it) goes right after the nearest item that precedes it in the
+default order and is present (first, when none is), and an
 unreadable value falls back to the default. The menu can never end up empty.
 """
 
@@ -49,7 +50,10 @@ def resolve_order(saved: str | list[str] | None, nav: list[tuple[str, str, str, 
             key = LEGACY_KEYS.get(key)  # an item an older version had: its successor, or nothing
         if isinstance(key, str) and key in known and key not in out:
             out.append(key)
-    out.extend(k for k in default if k not in out)
+    for i, key in enumerate(default):  # in default order, so new neighbours chain
+        if key not in out:
+            before = next((k for k in reversed(default[:i]) if k in out), None)
+            out.insert(out.index(before) + 1 if before is not None else 0, key)
     return out
 
 

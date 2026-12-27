@@ -130,7 +130,7 @@ def test_saved_menu_order_survives_a_restart(tmp_path):
     from mailforge.ui import nav_order, theme
 
     with open_store(tmp_path / "n.db") as store:
-        nav_order.save_order(store, ["taxes", "inbox"])
+        nav_order.save_order(store, ["taxes", "inbox", "saved", "sent", "spam", "settings"])
     with open_store(tmp_path / "n.db") as store:  # a new process, the same database
         got = nav_order.load_order(store, theme.NAV)
     assert got[:2] == ["taxes", "inbox"] and sorted(got) == sorted(nav_order.default_keys(theme.NAV))
@@ -141,9 +141,9 @@ def test_landing_page_follows_the_first_menu_item(tmp_path):
 
     with open_store(tmp_path / "l.db") as store:
         assert nav_order.landing_route(store, theme.NAV) == "/mail?filter=now"
-        nav_order.save_order(store, ["taxes", "inbox"])
+        nav_order.save_order(store, ["taxes", "inbox", "saved", "sent", "spam", "settings"])
         assert nav_order.landing_route(store, theme.NAV) == "/taxes"
-        nav_order.save_order(store, ["sent"])
+        nav_order.save_order(store, ["sent", "inbox", "saved", "spam", "taxes", "settings"])
         assert nav_order.landing_route(store, theme.NAV) == "/sent"
         nav_order.reset_order(store)
         assert nav_order.landing_route(store, theme.NAV) == "/mail?filter=now"
@@ -154,16 +154,16 @@ def test_menu_order_reset_and_bad_values(tmp_path):
 
     default = nav_order.default_keys(theme.NAV)
     with open_store(tmp_path / "r.db") as store:
-        nav_order.save_order(store, ["spam", "taxes"])
+        nav_order.save_order(store, ["spam", "taxes", "inbox", "saved", "sent", "settings"])
         assert nav_order.load_order(store, theme.NAV)[:2] == ["spam", "taxes"]
         nav_order.reset_order(store)
         assert nav_order.load_order(store, theme.NAV) == default
     for bad in ("", "not json", "{}", "null", "[]", '["gone"]', '[1, null, "gone"]'):
         assert nav_order.resolve_order(bad, theme.NAV) == default, bad
-    # unknown and repeated keys are ignored; items the list lacks join at the end
+    # unknown and repeated keys are ignored; an item the list lacks goes after its
+    # nearest default neighbour
     got = nav_order.resolve_order('["gone", "sent", "sent", "inbox"]', theme.NAV)
-    assert got[:2] == ["sent", "inbox"] and sorted(got) == sorted(default)
-    assert len(got) == len(set(got))
+    assert got == ["sent", "spam", "taxes", "settings", "inbox", "saved"]
 
 
 def test_custom_order_naming_removed_entries_migrates(tmp_path):
@@ -175,7 +175,7 @@ def test_custom_order_naming_removed_entries_migrates(tmp_path):
     default = nav_order.default_keys(theme.NAV)
     old = ["taxes", "later", "dashboard", "new", "done", "drafts", "outbox", "compose", "settings"]
     got = nav_order.resolve_order(json.dumps(old), theme.NAV)
-    assert got[:4] == ["taxes", "inbox", "sent", "settings"]
+    assert got == ["taxes", "inbox", "saved", "sent", "spam", "settings"]
     assert sorted(got) == sorted(default) and len(got) == len(set(got))
     # the old default order lands on the new default order
     old_default = ["dashboard", "new", "later", "done", "saved", "taxes", "drafts", "spam",
@@ -185,8 +185,18 @@ def test_custom_order_naming_removed_entries_migrates(tmp_path):
     # and through the store, the landing page follows the migrated first item
     with open_store(tmp_path / "m.db") as store:
         store.set_triage_meta(nav_order.META_KEY, json.dumps(["compose", "taxes", "new"]))
-        assert nav_order.load_order(store, theme.NAV)[:2] == ["taxes", "inbox"]
+        assert nav_order.load_order(store, theme.NAV) == ["taxes", "settings", "inbox", "saved", "sent", "spam"]
         assert nav_order.landing_route(store, theme.NAV) == "/taxes"
+
+
+def test_a_new_menu_item_goes_after_its_default_neighbour():
+    from mailforge.ui import nav_order, theme
+
+    nav = [(k, k, "", "/" + k) for k in ("inbox", "drafts2", "more", "sent", "spam")]
+    assert nav_order.resolve_order(["spam", "inbox", "sent"], nav) == [
+        "spam", "inbox", "drafts2", "more", "sent"]
+    assert nav_order.resolve_order(["sent", "spam"], nav) == ["inbox", "drafts2", "more", "sent", "spam"]
+    assert nav_order.resolve_order(None, theme.NAV) == nav_order.default_keys(theme.NAV)
 
 
 def test_nav_has_six_entries():
