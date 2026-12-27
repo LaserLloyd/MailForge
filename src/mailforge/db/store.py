@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterable
 
 from .agents_store import AgentsStoreMixin
 from .draft_files_store import DraftFilesStoreMixin
+from .draft_work_store import DraftWorkStoreMixin
 from .learning_store import LearningStoreMixin
 from .triage_store import TriageStoreMixin
 from ..security.inbound_screening import (
@@ -45,6 +46,11 @@ _SPAM_TAG_SQL = (
     "(UPPER(TRIM(COALESCE(c.category,'')))='SPAM' "
     "OR UPPER(TRIM(COALESCE(m.screening_status,'')))='SPAM')"
 )
+
+#: Everybody a sent mail went to: To, Cc and Bcc.
+# No empty entry: the address parser answers nothing at all for "a@b.c,,".
+_SENT_PEOPLE_SQL = ("(to_addrs || COALESCE(',' || NULLIF(cc_addrs,''),'') "
+                    "|| COALESCE(',' || NULLIF(bcc_addrs,''),''))")
 
 #: A draft is ACTIVE unless its source message is in Trash or purged. Trash
 #: hides a draft without touching it (restore brings it back); purge retires it
@@ -156,7 +162,9 @@ _HUMAN_SPAM_SQL = (
 )
 
 
-class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesStoreMixin):
+class Store(
+    TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesStoreMixin, DraftWorkStoreMixin
+):
     def __init__(self, db_path: str | Path):
         self.db_path = Path(os.path.expanduser(os.path.expandvars(str(db_path)))).resolve()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,6 +177,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
             self.db_path, check_same_thread=False, timeout=30, factory=_Connection
         )
         self.conn.row_factory = sqlite3.Row
+        self._draft_lock = threading.RLock()
         # Explicit WAL + busy_timeout on EVERY connection (listener threads,
         # UI/graph, monitor, CLI): readers never block the writer, and a busy
         # writer waits instead of raising "database is locked" immediately.
@@ -216,6 +225,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         self._init_agents_schema()
         self._init_learning_schema()
         self._init_draft_files_schema()
+        self._init_draft_work_schema()
         if self.vec_enabled:
             self.conn.execute(
                 f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_embeddings "
@@ -1577,6 +1587,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         draft_id: int | None = None,
         authorization_id: int | None = None,
         files_json: str | None = None,
+        cc: str = "",
+        bcc: str = "",
     ) -> int:
         """Open a send record BEFORE transmitting. Outcome starts 'UNKNOWN'.
 
@@ -1589,9 +1601,9 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         site = validate_site_id(site_id or default_site_id())
         cur = self.conn.execute(
             "INSERT INTO sent_messages(draft_id,authorization_id,site_id,origin,from_addr,"
-            "to_addrs,subject,body,outcome,imap_append,created_at,about_message_id,files_json) "
-            "VALUES(?,?,?,?,?,?,?,?,'UNKNOWN','PENDING',?,"
-            "(SELECT COALESCE(about_message_id, message_id) FROM drafts WHERE id=?),?)",
+            "to_addrs,subject,body,outcome,imap_append,created_at,about_message_id,files_json,"
+            "cc_addrs,bcc_addrs) VALUES(?,?,?,?,?,?,?,?,'UNKNOWN','PENDING',?,"
+            "(SELECT COALESCE(about_message_id, message_id) FROM drafts WHERE id=?),?,?,?)",
             (
                 int(draft_id) if draft_id is not None else None,
                 int(authorization_id) if authorization_id is not None else None,
@@ -1604,6 +1616,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
                 _now(),
                 int(draft_id) if draft_id is not None else None,
                 files_json,
+                str(cc or "") or None,
+                str(bcc or "") or None,
             ),
         )
         self.conn.commit()
@@ -2076,6 +2090,19 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
                 f"(SELECT id FROM drafts WHERE message_id IN ({placeholders}))",
                 tuple(ids),
             )
+            # Autosaved replies to (or quotes of) the purged mail, and the files of
+            # open drafts that quote or forward it, are copies of its content too.
+            self.conn.execute(
+                "DELETE FROM draft_working_copies WHERE draft_id IN (SELECT id FROM drafts "
+                f"WHERE message_id IN ({placeholders}) OR about_message_id IN ({placeholders}))",
+                (*ids, *ids),
+            )
+            self.conn.execute(
+                "DELETE FROM draft_attachments WHERE draft_id IN (SELECT id FROM drafts "
+                f"WHERE about_message_id IN ({placeholders}) AND state IN "
+                f"({','.join('?' for _ in OPEN_DRAFT_STATES)}))",
+                (*ids, *OPEN_DRAFT_STATES),
+            )
             # A translation is a copy of the body: it goes with it.
             self.conn.execute(
                 f"DELETE FROM message_translations WHERE message_id IN ({placeholders})",
@@ -2286,7 +2313,9 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         sender_addr: str | None = None,
         site_id: str | None = None,
         about: int | None = None,
+        kind: str | None = None,
     ) -> int:
+        """``kind`` marks a draft a person started (``compose_kind``)."""
         if site_id is None and message_id is not None:
             account = self.get_account_for_message(message_id)
             site_id = account["site_id"] if account is not None else default_site_id()
@@ -2295,8 +2324,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         now = _now()
         cur = self.conn.execute(
             "INSERT INTO drafts(message_id,thread_id,recipient,subject,body,sender_addr,"
-            "site_id,state,guardrail_flags,created_at,updated_at,about_message_id) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "site_id,state,guardrail_flags,created_at,updated_at,about_message_id,compose_kind) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 message_id,
                 thread_id,
@@ -2310,6 +2339,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
                 now,
                 now,
                 about,
+                kind,
             ),
         )
         self.conn.commit()
@@ -2363,6 +2393,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         expect_states: Iterable[str] | None,
         expect_body: str | None = None,
         expect_unopened: bool = False,
+        expect_rev: int | None = None,
         **f: Any,
     ) -> bool:
         """Set a draft's state and fields. ``expect_unopened``: write only while
@@ -2374,6 +2405,9 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         if its current state is one of them, and the return value says whether
         it did (False = the row moved on, nothing written). Without it the
         write is unconditional (and still returns True when a row matched).
+        ``expect_rev``: the owner's approval. Also requires that ``edit_rev``, bumps
+        it and drops the autosaved copy, all in one transaction. A SENT draft never
+        keeps a copy.
         """
         sets = ["state=?", "updated_at=?"]
         vals: list[Any] = [state, _now()]
@@ -2405,8 +2439,20 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         if expect_body is not None:  # a newer edit of the text wins
             where += " AND COALESCE(body,'')=?"
             vals.append(expect_body)
-        cur = self.conn.execute(f"UPDATE drafts SET {','.join(sets)} WHERE {where}", vals)
-        self.conn.commit()
+        if expect_rev is not None:
+            sets.append("edit_rev=edit_rev+1")
+            where += " AND edit_rev=?"
+            vals.append(int(expect_rev))
+        with self._draft_lock:
+            try:
+                cur = self.conn.execute(f"UPDATE drafts SET {','.join(sets)} WHERE {where}", vals)
+                if cur.rowcount == 1 and (expect_rev is not None or state == "SENT"):
+                    self.conn.execute(
+                        "DELETE FROM draft_working_copies WHERE draft_id=?", (draft_id,))
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
         return cur.rowcount == 1
 
     def get_draft(self, draft_id: int) -> sqlite3.Row | None:
@@ -2414,7 +2460,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
 
     def get_draft_for_site(self, draft_id: int, site_id: str) -> sqlite3.Row | None:
         return self.conn.execute(
-            "SELECT * FROM drafts WHERE id=? AND site_id=?",
+            "SELECT * FROM drafts WHERE id=? AND site_id=? AND autosave_only=0",
             (int(draft_id), validate_site_id(site_id)),
         ).fetchone()
 
@@ -2458,7 +2504,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         sql = (
             "SELECT d.state AS state, COUNT(*) AS n FROM drafts d "
             "LEFT JOIN messages m ON m.id=d.message_id "
-            f"WHERE {ACTIVE_DRAFT_SQL}"
+            f"WHERE {ACTIVE_DRAFT_SQL} AND d.autosave_only=0"
         )
         params: tuple[Any, ...] = ()
         if site_id is not None:
@@ -2479,7 +2525,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
             "FROM drafts d "
             "LEFT JOIN messages m ON m.id = d.message_id "
             "LEFT JOIN classifications c ON c.message_id = d.message_id "
-            f"WHERE {ACTIVE_DRAFT_SQL} "
+            f"WHERE {ACTIVE_DRAFT_SQL} AND d.autosave_only=0 "
         )
         params: tuple[Any, ...] = ()
         if state:
@@ -2562,12 +2608,20 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         return cur.rowcount == 1
 
     def mark_manual_draft_sent(self, draft_id: int, sent_at: str | None = None) -> bool:
-        cur = self.conn.execute(
-            "UPDATE drafts SET state='SENT',sent_at=?,updated_at=? "
-            "WHERE id=? AND message_id IS NULL AND state='DRAFT'",
-            (sent_at or _now(), _now(), int(draft_id)),
-        )
-        self.conn.commit()
+        with self._draft_lock:
+            try:
+                cur = self.conn.execute(
+                    "UPDATE drafts SET state='SENT',sent_at=?,updated_at=? "
+                    "WHERE id=? AND message_id IS NULL AND state='DRAFT'",
+                    (sent_at or _now(), _now(), int(draft_id)),
+                )
+                if cur.rowcount == 1:
+                    self.conn.execute(
+                        "DELETE FROM draft_working_copies WHERE draft_id=?", (int(draft_id),))
+                self.conn.commit()
+            except BaseException:
+                self.conn.rollback()
+                raise
         return cur.rowcount == 1
 
     def thread_started_by_us(
@@ -2601,7 +2655,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
 
     def _sent_thread_root(self, tid: str, sender: str | None) -> bool:
         rows = self.conn.execute(
-            "SELECT to_addrs FROM sent_messages WHERE smtp_message_id=? AND outcome='SENT'",
+            f"SELECT {_SENT_PEOPLE_SQL} AS people FROM sent_messages "
+            "WHERE smtp_message_id=? AND outcome='SENT'",
             (tid,),
         ).fetchall()
         if sender is None:
@@ -2609,7 +2664,7 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
         want = _addr_set(sender)
         if not want:
             return False
-        return any(want & _addr_set(r["to_addrs"]) for r in rows)
+        return any(want & _addr_set(r["people"]) for r in rows)
 
     def has_sent_to(self, addr: str) -> bool:
         """True when WE have actually sent mail to ``addr`` (a SENT record).
@@ -2622,11 +2677,11 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
             return False
         needle = sorted(want)[0]
         rows = self.conn.execute(
-            "SELECT to_addrs FROM sent_messages WHERE outcome='SENT' "
-            "AND lower(to_addrs) LIKE ?",
+            f"SELECT {_SENT_PEOPLE_SQL} AS people FROM sent_messages WHERE outcome='SENT' "
+            f"AND lower({_SENT_PEOPLE_SQL}) LIKE ?",
             (f"%{needle}%",),
         ).fetchall()
-        return any(want & _addr_set(r["to_addrs"]) for r in rows)
+        return any(want & _addr_set(r["people"]) for r in rows)
 
     def count_audit_tool_calls(self, tool: str, since_iso: str) -> int:
         """Agent attempts for ``tool`` at or after ``since_iso``: ``tool_call`` rows
@@ -3128,7 +3183,8 @@ class Store(TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesSt
 
         received = self.received_counts(site)
         draft_counts = self.draft_counts(site)
-        manual_sql = "SELECT COUNT(*) AS n FROM drafts WHERE message_id IS NULL AND state='DRAFT'"
+        manual_sql = ("SELECT COUNT(*) AS n FROM drafts WHERE message_id IS NULL AND state='DRAFT' "
+                      "AND autosave_only=0")
         manual_params: tuple[Any, ...] = ()
         if site is not None:
             manual_sql += " AND site_id=?"

@@ -148,23 +148,25 @@ class AnomalyMonitor:
     def _check_first_time_external_sends(self) -> list[str]:
         findings: list[str] = []
         rows = self.store.conn.execute(
-            "SELECT id, recipient FROM drafts WHERE state='SENT' ORDER BY id DESC LIMIT 50"
+            "SELECT id, recipient, cc, bcc FROM drafts WHERE state='SENT' ORDER BY id DESC LIMIT 50"
         ).fetchall()
         for r in rows:
             did = r["id"]
             if did in self._seen_send_ids:
                 continue
             self._seen_send_ids.add(did)
-            recipient = (r["recipient"] or "").lower()
-            if not recipient:
-                continue
-            # First-time => not previously recorded in the recipient allowlist.
-            if not self.store.is_allowlisted(recipient):
-                domain = recipient.split("@")[-1] if "@" in recipient else recipient
-                findings.append(
-                    f"Send to first-time/unlisted recipient on draft {did} "
-                    f"(domain {domain})"
-                )
+            for field in (r["recipient"], r["cc"], r["bcc"]):
+                for part in str(field or "").lower().split(","):
+                    recipient = part.strip()
+                    if not recipient:
+                        continue
+                    # First-time => not previously recorded in the recipient allowlist.
+                    if not self.store.is_allowlisted(recipient):
+                        domain = recipient.split("@")[-1] if "@" in recipient else recipient
+                        findings.append(
+                            f"Send to first-time/unlisted recipient on draft {did} "
+                            f"(domain {domain})"
+                        )
         return findings
 
     def _check_audit_chain(self) -> list[str]:

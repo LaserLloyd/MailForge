@@ -644,7 +644,7 @@ def _drafts_list(data: dict[str, Any], site: str, store: Any, settings: Any) -> 
         raise BridgeInputError("include_inactive must be true or false")
     sql = (
         "SELECT d.* FROM drafts d LEFT JOIN messages m ON m.id=d.message_id "
-        "WHERE d.site_id=?"
+        "WHERE d.site_id=? AND d.autosave_only=0"
     )
     params: list[Any] = [site]
     if not include_inactive:  # drafts of trashed/purged mail are hidden, not deleted

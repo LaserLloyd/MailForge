@@ -790,7 +790,8 @@ def draft_private(store: Any, draft: Any, *, actor: str = "") -> bool:
     if own_words(store, draft, actor):
         return False
     known = people(store)
-    return bool(known) and any(holds(str(draft[k] or ""), known) for k in ("recipient", "subject", "body"))
+    return bool(known) and any(
+        holds(str(draft[k] or ""), known) for k in ("recipient", "cc", "bcc", "subject", "body"))
 
 
 def own_words(store: Any, draft: Any, actor: str) -> bool:
@@ -798,7 +799,8 @@ def own_words(store: Any, draft: Any, actor: str) -> bool:
     still read who the person was."""
     return bool(actor) and str(draft["author"] or "") == actor and not draft["human_opened_at"] \
         and not int(draft["human_edited"] or 0) \
-        and _own_guess(store, f"{draft['recipient']} {draft['subject']} {draft['body']}", draft["created_at"])
+        and _own_guess(store, f"{draft['recipient']} {draft['cc'] or ''} {draft['bcc'] or ''} {draft['subject']} {draft['body']}",
+                       draft["created_at"])
 
 
 def _own_guess(store: Any, text: str, written_at: Any) -> bool:

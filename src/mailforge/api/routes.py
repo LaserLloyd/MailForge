@@ -227,7 +227,7 @@ def _message_mailbox(store: Any, mid: int) -> str:
 
 
 def _draft_mailbox(store: Any, settings: Any, did: int) -> str:
-    row = store.conn.execute("SELECT message_id, sender_addr, site_id FROM drafts WHERE id=?",
+    row = store.conn.execute("SELECT message_id, sender_addr, site_id FROM drafts WHERE id=? AND autosave_only=0",
                              (int(did),)).fetchone()
     if row is None:
         return ""

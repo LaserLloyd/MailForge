@@ -200,7 +200,8 @@ def unanswered(store: Any, account: str | None = None, *, today: date | None = N
     out: list[Waiting] = []
     seen: set[str] = set()
     for r in store.conn.execute(
-        "SELECT id, from_addr, to_addrs, subject, body, completed_at, created_at FROM sent_messages "
+        "SELECT id, from_addr, to_addrs, cc_addrs, bcc_addrs, subject, body, completed_at, created_at "
+        "FROM sent_messages "
         "WHERE outcome='SENT' AND followup_off=0 AND created_at>=? ORDER BY created_at DESC", (floor,)
     ).fetchall():
         if username and username.lower() not in str(r["from_addr"] or "").lower():
@@ -217,7 +218,8 @@ def unanswered(store: Any, account: str | None = None, *, today: date | None = N
         own, forward, _rest = str(r["body"] or "").partition(FORWARD_MARK)
         if not asks_something("" if forward else str(r["subject"] or ""), own):
             continue
-        if _answered(store, to, sent_at):
+        # An answer from anybody it went to ends the wait.
+        if _answered(store, to + _addresses(r["cc_addrs"]) + _addresses(r["bcc_addrs"]), sent_at):
             continue
         out.append(Waiting(int(r["id"]), str(r["to_addrs"] or ""), str(r["subject"] or ""), days))
         if len(out) >= WAIT_LIMIT:

@@ -326,7 +326,8 @@ def _outbox(data: dict[str, Any], site: str, store: Any, settings: Any) -> dict[
          "error": untrusted_metadata(r["error_text"], 200),
          "created_at": r["created_at"], "completed_at": r["completed_at"]}
         for r in store.list_sent_messages(site_id=site, limit=limit)
-        if not _private_to(store, r["to_addrs"], r["subject"], r["body"]) and not _from_private(store, r)
+        if not _private_to(store, r["to_addrs"], r["cc_addrs"], r["bcc_addrs"], r["subject"], r["body"])
+        and not _from_private(store, r)
     ]}
 
 
@@ -336,7 +337,7 @@ def _sent(data: dict[str, Any], site: str, store: Any, settings: Any) -> dict[st
     bc = _bc()
     row = store.get_sent_message(bc._required_int(data, "id"))
     if row is None or row["site_id"] != site or _from_private(store, row) or _private_to(
-            store, row["to_addrs"], row["subject"], row["body"]):
+            store, row["to_addrs"], row["cc_addrs"], row["bcc_addrs"], row["subject"], row["body"]):
         raise _err("id not found for site")
     return {
         "id": int(row["id"]), "outcome": row["outcome"], "origin": row["origin"],
@@ -397,7 +398,7 @@ def _activity(data: dict[str, Any], site: str, store: Any, settings: Any) -> dic
         "SELECT m.id FROM messages m JOIN accounts a ON a.id=m.account_id WHERE a.site_id=?",
         (site,))}
     draft_ids = {int(r[0]) for r in store.conn.execute(
-        "SELECT id FROM drafts WHERE site_id=?", (site,))}
+        "SELECT id FROM drafts WHERE site_id=? AND autosave_only=0", (site,))}
     audit: list[dict[str, Any]] = []
     for r in store.recent_audit(limit=2000):
         try:

@@ -2994,6 +2994,7 @@ def start_reply_draft(store: Any, settings: object, msg: Any) -> int | None:
             body=body,
             state="DRAFT",
             sender_addr=account or None,
+            kind="reply",
         )
     )
 

@@ -261,7 +261,7 @@ def _drafts(ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
     include_inactive = _bool(p, "include_inactive", False)
     read_body = astore.has_grant(ctx.store, ctx.agent_id, ctx.mailbox, C.READ_BODY)
     sql = ("SELECT d.* FROM drafts d LEFT JOIN messages m ON m.id=d.message_id "
-           "LEFT JOIN accounts a ON a.id=m.account_id WHERE d.site_id=? AND "
+           "LEFT JOIN accounts a ON a.id=m.account_id WHERE d.site_id=? AND d.autosave_only=0 AND "
            "((d.message_id IS NOT NULL AND a.name=?) OR "
            "(d.message_id IS NULL AND lower(COALESCE(d.sender_addr,''))=?))")
     params: list[Any] = [ctx.site, ctx.mailbox, ctx.account_username.lower()]
