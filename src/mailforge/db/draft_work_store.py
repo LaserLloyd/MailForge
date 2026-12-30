@@ -189,7 +189,7 @@ class DraftWorkStoreMixin:
         mine = [int(r["id"]) for r in self.conn.execute(
             f"SELECT id FROM drafts d WHERE message_id IN ({marks}) AND state IN {_REPLY_OPEN_SQL} AND ("
             "EXISTS (SELECT 1 FROM draft_working_copies w WHERE w.draft_id=d.id) "
-            "OR COALESCE(human_edited,0)=1 OR (compose_kind='reply' AND updated_at<>created_at))",
+            "OR COALESCE(human_edited,0)=1 OR (compose_kind='reply' AND (edit_rev>0 OR updated_at<>created_at)))",
             tuple(ids))]
         for did in mine:
             self.conn.execute(
@@ -420,7 +420,7 @@ class DraftWorkStoreMixin:
             if untouched and r["autosave_only"]:
                 continue
             if (untouched and r["message_id"] is not None and author is None
-                    and r["state"] == "DRAFT" and r["updated_at"] == r["created_at"]):
+                    and r["state"] == "DRAFT" and not r["edit_rev"] and r["updated_at"] == r["created_at"]):
                 continue
             prepared = _prepared(r)
             if view != "all" and prepared != (view == "prepared"):
