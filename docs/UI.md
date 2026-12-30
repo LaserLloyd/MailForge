@@ -7,6 +7,9 @@ looks and words; read it before a visible change.
 |---|---|
 | Menu, header, page frame, MailForge's own styles | `theme.py` (`shell()`, `NAV`, `_CSS`) |
 | The mail page: list, open mail, reply | `pages/mail.py`, `triage_view.py`, `presend.py` |
+| Drafts, Sent, their shared bar | `pages/drafts.py`, `pages/outbox.py`, `triage_view.box_bar`; the Sent folder is read in `mail/sent_sync.py` |
+| The conversation under a mail | `conversation.py`, `Store.conversation` |
+| Server folders | `pages/folders.py`; the IMAP work is in `mail/server_folders.py` |
 | A settings section | its file in `pages/settings/`; the list and search are in `__init__.py` there |
 | Rows, saving, "Saved.", refused values, the save bar | `settings_kit.py`, `static/mf-settings.css` |
 | Questions before a send or delete | `confirm.py` |

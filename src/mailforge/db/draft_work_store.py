@@ -16,6 +16,7 @@ from email.utils import getaddresses
 from typing import Any, Iterable
 
 from ..security.inbound_screening import AI_READABLE_STATUSES, ai_may_read, sql_status_list
+from .sent_copies_store import NOT_OURS
 
 DRAFT_WORK_COLUMNS = {
     "drafts": {
@@ -459,7 +460,7 @@ class DraftWorkStoreMixin:
     def suggest_recipients(
         self, text: str, limit: int = 6, exclude: Iterable[str] = ()
     ) -> list[tuple[str, str]]:
-        """``(address, name)`` to complete To/Cc/Bcc: people the owner wrote to from here,
+        """``(address, name)`` to complete To/Cc/Bcc: people the owner wrote to (from here or another program),
         then senders of readable mail the owner answered. Never an address only seen in
         incoming mail (a look-alike sender would be offered)."""
         needle = str(text or "").strip().lower()
@@ -481,7 +482,8 @@ class DraftWorkStoreMixin:
                     names.setdefault(addr.lower(), name[:80])
         written: dict[str, list[Any]] = {}  # lower -> [last used, count, address]
         for r in self.conn.execute(
-            "SELECT to_addrs, cc_addrs, bcc_addrs, created_at FROM sent_messages WHERE outcome='SENT'"
+            "SELECT to_addrs, cc_addrs, bcc_addrs, created_at FROM sent_messages WHERE outcome='SENT' "
+            f"UNION ALL SELECT to_addrs, cc_addrs, bcc_addrs, created_at FROM sent_copies c WHERE {NOT_OURS}"
         ):
             for field in ("to_addrs", "cc_addrs", "bcc_addrs"):
                 for addr in _addresses(r[field]):

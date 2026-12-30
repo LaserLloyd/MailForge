@@ -36,7 +36,9 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 **Additionally:**
 - Mail is screened before any model sees it: cleaned, scored for prompt injection, quarantined when too risky, links inert until you confirm ([How a message flows](docs/how-it-works.md#how-a-message-flows))
 - A first screen that says what needs you today (bills by due date, people waiting, reminders, questions of yours nobody answered), then New / Later / Done, local full-text search, automatic tags for receipts, payments, tax and compliance mail, one-tap actions and keyboard shortcuts with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
-- Reply, Reply all and Forward, with Cc, Bcc and address completion; drafts save by themselves and have their own page; mail you answered in another program moves to Done by itself
+- Reply, Reply all and Forward, with Cc, Bcc and address completion; drafts save by themselves; mail you answered in another program moves to Done by itself
+- Drafts and Sent beside the inbox views, per mailbox and searchable; Sent also shows mail sent from other programs; the whole conversation stands under an open mail
+- Every folder on the mail server: browse, search, open, and move a mail to the Inbox to answer it
 - One label per mail saying what it needs from you (Reply, Pay, File, FYI, Junk), with a one-line reason
 - Several IMAP mailboxes, a phone-friendly UI you can install as an app, drafts in your own style ([Configuration](docs/configuration.md))
 - Automatic translation of non-English mail, shown under the original
@@ -46,7 +48,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - Sign-in by PIN or password, with recovery that needs only access to the machine ([Accounts](docs/accounts.md))
 - Runs as a background service or in Docker on Linux, Windows and macOS; demo mode with fictional mail ([Install](docs/install.md), [Commands](docs/commands.md#demo-mode))
 
-Current version: 0.15.0, see the [changelog](CHANGELOG.md).
+Current version: 0.16.0, see the [changelog](CHANGELOG.md).
 
 ## Quick start
 
@@ -81,7 +83,7 @@ To use your own mail, run `mailforge setup-wizard`, then `mailforge llm-check`, 
 
 <img src="docs/screenshots/readme/keys.png" alt="Settings, Passwords and keys: each password and key by name with its status, and buttons to replace, test and remove it">
 
-What it cannot do: fill in Cc, or work without an IMAP mailbox. More under [known limits](docs/known-limits.md).
+What it cannot do: work without an IMAP mailbox, or send by itself. More under [known limits](docs/known-limits.md).
 
 ## Documentation
 
@@ -128,6 +130,7 @@ Published by Laser Lloyd, https://www.laserlloyd.com
 
 ## Recent updates
 
+- **2026-12-30 (0.16.0):** Drafts and Sent are one press from the inbox, on a phone too, with their own search. Drafts save by themselves, with Cc and Bcc. Sent also shows what you sent from other programs, with its files. An open mail shows its whole conversation. Folders opens every folder on your mail server.
 - **2026-12-26 (0.15.0):** Files on new mail and replies, with a preview panel; files from agents wait until you allow them. A clearer web UI. An open mail has its text high on the screen with Reply, Done and Until in one row; the list has one row of tabs and one Filter; Settings has nine sections with a search, tests a mail server before saving it, and keeps what you typed when a value is refused.
 - **2026-12-24 (0.14.0):** A translation or rewrite you click goes ahead of background work on a shared model server, and an automatic translation that met a busy server is tried again instead of being given up. The model that searches your reference documents can run on its own small server.
 - **2026-12-23 (0.13.0):** Reply all and Forward. Mail you answered in another program is Done here too, and changes to your mail can be undone for 7 days. A full disk or a damaged mail database is now said in plain words, with the way back.

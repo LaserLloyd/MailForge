@@ -231,6 +231,7 @@ def _do_send(
         msg = store.get_message(_value(draft, "message_id"))  # type: ignore[attr-defined]
         if msg is not None:
             in_reply_to = msg["message_id"]
+            references = store.references_for(in_reply_to)  # type: ignore[attr-defined]
     except Exception:
         pass
 

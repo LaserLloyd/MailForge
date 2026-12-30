@@ -42,9 +42,9 @@ from nicegui import run, ui
 from ...db.sent_copies_store import match_words
 from ...mail.draft_files import size_label
 from ...mail.html_render import preview
-from ...mail.markdown import markdown_to_safe_html
 from .. import conversation, file_viewer, theme
 from .. import triage_view as TV
+from ..markdown import safe_markdown
 from .mail import _short_time, _value
 
 log = logging.getLogger(__name__)
@@ -95,8 +95,7 @@ def status_of(row: Any, kind: str) -> tuple[str, str, str]:
     if outcome == "SENT":
         return ("SENT", f"Sent {_local(_value(row, 'completed_at'))}".strip(), "success")
     if outcome == "FAILED":
-        reason = " ".join(str(_error(row) or "").split())[:60]
-        return ("FAILED", f"Failed: {reason or 'SMTP refused it'}", "error")
+        return ("FAILED", "Not sent", "error")
     return ("IN_FLIGHT", "Sending, result not recorded", "error")
 
 
@@ -334,12 +333,14 @@ def _render_row(kind: str, row: Any, *, show_from: bool = True) -> None:
                     ", ".join(f["name"] for f in files))
             ui.label(_short_time(_value(row, "created_at"))).style(small + "; white-space: nowrap")
         theme.subject_label(subject)
-        line = preview(conversation.split_quote(_body(kind, row))[0])
+        line = preview(conversation.split_quote(_body(kind, row))[0]).replace("**", "")
         if line:
             ui.label(line).classes("bb-clip-1").style("font-size: 12.5px; color: var(--text-secondary)")
         with ui.row().classes("items-center").style("gap: 4px 8px"):
             if state != "SENT":
                 theme.badge(label, badge_kind)
+            if state == "FAILED" and _error(row):
+                ui.label(_error(row)).style("font-size: 12.5px; color: var(--danger-text); overflow-wrap: anywhere")
             for caption, value in _copies(kind, row):
                 ui.label(f"{caption}: {value}").classes("bb-clip-1").style(small)
             if show_from:
@@ -464,7 +465,7 @@ def render_detail(store: Any, settings: object, kind: str, row_id: int) -> None:
                  "mailbox's Sent folder at the provider before resending.").style(danger)
         reopen = "Open the draft"
     elif state == "FAILED":
-        ui.label(f"It was not sent. The mail server said: {_error(row) or 'nothing'}").style(danger)
+        ui.label(f"It was not sent. {_error(row) or 'The mail server gave no reason'}.").style(danger)
         reopen = "Open the draft to try again"
     elif kind == "sent" and _error(row):
         ui.label(_error(row)).style(danger)
@@ -473,15 +474,18 @@ def render_detail(store: Any, settings: object, kind: str, row_id: int) -> None:
             "outline no-caps color=primary data-testid=sent-open-draft")
 
     body = _body(kind, row)
-    # A staged text is judged before it goes out, so it is shown exactly as it is written.
-    html = {"copy": lambda: _value(row, "raw_html"), "staged": lambda: "",
-            "sent": lambda: markdown_to_safe_html(body) if body.strip() else ""}[kind]()
-
     def _plain() -> None:
         ui.label(body or "(empty)").style("white-space: pre-wrap; overflow-wrap: anywhere")
 
-    TV.message_body(store, {"raw_html": html, "from_addr": ""}, render_text=_plain, links=[],
-                    risky=False, on_links_revealed=lambda _n: None)
+    if kind == "copy":
+        TV.message_body(store, row, render_text=_plain, links=[], risky=False,
+                        on_links_revealed=lambda _n: None)
+    else:
+        with ui.column().classes("w-full bb-reader-card mf-text").props("data-testid=sent-text"):
+            if kind == "staged" or not body.strip():
+                _plain()  # judged before it goes out, so exactly as it is written
+            else:
+                safe_markdown(body, allow_links=False)
     _files_card(store, settings, kind, row)
     if kind != "staged":
         conversation.render(store, **{"copy" if kind == "copy" else "sent": int(row_id)})

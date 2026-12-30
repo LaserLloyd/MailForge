@@ -36,7 +36,7 @@ _COLUMNS = ("account_id", "folder", "uidvalidity", "uid", "message_id", "thread_
             "from_addr", "to_addrs", "cc_addrs", "bcc_addrs", "subject", "body", "raw_html",
             "files_json", "created_at")
 #: Not a mail that MailForge has its own record of.
-_NOT_OURS = ("NOT EXISTS (SELECT 1 FROM sent_messages s WHERE s.outcome='SENT' "
+NOT_OURS = ("NOT EXISTS (SELECT 1 FROM sent_messages s WHERE s.outcome='SENT' "
              "AND s.smtp_message_id IS NOT NULL AND s.smtp_message_id=c.message_id)")
 
 
@@ -96,7 +96,7 @@ class SentCopiesStoreMixin:
         return self.conn.execute(
             "SELECT c.id, c.from_addr, c.to_addrs, c.cc_addrs, c.bcc_addrs, c.subject, "
             "substr(c.body,1,600) AS body, c.files_json, c.created_at, a.name AS mailbox "
-            f"FROM sent_copies c JOIN accounts a ON a.id=c.account_id WHERE {_NOT_OURS} "
+            f"FROM sent_copies c JOIN accounts a ON a.id=c.account_id WHERE {NOT_OURS} "
             f"AND (?='' OR a.name=?) AND {words} ORDER BY c.created_at DESC, c.id DESC LIMIT ?",
             [account, account, *values, int(limit)]).fetchall()
 
@@ -170,7 +170,7 @@ class SentCopiesStoreMixin:
                     f"OR s.about_message_id IN ({_marks(len(about))}))", ids + about).fetchall():
                 take("sent", r)
             for r in self.conn.execute(
-                    f"SELECT c.*, '' AS mailbox FROM sent_copies c WHERE {_NOT_OURS} AND "
+                    f"SELECT c.*, '' AS mailbox FROM sent_copies c WHERE {NOT_OURS} AND "
                     f"(c.message_id IN ({_marks(len(ids))}) OR c.thread_id IN ({_marks(len(ids))}) "
                     f"OR c.in_reply_to IN ({_marks(len(ids))}))", ids * 3).fetchall():
                 take("copy", r)

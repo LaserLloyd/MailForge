@@ -110,8 +110,13 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   approval and mail that was actually transmitted. Each row carries exactly one
   status (*not sent, awaiting approval*, *expired*, *sent*, *failed*, or an
   explicit "result unknown"); none of the uncertain states ever reads as sent.
-  The page has no send control of its own. It shows Cc and Bcc, and covers mail sent
-  from MailForge, not mail sent from another program.
+  The page has no send control of its own. It shows Cc and Bcc, and
+  the files, which open from here. Mail sent from another program is read from the Sent folder on
+  the mail server every few minutes (the last twelve months at first, then everything new).
+- **Conversation** (under an open mail) — what was received and sent in the same exchange, joined by
+  the mails' own references, never by subject.
+- **Folders** (`/folders`) — every folder on the mail server, read live: browse, search, open, and
+  Move to Inbox to answer a mail here.
 - **AI response workshop** — a right-side chat drawer: ask for a first response,
   give feedback ("shorter", "warmer"), review revisions, apply one explicitly.
   Applying never sends, and the applied text is re-checked by the guardrails.

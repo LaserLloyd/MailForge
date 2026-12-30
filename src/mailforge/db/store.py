@@ -2642,6 +2642,16 @@ class Store(
         parent = str(row["thread_id"] or "").strip()
         return bool(parent and parent != tid and self._sent_thread_root(parent, sender))
 
+    def references_for(self, message_id: str | None) -> str | None:
+        """The References header of an answer to ``message_id``: the first mail of its thread, then
+        itself. Without the first one, the next answer would start a thread of its own."""
+        if not message_id:
+            return None
+        row = self.conn.execute(
+            "SELECT thread_id FROM messages WHERE message_id=? LIMIT 1", (message_id,)).fetchone()
+        root = str(row["thread_id"] or "") if row is not None else ""
+        return f"{root} {message_id}" if root.startswith("<") and root != message_id else message_id
+
     def _sent_thread_root(self, tid: str, sender: str | None) -> bool:
         rows = self.conn.execute(
             f"SELECT {_SENT_PEOPLE_SQL} AS people FROM sent_messages "
@@ -2656,7 +2666,8 @@ class Store(
         return any(want & _addr_set(r["people"]) for r in rows)
 
     def has_sent_to(self, addr: str) -> bool:
-        """True when WE have actually sent mail to ``addr`` (a SENT record).
+        """True when the owner has actually sent mail to ``addr``: a SENT record, or a mail in
+        the Sent folder on the mail server.
 
         This is the "emailed before" test: unlike the recipient allowlist it is
         never written by the drafter, only by a real transmission.
@@ -2668,6 +2679,10 @@ class Store(
         rows = self.conn.execute(
             f"SELECT {_SENT_PEOPLE_SQL} AS people FROM sent_messages WHERE outcome='SENT' "
             f"AND lower({_SENT_PEOPLE_SQL}) LIKE ?",
+            (f"%{needle}%",),
+        ).fetchall()
+        rows += self.conn.execute(
+            f"SELECT {_SENT_PEOPLE_SQL} AS people FROM sent_copies WHERE lower({_SENT_PEOPLE_SQL}) LIKE ?",
             (f"%{needle}%",),
         ).fetchall()
         return any(want & _addr_set(r["people"]) for r in rows)

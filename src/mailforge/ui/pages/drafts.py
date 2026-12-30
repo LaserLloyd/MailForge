@@ -53,6 +53,7 @@ def first_line(body: str) -> str:
     """The first line written in the draft: never the quoted or forwarded mail, the
     "… wrote:" line above a quote, or the signature mark."""
     lines = str(body or "").replace("\r", "").split("\n")
+    greeting = ""
     for i, raw in enumerate(lines):
         line = raw.strip()
         if line == FORWARD_MARK or line == "--":
@@ -60,8 +61,11 @@ def first_line(body: str) -> str:
         following = next((t.strip() for t in lines[i + 1:] if t.strip()), "")
         if not line or line.startswith(">") or (line.endswith("wrote:") and following.startswith(">")):
             continue
+        if not greeting and len(line) < 40 and line.endswith((",", "、", "，")):
+            greeting = line  # "Hello Sam," says little when more follows
+            continue
         return line[:200]
-    return ""
+    return greeting
 
 
 def _when(ts: Any) -> str:

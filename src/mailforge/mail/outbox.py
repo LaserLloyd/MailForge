@@ -56,6 +56,20 @@ def _fixed_words(error: Exception) -> str:
     return f"The send failed ({type(error).__name__})."
 
 
+def server_words(error: Exception) -> str:
+    """The mail server's answer as a sentence, not as the library's data structure."""
+    def said(text: Any) -> str:
+        words = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+        return " ".join(words.split())
+
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        return "The mail server refused " + "; ".join(
+            f"{addr} ({code} {said(text)})" for addr, (code, text) in error.recipients.items())
+    if isinstance(error, smtplib.SMTPResponseException):
+        return f"The mail server refused it ({error.smtp_code} {said(error.smtp_error)})"
+    return str(error)
+
+
 def _error_fields(words: str, fixed: str, bcc: str) -> dict[str, str]:
     """``error_text`` is read by agents. A mail with Bcc keeps only fixed words there, and the
     server's own in ``owner_error``, which only the owner's pages show."""
@@ -159,7 +173,7 @@ def transmit_and_record(
         if record_id:
             try:
                 outcome = "UNKNOWN" if smtp_sender.outcome_unknown(e) else "FAILED"
-                store.finish_send_record(record_id, outcome, **_error_fields(str(e), _fixed_words(e), bcc))
+                store.finish_send_record(record_id, outcome, **_error_fields(server_words(e), _fixed_words(e), bcc))
             except Exception:  # noqa: BLE001
                 log.exception("could not record send failure")
         raise

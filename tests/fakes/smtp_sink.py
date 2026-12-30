@@ -8,6 +8,7 @@
 Plain text only (no STARTTLS): MailForge accepts a plaintext relay on loopback
 when the account has STARTTLS switched off. AUTH PLAIN and AUTH LOGIN are
 advertised and always succeed; the user name is recorded, the password never.
+Mail to ``nobody@...`` is refused with 550.
 Optionally appends one JSON line per message to ``log_path`` (headers and sizes
 only, no body), and one line per TCP connection to ``connections_log``.
 """
@@ -68,7 +69,11 @@ class _Handler(socketserver.StreamRequestHandler):
                 rcpt = []
                 self._w("250 ok")
             elif verb == "RCPT":
-                rcpt.append(text.split(":", 1)[1].strip().split()[0].strip("<>"))
+                address = text.split(":", 1)[1].strip().split()[0].strip("<>")
+                if address.startswith("nobody@"):  # to see what a refused mail looks like
+                    self._w("550 5.1.1 no such mailbox here")
+                    continue
+                rcpt.append(address)
                 self._w("250 ok")
             elif verb == "DATA":
                 self._w("354 end with <CRLF>.<CRLF>")

@@ -338,7 +338,7 @@ def test_outbox_page_renders_both_populations(tmp_path):
         text = _rendered_text(container)
         assert "Not sent, awaiting approval" in text
         assert "To: customer@example.test" in text and "Older reply" in text
-        assert "Failed: " in text
+        assert "Not sent" in text and "mailbox unavailable" in text
 
 
 def test_outbox_page_empty_state(tmp_path):

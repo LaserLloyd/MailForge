@@ -247,7 +247,7 @@ def _do_send(
         subject=subject,
         body=body,
         in_reply_to=in_reply_to,
-        references=in_reply_to,
+        references=store.references_for(in_reply_to),  # type: ignore[attr-defined]
         html_body=markdown_to_safe_html(body),
         origin="ui_compose",
         site_id=_site_for_sender(settings, from_addr),
@@ -918,6 +918,12 @@ def render(
                         subj_in.value = subject_value
                     else:
                         subject_value = str(subj_in.value or "")
+                    # Put above what is written already; a text that is only the signature gives way.
+                    current = str(body_in.value or "")
+                    unsigned = swap_signature(current, state["sig"], "")
+                    if unsigned.strip():
+                        signed_already = bool(state["sig"]) and state["sig"].strip() in body_value
+                        body_value = f"{body_value.rstrip()}\n\n{(unsigned if signed_already else current).lstrip()}"
                     body_in.value = body_value
                     state.update(subject=subject_value, body=body_value)
                     _preview.refresh()
