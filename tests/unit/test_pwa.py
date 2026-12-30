@@ -7,10 +7,10 @@ import json
 import pytest
 from starlette.testclient import TestClient
 
+from _uiport import PORT
 from mailforge.ui import app as ui_app
 from mailforge.ui import pwa
 
-PORT = 45871  # shared with test_ui_pin/test_healthz: the Host guard installs once per process
 HOST = f"http://127.0.0.1:{PORT}"
 
 

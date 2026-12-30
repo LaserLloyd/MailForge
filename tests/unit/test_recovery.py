@@ -15,6 +15,7 @@ import pytest
 from keyring.backend import KeyringBackend
 from typer.testing import CliRunner
 
+from _uiport import PORT
 from mailforge import cli, recovery
 from mailforge import secrets as secrets_mod
 from mailforge.config import Settings
@@ -441,7 +442,7 @@ def test_http_requests_cannot_trigger_or_create_the_sentinel(armed, file_kr, tmp
         # build_app may run once per process (the host guard is middleware); another
         # test may already have built it, in which case its port is the one to use.
         if ui_app.nicegui_app.middleware_stack is None:
-            ui_app.build_app(store, Settings(imap_accounts=[]), None, port=45872)
+            ui_app.build_app(store, Settings(imap_accounts=[]), None, port=PORT)
         client = TestClient(
             ui_app.nicegui_app, base_url=f"http://127.0.0.1:{ui_app._PORT}", raise_server_exceptions=False
         )

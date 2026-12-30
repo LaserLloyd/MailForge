@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.testclient import TestClient
 
+from _uiport import PORT
 from mailforge import paths, runtime
 from mailforge.config import Settings
 from mailforge.db.store import open_store
@@ -25,7 +26,6 @@ from mailforge.ui import app as ui_app
 from mailforge.ui import pin_auth
 
 POSIX = sys.platform != "win32"
-PORT = 45871  # shared with test_ui_pin / test_healthz: the Host guard installs once per process
 HOST = f"http://127.0.0.1:{PORT}"
 # token_urlsafe(32) and (48): the launcher key and the cookie secret
 TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{43,64}")

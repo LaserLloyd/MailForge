@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from _uiport import PORT
 from mailforge.config import Settings
 from mailforge.db.store import open_store
 from mailforge.triage import taxes as T
@@ -37,13 +38,13 @@ def test_run_ui_never_prints_token(tmp_path, monkeypatch, capsys, caplog):
     caplog.set_level("DEBUG")
     with open_store(tmp_path / "t.db") as store:
         try:
-            ui_app.run_ui(store, Settings(imap_accounts=[]), None, port=45873)
+            ui_app.run_ui(store, Settings(imap_accounts=[]), None, port=PORT)
         except RuntimeError:
             pytest.skip("the shared NiceGUI app was already started by another test")
         token = ui_app._LAUNCH_TOKEN
     out = capsys.readouterr()
     seen = out.out + out.err + caplog.text
-    assert started["port"] == 45873  # it did start
+    assert started["port"] == PORT  # it did start
     assert token and token not in seen
     assert "token=" not in seen and "?k=" not in seen
     assert not re.search(r"[A-Za-z0-9_-]{40,}", seen)  # no token-shaped string at all

@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from _uiport import PORT
 from mailforge.db.store import open_store
 from mailforge.health import health_report
 from mailforge.mail.sync_state import registry
@@ -62,8 +63,8 @@ def test_route_serves_json_without_login_but_obeys_host_guard(tmp_path, clean_re
     clean_registry.update("a", state="idle")
     clean_registry.note_check("a")
     with open_store(tmp_path / "h.db") as store:
-        ui_app.build_app(store, Settings(imap_accounts=[]), None, port=45871)
-        client = TestClient(ui_app.nicegui_app, base_url="http://127.0.0.1:45871")
+        ui_app.build_app(store, Settings(imap_accounts=[]), None, port=PORT)
+        client = TestClient(ui_app.nicegui_app, base_url=f"http://127.0.0.1:{PORT}")
         r = client.get("/healthz")  # no cookie, no token
         assert r.status_code == 200
         assert r.json()["status"] == "ok"

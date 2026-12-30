@@ -10,6 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
+from _uiport import PORT
 from mailforge import cli
 from mailforge.config import Settings
 from mailforge.db.store import open_store
@@ -193,7 +194,6 @@ def test_cli_set_takes_no_secret_argument():
 
 
 # --- routes / gate ---------------------------------------------------------- #
-PORT = 45871  # the port test_healthz also uses: the Host guard can be installed once per process
 HOST = f"http://127.0.0.1:{PORT}"
 
 
