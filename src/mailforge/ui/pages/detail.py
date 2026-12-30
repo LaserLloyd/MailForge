@@ -761,7 +761,7 @@ def render(
                     theme.badge("New address", "error")
                 else:
                     theme.badge("Known address", "success")
-                ui.button("Add people", icon="group_add", on_click=lambda: _add_people()).props(
+                people_btn = ui.button("Add people", icon="group_add", on_click=lambda: _add_people()).props(
                     "flat dense no-caps color=primary data-testid=editor-add-people").tooltip(
                     "Go on in the full editor, with To, Cc and Bcc. Your text and files come along")
             with ui.row().classes("items-center mf-editor__line"):
@@ -873,6 +873,7 @@ def render(
     def _sync_buttons() -> None:
         body_ok = _has_text(state["body"])
         source_ok = source_identity != "unresolved"
+        people_btn.set_visibility(_sendable())  # a held or blocked reply is not a way around that
         approve_btn.set_enabled(_sendable() and body_ok and source_ok)
         save_btn.set_enabled(_editable())
         reject_btn.set_enabled(state["draft_state"] not in {"SENT", "REJECTED", "APPROVED"})

@@ -159,7 +159,9 @@ def _search(mailbox: MailBox, query: str) -> list[int]:
     if query:
         # As a literal, so Japanese (and quotes) reach the server unchanged.
         mailbox.client.literal = query.encode("utf-8")
-        result = mailbox.client.uid("SEARCH", "CHARSET", "UTF-8", "TEXT")
+        # Plain English needs no CHARSET, which some servers refuse.
+        charset = () if query.isascii() else ("CHARSET", "UTF-8")
+        result = mailbox.client.uid("SEARCH", *charset, "TEXT")
     else:
         result = mailbox.client.uid("SEARCH", "ALL")
     _check(result, "SEARCH")

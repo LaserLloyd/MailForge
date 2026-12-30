@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS sent_copies (
 CREATE INDEX IF NOT EXISTS sent_copies_created ON sent_copies(created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS sent_copies_msgid ON sent_copies(message_id);
 CREATE INDEX IF NOT EXISTS sent_copies_thread ON sent_copies(thread_id);
+CREATE INDEX IF NOT EXISTS sent_messages_msgid ON sent_messages(smtp_message_id);
 CREATE INDEX IF NOT EXISTS sent_copies_reply ON sent_copies(in_reply_to);
 """
 
@@ -89,7 +90,7 @@ class SentCopiesStoreMixin:
         self.conn.commit()
 
     # ------------------------------------------------------------------ the Sent page
-    def list_sent_copies(self, *, account: str = "", q: str = "", limit: int = 100) -> list[sqlite3.Row]:
+    def list_sent_copies(self, *, account: str = "", q: str = "", limit: int = -1) -> list[sqlite3.Row]:
         """Mail sent from other programs, newest first, without the full text."""
         words, values = match_words(q, ("c.to_addrs", "c.cc_addrs", "c.bcc_addrs", "c.subject",
                                         "c.body", "c.files_json"))

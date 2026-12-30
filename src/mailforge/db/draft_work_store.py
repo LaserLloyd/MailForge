@@ -315,15 +315,21 @@ class DraftWorkStoreMixin:
 
     def reply_to_full_editor(self, draft_id: int, from_addr: str, *, expect_rev: int) -> bool:
         """The reply under a mail goes on in the new-mail editor, where people can be added:
-        the same draft, with its text, files and author, still an answer to that mail."""
+        the same draft, with its text, files and author, still an answer to that mail. It is
+        hidden from machines until it is saved by hand (what they may read of a reply hangs on
+        its mail), and a window still open on the old reply cannot write into it any more."""
         with self._draft_lock:
             with self._work_conn as conn:  # commits, or rolls back when it raises
                 cur = conn.execute(
                     "UPDATE drafts SET about_message_id=message_id, message_id=NULL, compose_kind='reply', "
-                    "sender_addr=?, state='DRAFT', updated_at=? "
+                    "sender_addr=?, state='DRAFT', updated_at=?, autosave_only=1, edit_rev=edit_rev+1, "
+                    "human_opened_at=COALESCE(human_opened_at, ?) "
                     f"WHERE id=? AND message_id IS NOT NULL AND edit_rev=? AND state IN {_REPLY_OPEN_SQL}",
-                    (from_addr, _now(), int(draft_id), int(expect_rev)))
-        return cur.rowcount == 1
+                    (from_addr, _now(), _now(), int(draft_id), int(expect_rev)))
+        if cur.rowcount != 1:
+            return False
+        self.revoke_send_authorizations([int(draft_id)])  # type: ignore[attr-defined]
+        return True
 
     def delete_open_draft(self, draft_id: int) -> bool:
         """The owner discards an open draft: a mail of their own is deleted, a reply

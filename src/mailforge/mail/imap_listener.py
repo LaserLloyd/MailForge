@@ -182,7 +182,7 @@ def _find_sent_folder(mailbox: MailBox) -> str | None:
         if cand in existing:
             return cand
     for name in existing:
-        if "sent" in name.lower():
+        if re.search(r"(?<![a-z])sent", name, re.IGNORECASE):
             return name
     return None
 

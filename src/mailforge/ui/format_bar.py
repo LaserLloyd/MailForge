@@ -18,7 +18,7 @@ _FIELD = "const t=document.querySelector('.%s textarea');if(!t)return;t.focus();
 _WRAP = ("()=>{" + _FIELD + "const a=t.selectionStart,b=t.selectionEnd,s=t.value.slice(a,b)||'%s';"
          "t.setRangeText('%s'+s+'%s',a,b,'end');"
          "t.setSelectionRange(a+%d,a+%d+s.length);t.dispatchEvent(new Event('input',{bubbles:true}))}")
-_LIST = ("()=>{" + _FIELD + "const a=t.value.lastIndexOf('\\n',t.selectionStart-1)+1,b=t.selectionEnd,"
+_LIST = ("()=>{" + _FIELD + "const p=t.selectionStart,a=p?t.value.lastIndexOf('\\n',p-1)+1:0,b=t.selectionEnd,"
          "s=t.value.slice(a,b).split('\\n').map(l=>'- '+l).join('\\n');"
          "t.setRangeText(s,a,b,'end');t.dispatchEvent(new Event('input',{bubbles:true}))}")
 

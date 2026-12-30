@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from fakes.imap_fake import FakeImap, raw_mail
+from mailforge.db.draft_work_store import DraftConflict
 from mailforge.db.store import open_store
 from mailforge.mail import sent_sync
 from mailforge.ui.pages.outbox import collect_rows
@@ -112,6 +113,9 @@ def test_a_reply_goes_on_in_the_full_editor_as_the_same_draft(box):
     assert store.reply_to_full_editor(did, ME, expect_rev=0)
     row = store.draft_for_editor(did)
     assert (row["message_id"], row["about_message_id"], row["kind"], row["from_addr"]) == (None, mid, "reply", ME)
+    assert row["autosave_only"] == 1  # what an agent could not read of the reply it cannot read now
+    with pytest.raises(DraftConflict):  # a window still open on the old reply
+        store.autosave_draft(did, from_addr="", recipient="", cc="", bcc="", subject="", body="old", expect_rev=0)
     assert row["body"] == "hello" and len(store.list_draft_attachments(did)) == 1
 
 

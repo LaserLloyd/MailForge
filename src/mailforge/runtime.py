@@ -446,7 +446,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
             look_now.clear()
             if listeners:
                 try:
-                    new = await asyncio.to_thread(sync_all, store, settings)
+                    new = await asyncio.to_thread(sync_all, store, settings, stop_event)
                     if new:
                         log.info("Sent folders: %d new mail(s)", new)
                 except Exception:  # noqa: BLE001 - tried again at the next round

@@ -50,7 +50,6 @@ from .mail import _short_time, _value
 log = logging.getLogger(__name__)
 
 PAGE_SIZE = 100
-_MAX_SCAN = 2000
 
 #: (key, label) — the view selector, in order.
 VIEWS: list[tuple[str, str]] = [
@@ -99,7 +98,7 @@ def status_of(row: Any, kind: str) -> tuple[str, str, str]:
     return ("IN_FLIGHT", "Sending, result not recorded", "error")
 
 
-def collect_rows(store: Any, view: str = "all", scan: int = _MAX_SCAN, *, account: str = "",
+def collect_rows(store: Any, view: str = "all", *, account: str = "",
                  q: str = "") -> list[tuple[str, Any]]:
     """The three populations as one newest-first list of ``(kind, row)``. ``account`` is a
     mailbox name; ``q`` finds its words in the addresses, subject, text and file names."""
@@ -118,16 +117,16 @@ def collect_rows(store: Any, view: str = "all", scan: int = _MAX_SCAN, *, accoun
     entries: list[tuple[str, Any]] = []
     if view != "sent":
         wanted = q.lower().split()
-        for r in store.list_staged_sends(limit=scan):
+        for r in store.list_staged_sends(limit=10_000):
             text = " ".join(str(_value(r, k, "") or "") for k in ("recipient", "subject", "body")).lower()
             if _here(r) and all(w in text for w in wanted):
                 entries.append(("staged", r))
     words, values = match_words(q, ("to_addrs", "cc_addrs", "bcc_addrs", "subject", "body", "files_json"))
     entries += [("sent", r) for r in store.conn.execute(
-        f"SELECT * FROM sent_messages WHERE {words} ORDER BY created_at DESC, id DESC LIMIT ?",
-        [*values, scan]).fetchall() if _here(r)]
+        f"SELECT * FROM sent_messages WHERE {words} ORDER BY created_at DESC, id DESC",
+        values).fetchall() if _here(r)]
     if view in {"all", "sent"}:
-        entries += [("copy", r) for r in store.list_sent_copies(account=account, q=q, limit=scan)]
+        entries += [("copy", r) for r in store.list_sent_copies(account=account, q=q)]
     entries.sort(key=lambda e: str(_value(e[1], "created_at", "") or ""), reverse=True)
     return [e for e in entries if status_of(e[1], e[0])[0] in keep]
 

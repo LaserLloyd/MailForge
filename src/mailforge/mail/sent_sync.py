@@ -57,7 +57,7 @@ def _fields(raw: Any) -> dict[str, Any]:
     }
 
 
-def sync_account(store: Any, account: Any) -> int:
+def sync_account(store: Any, account: Any, stop: threading.Event | None = None) -> int:
     """Bring one mailbox's Sent mail up to date; how many mails are new here."""
     account_id = store.account_id(account.name)
     if account_id is None:
@@ -78,6 +78,8 @@ def sync_account(store: Any, account: Any) -> int:
             wanted &= {int(u) for u in mailbox.uids(AND(date_gte=since))}
         newest_first = sorted(wanted, reverse=True)
         for start in range(0, len(newest_first), FETCH_CHUNK):
+            if stop is not None and stop.is_set():
+                break  # the rest is new again at the next start
             chunk = [str(u) for u in newest_first[start:start + FETCH_CHUNK]]
             for raw in mailbox.fetch(AND(uid=chunk), mark_seen=False, bulk=FETCH_BULK):
                 store.add_sent_copy(account_id=account_id, folder=folder, uidvalidity=validity,
@@ -85,7 +87,7 @@ def sync_account(store: Any, account: Any) -> int:
     return len(wanted)
 
 
-def sync_all(store: Any, settings: Any) -> int:
+def sync_all(store: Any, settings: Any, stop: threading.Event | None = None) -> int:
     """Every mailbox, on a connection of its own (worker thread). One that cannot be reached
     does not keep the others from being read; the inbox says why it is not reachable."""
     from .retention import _private_store
@@ -95,7 +97,7 @@ def sync_all(store: Any, settings: Any) -> int:
     try:
         for account in list(getattr(settings, "imap_accounts", []) or []):
             try:
-                new += sync_account(own or store, account)
+                new += sync_account(own or store, account, stop)
             except Exception as e:  # noqa: BLE001
                 log.warning("Sent folder of '%s' could not be read: %s", account.name, type(e).__name__)
     finally:

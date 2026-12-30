@@ -920,9 +920,10 @@ def render(
                         subject_value = str(subj_in.value or "")
                     # Put above what is written already; a text that is only the signature gives way.
                     current = str(body_in.value or "")
-                    unsigned = swap_signature(current, state["sig"], "")
+                    sig = state["sig"] or signature_for(settings, str(from_sel.value or ""))
+                    unsigned = swap_signature(current, sig, "")
                     if unsigned.strip():
-                        signed_already = bool(state["sig"]) and state["sig"].strip() in body_value
+                        signed_already = bool(sig.strip()) and sig.strip() in body_value
                         body_value = f"{body_value.rstrip()}\n\n{(unsigned if signed_already else current).lstrip()}"
                     body_in.value = body_value
                     state.update(subject=subject_value, body=body_value)
