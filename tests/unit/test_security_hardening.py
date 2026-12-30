@@ -231,13 +231,13 @@ def test_r1_compose_preview_shows_no_links(tmp_path, monkeypatch):
                                    username="me@example.test", site_id="main")],
         smtp=SMTPAccount(host="smtp.example.test", username="me@example.test"),
     )
-    monkeypatch.setattr(store, "get_manual_draft", lambda _id: {
-        "id": 5, "from_addr": "me@example.test", "recipient": "you@example.test",
-        "subject": "S", "body": "[Open the invoice](https://evil.example/pay)", "human_edited": 1})
-    with Client(ui.page("/")):
-        compose.render(store, settings, draft_id=5)
-        html = " ".join(str(e.content) for c in Client.instances.values()
-                        for e in c.elements.values() if isinstance(e, ui.html))
+    monkeypatch.setattr(ui, "run_javascript", lambda *_a, **_k: None)  # no browser and no event loop here
+    draft = store.ensure_blank_draft("me@example.test", "main")
+    store.autosave_draft(draft, from_addr="me@example.test", recipient="you@example.test", cc="", bcc="",
+                         subject="S", body="[Open the invoice](https://evil.example/pay)", expect_rev=0)
+    with Client(ui.page("/")) as page:
+        compose.render(store, settings, draft_id=draft)
+        html = " ".join(str(e.content) for e in page.elements.values() if isinstance(e, ui.html))
     store.close()
     assert "Open the invoice" in html
     assert "<a" not in html.lower()

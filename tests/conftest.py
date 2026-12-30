@@ -9,6 +9,7 @@ config tests could write) the machine's real config.toml.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 
 os.environ.setdefault(
@@ -43,6 +44,19 @@ def _no_real_network_attempts():
         _netguard.VIOLATIONS.clear()
         pytest.fail("test attempted a real network connection: " + "; ".join(found),
                     pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_page_left_behind():
+    """A page a test opened (``Client(...)``) goes with the test. NiceGUI gives code without a
+    page one of its own only while no other exists, so a leftover broke later tests that draw."""
+    nicegui = sys.modules.get("nicegui")
+    before = set(nicegui.Client.instances) if nicegui else set()
+    yield
+    nicegui = sys.modules.get("nicegui")
+    for key, client in list(nicegui.Client.instances.items()) if nicegui else ():
+        if key not in before and client is not nicegui.core.script_client:
+            client.delete()
 
 
 @pytest.fixture(autouse=True)
