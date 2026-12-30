@@ -102,6 +102,19 @@ def test_an_answer_keeps_the_first_mail_of_its_thread_in_references(box):
     assert box.store.references_for("<unknown@x>") == "<unknown@x>"
 
 
+def test_a_reply_goes_on_in_the_full_editor_as_the_same_draft(box):
+    store = box.store
+    mid = _received(store, 1, thread="<r1@x>")
+    did = store.create_draft(message_id=mid, thread_id="<r1@x>", recipient="sam@friend.example",
+                             subject="Re: Mail 1", body="hello", state="PENDING")
+    store.add_draft_attachment(did, "a.txt", b"x")
+    assert not store.reply_to_full_editor(did, ME, expect_rev=5)
+    assert store.reply_to_full_editor(did, ME, expect_rev=0)
+    row = store.draft_for_editor(did)
+    assert (row["message_id"], row["about_message_id"], row["kind"], row["from_addr"]) == (None, mid, "reply", ME)
+    assert row["body"] == "hello" and len(store.list_draft_attachments(did)) == 1
+
+
 def test_no_machine_path_reads_the_mirror():
     from pathlib import Path
 

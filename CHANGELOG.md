@@ -12,6 +12,8 @@ Published by Laser Lloyd — https://www.laserlloyd.com
 - **The files of a sent mail open** from Sent: preview or download.
 - **An open mail shows its conversation**: what was received and what you sent, from any program.
 - **A Folders page** lists every folder on the mail server: browse, search, open mail and its files without marking it read, and Move to Inbox to answer it. It is read live; nothing from it is stored, screened or given to a model, and agents have no route to it.
+- **Add people** on a reply opens it in the full editor with To, Cc and Bcc; the text and the files come along.
+- **Bold, italic, link and list buttons** above the text in both editors.
 - **A send that failed says why in plain words**, is marked in Drafts, and leads from Sent back to its draft.
 - "You haven't emailed this address before" and the address completion know the mail in the server's Sent folder.
 - An answer names the first mail of its thread as well, so the next answer stays in the same conversation.

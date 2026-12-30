@@ -7,8 +7,8 @@
   another program, and any later mail from the same company counts as an answer.
 - **Only the first configured folder is watched** per account (`folders[0]`). The others are under
   Folders; their mail is not sorted, screened or given to a model until you move it to the Inbox.
-- **The reply under a mail goes to one address** and has no Cc or Bcc. To add people, use
-  Reply all or Reply to other people… in the More menu.
+- **The reply under a mail goes to one address.** Add people opens it in the full editor, with
+  To, Cc and Bcc.
 - **Files you can send.** A draft carries at most 10 files, 18 MB together. A forwarded
   mail's files are added only when you press Attach them.
 - **Drafts stay on this computer.** They are not copied to the mail server's Drafts folder.

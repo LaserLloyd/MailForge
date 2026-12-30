@@ -20,7 +20,7 @@ from ...mail.markdown import markdown_to_safe_html
 from ...response_templates import expand_template
 from ...security.inbound_screening import ai_may_read
 from ...signatures import append_signature, signature_for, swap_signature
-from .. import draft_files, presend, theme
+from .. import draft_files, format_bar, presend, theme
 from ..address_field import AddressField
 from ..autosave import Autosave
 from ..confirm import ask_first
@@ -945,6 +945,7 @@ def render(
             "w-full bg-transparent"
         ):
             with ui.tab_panel("write").classes("q-pa-none"):
+                format_bar.render("mf-body")
                 body_in = ui.textarea(
                     "Message",
                     value=state["body"],

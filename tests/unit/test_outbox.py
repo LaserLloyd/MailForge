@@ -111,7 +111,7 @@ def test_failed_send_is_red_and_keeps_the_reason(tmp_path):
         row = store.get_sent_message(rid)
         state, label, kind = status_of(row, "sent")
         assert state == "FAILED" and kind == "error"
-        assert "550" in label
+        assert label == "Not sent" and "550" in row["error_text"]
 
 
 def test_append_failure_does_not_change_the_send_outcome(tmp_path):

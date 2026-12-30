@@ -40,7 +40,7 @@ from ...db.draft_work_store import DraftConflict
 from ...mail.markdown import markdown_to_safe_html
 from ...security import run_output_guardrails
 from ...security.inbound_screening import ai_may_read
-from .. import theme
+from .. import format_bar, theme
 from ...signatures import append_signature, signature_for, swap_signature
 from .. import links as links_ui
 from .. import markdown as markdown_ui
@@ -632,6 +632,24 @@ def render(
         saver.stop()
         ui.navigate.to(f"/compose?draft_id={int(new_id)}")
 
+    def _add_people() -> None:
+        saver.touch()  # the text on the page is the one that goes along
+        if not saver.save_now():
+            ui.notify(saver.why_not(), type="warning")
+            return
+        try:
+            moved = store.reply_to_full_editor(  # type: ignore[attr-defined]
+                int(draft["id"]), source_identity, expect_rev=saver.rev)
+        except Exception as e:  # noqa: BLE001
+            log.exception("could not open the reply in the full editor")
+            ui.notify(f"Not opened: {e}", type="negative")
+            return
+        if not moved:
+            saver.set_conflict("changed")
+            return
+        saver.stop()
+        ui.navigate.to(f"/compose?draft_id={int(draft['id'])}")
+
     saver = Autosave(_write, rev=int(draft["edit_rev"] or 0),
                      on_load=_load_other, on_keep=_keep_mine)
 
@@ -743,6 +761,9 @@ def render(
                     theme.badge("New address", "error")
                 else:
                     theme.badge("Known address", "success")
+                ui.button("Add people", icon="group_add", on_click=lambda: _add_people()).props(
+                    "flat dense no-caps color=primary data-testid=editor-add-people").tooltip(
+                    "Go on in the full editor, with To, Cc and Bcc. Your text and files come along")
             with ui.row().classes("items-center mf-editor__line"):
                 ui.label("From")
                 theme.copyable_address(
@@ -770,9 +791,10 @@ def render(
                 ui.tab("preview", label="Preview")
             with ui.tab_panels(draft_tabs, value="write").classes("w-full bg-transparent"):
                 with ui.tab_panel("write").classes("q-pa-none"):
+                    format_bar.render("mf-replytext")
                     body_area = (
                         ui.textarea(value=state["body"])
-                        .classes("w-full")
+                        .classes("w-full mf-replytext")
                         .props('autogrow borderless aria-label="The text of your reply"')
                     )
                     body_area.on(
