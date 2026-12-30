@@ -563,7 +563,7 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
 .mf-empty { color: var(--text-secondary); text-align: center; }
 .mf-empty--page { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding: 64px 20px; }
-.mf-empty--page .q-icon { font-size: 34px; color: var(--text-tertiary); margin-bottom: 4px; }
+.mf-empty--page > .q-icon { font-size: 34px; color: var(--text-tertiary); margin-bottom: 4px; }
 .mf-empty__title { font-size: 16px; font-weight: 650; color: var(--text-primary); }
 
 /* the other pages: a quiet line, one row of controls, plain lists */
