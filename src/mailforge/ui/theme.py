@@ -33,7 +33,7 @@ from . import pwa
 log = logging.getLogger(__name__)
 
 # (key, label, material icon, route) — order = the DEFAULT sidebar order; the owner's
-# own order (ui/nav_order.py) wins. Seven entries: the Inbox page holds the New /
+# own order (ui/nav_order.py) wins. Eight entries: the Inbox page holds the New /
 # Later / Done views; the old menu items (Dashboard, New, Later, Done, AI Review, Compose,
 # Outbox) are redirects or buttons on those pages (ui/old_routes.py, nav_order.LEGACY_KEYS).
 NAV: list[tuple[str, str, str, str]] = [
@@ -41,6 +41,7 @@ NAV: list[tuple[str, str, str, str]] = [
     ("drafts", "Drafts", "edit_note", "/drafts"),
     ("saved", "Saved", "bookmark", "/mail?filter=archived"),
     ("sent", "Sent", "send", "/sent"),
+    ("folders", "Folders", "folder", "/folders"),
     ("spam", "Spam and held", "gpp_maybe", "/spam"),
     ("taxes", "Taxes", "receipt_long", "/taxes"),
     ("settings", "Settings", "settings", "/settings"),
@@ -623,6 +624,60 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
   color: var(--warning-text); border-radius: var(--radius-md); }
 .mf-sender { display: flex; align-items: center; gap: 12px; padding: 12px 14px; flex-wrap: wrap; }
 .mf-sender > .col { flex: 1 1 260px; }
+
+/* Folders: the server's folders beside one folder's mails (or the opened mail) */
+.mf-folders { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 0 !important;
+  padding: 0; overflow: hidden; align-items: stretch; }
+.mf-folders__tree { display: flex; flex-direction: column; padding: 8px; gap: 1px; min-width: 0;
+  border-right: 1px solid var(--border); }
+.mf-folders__main { display: flex; flex-direction: column; min-width: 0; padding-bottom: 8px; }
+.mf-folder, .mf-frow { text-decoration: none !important; color: var(--text-primary) !important; }
+.mf-folder { display: flex; align-items: center; gap: 8px; min-height: 36px; padding-right: 10px;
+  border-radius: var(--radius-sm); font-size: 13.5px; color: var(--text-secondary) !important; }
+a.mf-folder:hover { background: var(--surface-3); }
+.mf-folder--on, a.mf-folder--on:hover { background: var(--accent-subtle); color: var(--text-primary) !important; }
+.mf-folder--still { color: var(--text-tertiary) !important; }
+.mf-folder--unread { color: var(--text-primary) !important; font-weight: 650; }
+.mf-folder__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mf-folder__unread { font-size: 11.5px; font-weight: 700; padding: 0 7px; border-radius: 999px;
+  background: var(--accent-subtle); border: 1px solid var(--accent); color: var(--text-link); }
+.mf-folder__total { font-size: 11.5px; font-weight: 400; color: var(--text-tertiary); min-width: 2ch;
+  text-align: right; }
+.mf-folders__head { gap: 8px 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.mf-folders__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mf-folders__head .mf-search { flex: 0 1 320px; min-width: 200px; }
+.mf-folders__back.q-btn { display: none; }
+.mf-folders__up.q-btn { align-self: flex-start; margin: 8px 8px 0; color: var(--text-secondary); }
+.mf-folders__pad { padding: 8px 18px 16px; }
+@container page (min-width: 780px) { .mf-folders__tree .mf-folders__next { display: none; } }
+.mf-folders__busy { padding: 32px 12px; gap: 10px; }
+.mf-folders__count { gap: 4px 10px; padding: 6px 16px; font-size: 13px; color: var(--text-secondary);
+  border-bottom: 1px solid var(--border); }
+.mf-folders__pager { padding: 10px 14px 4px; border-top: 1px solid var(--border); }
+.mf-folders__file { gap: 8px; flex-wrap: nowrap; }
+.mf-frow { display: flex; gap: 10px; width: 100%; min-width: 0; padding: 9px 16px; }
+.mf-frow + .mf-frow { border-top: 1px solid var(--border); }
+.mf-frow:hover { background: var(--surface-3); }
+.mf-frow:focus-visible, .mf-folder:focus-visible { outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: -2px; }
+.mf-frow__text { flex: 1 1 auto; min-width: 0; }
+.mf-frow__line { display: flex; align-items: center; gap: 10px; }
+.mf-frow__who, .mf-frow__subject { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.mf-frow__who { font-size: 13.5px; }
+.mf-frow__subject { font-size: 13px; color: var(--text-secondary); }
+.mf-frow__date { font-size: 11.5px; color: var(--text-tertiary); white-space: nowrap; }
+.mf-frow__clip { color: var(--text-tertiary); }
+.mf-frow--unread .mf-frow__who, .mf-frow--unread .mf-frow__subject { font-weight: 700; color: var(--text-primary); }
+@container page (max-width: 779px) {
+  .mf-folders { grid-template-columns: minmax(0, 1fr); }
+  .mf-folders__tree { border-right: 0; }
+  .mf-folders.has-folder > .mf-folders__tree, .mf-folders:not(.has-folder) > .mf-folders__main { display: none; }
+  .mf-folders__back.q-btn { display: inline-flex; }
+  .mf-folder { min-height: 44px; }
+  .mf-folders__head .mf-search { flex: 1 1 100%; }
+  .mf-folders__pad { padding: 6px 12px 14px; }
+}
 
 /* the list and the open mail fill the window: each scrolls by itself, the page does not */
 .bb-mail-workspace { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
