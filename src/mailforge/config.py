@@ -88,6 +88,13 @@ DEFAULT_SITES: dict[str, SiteConfig] = {
 }
 
 
+class Signature(BaseModel):
+    """One more signature of a mailbox (``signatures.py``)."""
+
+    name: str
+    text: str = ""
+
+
 class IMAPAccount(BaseModel):
     name: str
     site_id: str = "main"
@@ -107,6 +114,10 @@ class IMAPAccount(BaseModel):
     auth_server: str = ""
     # Optional signature for this mailbox; empty => the global one is used.
     signature: str = ""
+    # More of them, by name, and which one new mail and replies start with ("" = the usual one).
+    signatures: list[Signature] = Field(default_factory=list)
+    signature_new: str = ""
+    signature_reply: str = ""
 
     @field_validator("site_id")
     @classmethod

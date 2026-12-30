@@ -19,8 +19,9 @@ from ...mail.draft_files import DraftFileError, clean_name
 from ...mail.markdown import markdown_to_safe_html
 from ...response_templates import expand_template
 from ...security.inbound_screening import ai_may_read
-from ...signatures import append_signature, signature_for, swap_signature
-from .. import draft_files, format_bar, presend, theme
+from ... import signatures
+from ...signatures import append_signature, signature_for
+from .. import draft_files, format_bar, presend, signature_menu, theme
 from ..address_field import AddressField
 from ..autosave import Autosave
 from ..confirm import ask_first
@@ -649,7 +650,6 @@ def render(
         "body": str(_value(saved, "body", prefill_body) or ""),
         "in_reply_to": in_reply_to,
         "replied": int(_value(replied, "id")) if replied is not None else None,
-        "sig": "",  # the signature text MailForge itself last inserted
         # who wrote the saved text, and what it was when the page opened
         "author": presend.draft_author(saved) if saved is not None else None,
         "loaded": original.strip(),
@@ -657,9 +657,8 @@ def render(
     }
     if saved is None:
         # New message or reply: sign it with the From mailbox's signature.
-        _sig = signature_for(settings, state["from"])
-        state["body"] = append_signature(state["body"], _sig)
-        state["sig"] = _sig if state["body"] != prefill_body else ""
+        state["body"] = append_signature(state["body"], signature_for(
+            settings, state["from"], reply=shown_kind in ("reply", "forward")))
 
     page_client = ui.context.client
 
@@ -757,15 +756,10 @@ def render(
         ).props("outlined dense").classes("w-full")
 
         def _from_changed(value: Any) -> None:
+            body_in.value = signatures.change_mailbox(
+                settings, state["from"], value, str(body_in.value or ""), reply=shown_kind in ("reply", "forward"))
             state.update({"from": value})
-            new_sig = signature_for(settings, value)
-            current = str(body_in.value or "")
-            swapped = swap_signature(current, state["sig"], new_sig)
-            if swapped != current:
-                body_in.value = swapped
-                state["sig"] = new_sig
-            elif not state["sig"] and not current.strip():
-                state["sig"] = new_sig
+            show_signature()
             saver.touch()
 
         if saved is not None and saved["about_message_id"] is not None and (
@@ -903,29 +897,32 @@ def render(
                             "Template belongs to a different site identity"
                         )
                     name = _site_label(settings, sender_site)
+                    current, frm = str(body_in.value or ""), str(from_sel.value or "")
+                    in_use = signatures.chosen(settings, frm, current)
+                    sig = signatures.choices(settings, frm).get(in_use, "")
                     subject_value = _template_subject(
                         str(_value(row, "subject", "") or ""),
                         question=str(subj_in.value or ""),
                         site_name=name,
-                        signature=signature_for(settings, from_addr),
+                        signature=sig or signature_for(settings, frm),
                     )
                     body_value = expand_template(
                         str(_value(row, "body", "") or ""),
                         site_name=name,
-                        signature=signature_for(settings, from_addr),
+                        signature=sig or signature_for(settings, frm),
                     )
                     if subject_value and not str(subj_in.value or "").strip():
                         subj_in.value = subject_value
                     else:
                         subject_value = str(subj_in.value or "")
-                    # Put above what is written already; a text that is only the signature gives way.
-                    current = str(body_in.value or "")
-                    sig = state["sig"] or signature_for(settings, str(from_sel.value or ""))
-                    unsigned = swap_signature(current, sig, "")
-                    if unsigned.strip():
-                        signed_already = bool(sig.strip()) and sig.strip() in body_value
-                        body_value = f"{body_value.rstrip()}\n\n{(unsigned if signed_already else current).lstrip()}"
+                    # Put above what is written already; the signature in use stays, once, at the end.
+                    signed = bool(sig) and sig in body_value
+                    written = signatures.choose(settings, frm, current, signatures.NONE).strip()
+                    body_value = body_value.rstrip() + (f"\n\n{written}" if written else "")
+                    if sig and not signed:
+                        body_value += signatures.block(sig)
                     body_in.value = body_value
+                    show_signature()
                     state.update(subject=subject_value, body=body_value)
                     _preview.refresh()
                     ui.notify("Template inserted. Review and personalize it.", type="positive")
@@ -946,7 +943,11 @@ def render(
             "w-full bg-transparent"
         ):
             with ui.tab_panel("write").classes("q-pa-none"):
-                format_bar.render("mf-body")
+                with ui.row().classes("w-full items-center justify-between").style("gap: 2px 8px"):
+                    format_bar.render("mf-body")
+                    show_signature = signature_menu.render(
+                        settings, mailbox=lambda: str(from_sel.value or state["from"]),
+                        body=lambda: str(body_in.value or ""), on_pick=lambda text: body_in.set_value(text))
                 body_in = ui.textarea(
                     "Message",
                     value=state["body"],
@@ -955,6 +956,7 @@ def render(
                         _preview.refresh(),
                     ),
                 ).props("outlined autogrow").classes("w-full mf-body")
+                show_signature()
                 ui.label(
                     "Markdown works: headings, lists, links, emphasis, code and tables. "
                     "People get plain text and a formatted copy."
@@ -1168,6 +1170,7 @@ def render(
             def _reset_form(stay: bool) -> None:
                 to_field.input.value = cc_field.input.value = bcc_field.input.value = ""
                 subj_in.value = body_in.value = ""
+                show_signature()
                 if author_lbl is not None:
                     author_lbl.set_visibility(False)
                 badge_box.clear()

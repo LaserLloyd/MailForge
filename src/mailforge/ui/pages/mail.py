@@ -3086,7 +3086,7 @@ def start_reply_draft(store: Any, settings: object, msg: Any) -> int | None:
         _value(msg, "received_at"),
         str(_value(msg, "sanitized_text", "") or ""),
     )
-    body = append_signature(body, signature_for(settings, account) if account else "")
+    body = append_signature(body, signature_for(settings, account, reply=True) if account else "")
     return int(
         store.create_draft(
             message_id=mid,

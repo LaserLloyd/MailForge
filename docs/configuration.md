@@ -29,6 +29,9 @@ smtp_port = 587
 smtp_starttls = true
 auth_server = ""                 # your provider's name in Authentication-Results; set = only its checks count
 signature = ""                   # this mailbox's signature; empty = the [compose] one
+signature_new = ""               # what new mail starts with: a name from below, "None", or "" = the one above
+signature_reply = ""             # the same for replies and forwards; "" = as new mail
+# signatures = [{ name = "Short", text = "Alex" }]   # more of them; written by Settings > Mailboxes
 
 [smtp]                           # global relay used when an account has no override
 host = "smtp.example.com"

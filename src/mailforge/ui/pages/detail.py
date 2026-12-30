@@ -40,8 +40,9 @@ from ...db.draft_work_store import DraftConflict
 from ...mail.markdown import markdown_to_safe_html
 from ...security import run_output_guardrails
 from ...security.inbound_screening import ai_may_read
-from .. import format_bar, theme
-from ...signatures import append_signature, signature_for, swap_signature
+from .. import format_bar, signature_menu, theme
+from ... import signatures
+from ...signatures import append_signature, signature_for
 from .. import links as links_ui
 from .. import markdown as markdown_ui
 from ..interrupt import ApprovalRecord
@@ -589,13 +590,13 @@ def render(
     # The replying mailbox's signature (shared one as fallback); a blank editable
     # reply starts with it, and a body that is only the signature counts as empty.
     reply_sig = (
-        signature_for(settings, source_identity) if source_identity != "unresolved" else ""
+        signature_for(settings, source_identity, reply=True) if source_identity != "unresolved" else ""
     )
     if not state["body"].strip() and state["draft_state"] in EDITABLE:
         state["body"] = append_signature("", reply_sig)
 
     def _has_text(text: str) -> bool:
-        return bool(swap_signature(str(text or ""), reply_sig, "").strip())
+        return bool(signatures.choose(settings, source_identity, str(text or ""), signatures.NONE).strip())
 
     def _fields() -> dict[str, str]:
         """What a reply keeps however it is saved."""
@@ -791,7 +792,12 @@ def render(
                 ui.tab("preview", label="Preview")
             with ui.tab_panels(draft_tabs, value="write").classes("w-full bg-transparent"):
                 with ui.tab_panel("write").classes("q-pa-none"):
-                    format_bar.render("mf-replytext")
+                    with ui.row().classes("w-full items-center justify-between").style("gap: 2px 8px"):
+                        format_bar.render("mf-replytext")
+                        show_signature = signature_menu.render(
+                            settings, mailbox=lambda: source_identity, body=lambda: str(state["body"] or ""),
+                            on_pick=lambda text: _set_text(text))
+                        show_signature()
                     body_area = (
                         ui.textarea(value=state["body"])
                         .classes("w-full mf-replytext")
@@ -827,13 +833,25 @@ def render(
         if not fired:
             _checks_panel()
 
+    def _set_text(text: str) -> None:
+        state["body"] = text
+        body_area.value = text
+        _typed()
+        _draft_preview.refresh()
+        _sync_buttons()
+
     def _apply_ai_body(body: str, _draft_id: int) -> None:
         saver.saved(saver.rev + 1)  # the revision was written as one owner's save
-        body = append_signature(body, reply_sig)
+        # The new text is signed like the one it replaces.
+        old = str(state["body"] or "")
+        sig = signatures.choices(settings, source_identity).get(
+            signatures.chosen(settings, source_identity, old), "") if old.strip() else reply_sig
+        body = append_signature(body, sig)
         state["body"] = body
         if state["draft_state"] != "PENDING":
             state["draft_state"] = "DRAFT"
         body_area.value = body
+        show_signature()
         _typed()
         _draft_preview.refresh()
         _sync_buttons()

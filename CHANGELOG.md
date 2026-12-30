@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## 0.18.0 — 2026-12-31
+
+- **Several signatures per mailbox.** Settings > Mailboxes: add signatures by name, and choose what new mail and what replies and forwards start with (also "No signature"). Both editors have a Signature button above the text to take another one for this mail.
+- The choice stays with the draft. Another From mailbox brings its own signature of the same name, else its usual one. A signature you changed by hand is your text and is never replaced.
+- Drafts written by the AI or an agent carry the default of the mailbox for their kind.
+- Inserting a template keeps the signature in use, once, at the end.
+- A star that the mail server refuses no longer stops a mail from being filed, and prints wait for their pictures.
+
 ## 0.17.0 — 2026-12-30
 
 - **A star** on an open mail. Starred mail is under Filter, Starred, and `is:starred` finds it. It is the server's own flag, so a star set in another program shows here and the other way round.

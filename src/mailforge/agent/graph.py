@@ -214,7 +214,7 @@ class AgentGraph:
             username = str(account["username"] or "") if account is not None else ""
         except Exception as e:  # noqa: BLE001
             log.debug("mailbox signature lookup failed: %s", e)
-        return signature_for(self.settings, username)
+        return signature_for(self.settings, username, reply=True)
 
     def _bind_recipient(self, msg, thread_id: str) -> str | None:
         """A draft recipient MUST come from thread participants / contacts /

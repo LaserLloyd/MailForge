@@ -707,7 +707,7 @@ def _reply_draft(data: dict[str, Any], site: str, store: Any, settings: Any) -> 
         mailbox = str(account["username"] or "") if account is not None else ""
     except Exception:  # noqa: BLE001
         mailbox = ""
-    body = _with_signature(body, signature_for(settings, mailbox), data)
+    body = _with_signature(body, signature_for(settings, mailbox, reply=True), data)
 
     existing = store.latest_draft_for_message(message_id)
     if existing is not None and existing["state"] not in {"DEFERRED_NO_LLM", "REJECTED"}:

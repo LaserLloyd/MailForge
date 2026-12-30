@@ -38,7 +38,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - A first screen that says what needs you today (bills by due date, people waiting, reminders, questions of yours nobody answered), then New / Later / Done, local full-text search, automatic tags for receipts, payments, tax and compliance mail, one-tap actions and keyboard shortcuts with Undo, and a Taxes view with CSV and zip export ([The approval UI](docs/how-it-works.md#the-approval-ui))
 - Reply, Reply all and Forward, with Cc, Bcc and address completion; drafts save by themselves; mail you answered in another program moves to Done by itself
 - Drafts and Sent beside the inbox views, per mailbox and searchable; Sent also shows mail sent from other programs; the whole conversation stands under an open mail
-- A star shared with your other mail programs, an address book, and printing
+- A star shared with your other mail programs, an address book, several signatures per mailbox, and printing
 - Every folder on the mail server: browse, search, open, and move a mail to the Inbox to answer it
 - One label per mail saying what it needs from you (Reply, Pay, File, FYI, Junk), with a one-line reason
 - Several IMAP mailboxes, a phone-friendly UI you can install as an app, drafts in your own style ([Configuration](docs/configuration.md))
@@ -49,7 +49,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - Sign-in by PIN or password, with recovery that needs only access to the machine ([Accounts](docs/accounts.md))
 - Runs as a background service or in Docker on Linux, Windows and macOS; demo mode with fictional mail ([Install](docs/install.md), [Commands](docs/commands.md#demo-mode))
 
-Current version: 0.17.0, see the [changelog](CHANGELOG.md).
+Current version: 0.18.0, see the [changelog](CHANGELOG.md).
 
 ## Quick start
 
@@ -131,6 +131,7 @@ Published by Laser Lloyd, https://www.laserlloyd.com
 
 ## Recent updates
 
+- **2026-12-31 (0.18.0):** Several signatures per mailbox: pick one for each mail in the editor, with a default for new mail and another for replies.
 - **2026-12-30 (0.17.0):** A star that your other mail programs show too, an address book, printing, and drafts begun on another device can be finished here.
 - **2026-12-30 (0.16.0):** Drafts and Sent are one press from the inbox, on a phone too, with their own search. Drafts save by themselves, with Cc and Bcc. Sent also shows what you sent from other programs, with its files. An open mail shows its whole conversation. Folders opens every folder on your mail server.
 - **2026-12-26 (0.15.0):** Files on new mail and replies, with a preview panel; files from agents wait until you allow them. A clearer web UI. An open mail has its text high on the screen with Reply, Done and Until in one row; the list has one row of tabs and one Filter; Settings has nine sections with a search, tests a mail server before saving it, and keeps what you typed when a value is refused.

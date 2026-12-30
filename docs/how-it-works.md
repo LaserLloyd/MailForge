@@ -85,7 +85,8 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   Bcc behind a button; all three complete addresses from the people you wrote to from
   MailForge and the senders you answered. It is saved by itself as you type, and a reload
   comes back to it. A forwarded mail's files are added with **Attach them**. Replies always
-  go out through the mailbox that received the original, with that mailbox's signature.
+  go out through the mailbox that received the original, with that mailbox's signature. The Signature button above the text takes another one for this
+  mail (Settings > Mailboxes holds them, and what new mail and replies start with).
 - **Drafts** (`/drafts`) — every mail being written: your own, replies under a mail, and
   replies prepared by MailForge or an agent (tabs All, Yours, Prepared for you). Open one,
   delete one or several. A reply nobody typed in is not listed. Drafts stay on this

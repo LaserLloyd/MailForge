@@ -107,7 +107,7 @@
 #mf-settings .mf-preview:empty { display: none; }
 /* Several cards in one section (one per mailbox) and a drop-down at the end of a card. */
 #mf-settings .ui-settings + .ui-settings { margin-top: var(--space-2); }
-#mf-settings .ui-settings > .ui-settings-more { border: 0; border-top: 1px solid var(--divider); border-radius: 0; background: none; }
+#mf-settings .ui-settings > .ui-settings-more, #mf-settings .mf-sigs .ui-settings-more { border: 0; border-top: 1px solid var(--divider); border-radius: 0; background: none; }
 #mf-settings .ui-settings-more > summary { min-height: 48px; font-size: var(--fs-control); }
 #mf-settings .mf-more-body { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 0 var(--space-3); }
 #mf-settings .mf-more-body > .ui-settings { border: 0; border-radius: 0; background: none; }
@@ -207,3 +207,9 @@
   #mf-settings .mf-filter { min-height: 44px; }
 }
 #mf-settings .ui-settings-more > summary { padding-block: var(--space-2); }
+
+/* the signatures of a mailbox: drawn again on their own, so they sit one level deeper */
+#mf-settings .mf-sigs { display: flex; flex-direction: column; flex: none; width: 100%; }
+#mf-settings .mf-sigs > * { flex: none; }
+#mf-settings .mf-sigs > .ui-setting { border-top: 1px solid var(--divider); }
+#mf-settings .mf-sigs .ui-details + .ui-details { margin-top: 0; }

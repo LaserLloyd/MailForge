@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
-from typing import Any
+from typing import Any, Callable
 
 from nicegui import run, ui
 
 from .... import credentials as C
+from .... import signatures as S
+from ....config import Signature
 from ....db.store import DEFAULT_SITE_ID
 from ... import presend
 from ... import settings_kit as kit
@@ -110,13 +113,109 @@ def _mailbox_card(ctx: Ctx, acct: Any, sites: dict[str, str], default_site: str,
             old = a.signature
             kit.persist(settings, lambda: setattr(a, "signature", v.strip()),
                         lambda: setattr(a, "signature", old))
+            show_defaults()
 
         kit.textarea_row("Signature", "Added under mail sent from this mailbox. Leave empty to use "
                          "the shared signature (Writing replies).", id=f"{key}-sig",
                          value=getattr(acct, "signature", "") or "", on_save=set_sig, rows=3)
+        show_defaults = _more_signatures(ctx, acct, key)
         names = "Server, port, username, checking server" + (", site" if len(sites) > 1 else "")
         with kit.more("adv", "Incoming mail server", names, id=f"{key}-server"):
             _server_group(ctx, acct, key, sites, default_site)
+
+
+def _more_signatures(ctx: Ctx, acct: Any, key: str) -> Callable[[], None]:
+    """Further signatures by name, and which one new mail and replies start with. In the editor
+    each mail can take another one. Returns what draws the two defaults again."""
+    settings = ctx.settings
+
+    def change(sig: Any, field: str, value: str, **defaults: str) -> None:
+        old, before = getattr(sig, field), {f: getattr(acct, f) for f in defaults}
+
+        def put(text: str, names: dict[str, str]) -> None:
+            setattr(sig, field, text)
+            for f, name in names.items():
+                setattr(acct, f, name)
+
+        kit.persist(settings, lambda: put(value, defaults), lambda: put(old, before))
+        defaults_rows.refresh()
+
+    def rename(sig: Any, name: str) -> None:
+        name = " ".join(name.split())
+        taken = {S.STANDARD.lower(), S.NONE.lower(), *(s.name.lower() for s in acct.signatures if s is not sig)}
+        if not name:
+            raise ValueError("give it a name")
+        if name.lower() in taken:
+            raise ValueError(f"there is a signature called {name} already")
+        change(sig, "name", name,
+               **{f: name for f in ("signature_new", "signature_reply") if getattr(acct, f) == sig.name})
+        # Only the heading: drawing the rows again would take the field the owner went to next.
+        fold = json.dumps(f"{key}-sig{next(i for i, s in enumerate(acct.signatures) if s is sig)}")
+        ui.run_javascript(f"document.getElementById({fold}).querySelector('summary span').textContent={json.dumps(name)}")
+
+    def remove(sig: Any) -> None:
+        before = {f: getattr(acct, f) for f in ("signatures", "signature_new", "signature_reply")}
+        client = ui.context.client  # before the refresh takes this row away
+        _save_together(settings, acct, {
+            "signatures": [s for s in acct.signatures if s is not sig],
+            **{f: "" for f in ("signature_new", "signature_reply") if getattr(acct, f) == sig.name}})
+        redraw()
+
+        def undo() -> None:
+            _save_together(settings, acct, before)
+            redraw()
+
+        kit.undo_note(client, f"Signature {sig.name} removed.", undo)
+
+    def add() -> None:
+        n, names = 2, {s.name for s in acct.signatures}
+        while f"Signature {n}" in names:
+            n += 1
+        _save_together(settings, acct, {"signatures": [*acct.signatures, Signature(name=f"Signature {n}")]})
+        redraw()
+
+    def redraw() -> None:
+        signature_rows.refresh()
+        defaults_rows.refresh()
+
+    @ui.refreshable
+    def signature_rows() -> None:
+        for i, sig in enumerate(acct.signatures):
+            with kit.more("sub", sig.name, " · ".join(sig.text.split("\n"))[:80], open=not sig.text,
+                          id=f"{key}-sig{i}"):
+                kit.text_row("Name", "What the editor calls it.", id=f"{key}-sig{i}-name", value=sig.name,
+                             on_save=lambda v, s=sig: rename(s, v))
+                kit.textarea_row("Text", "", id=f"{key}-sig{i}-text", value=sig.text, rows=3,
+                                 on_save=lambda v, s=sig: change(s, "text", v.strip()))
+                with kit.row("Remove this signature", "Mail you already wrote keeps it.", id=f"{key}-sig{i}-remove"):
+                    kit.button("Remove", "danger", on_click=lambda _e=None, s=sig: remove(s))
+        with kit.row("More signatures", "For example a short one, or one in another language. You pick one for "
+                     "each mail in the editor.", id=f"{key}-sig-add"):
+            kit.button("Add signature", "secondary", on_click=lambda _e=None: add())
+
+    @ui.refreshable
+    def defaults_rows() -> None:
+        found = S.choices(settings, acct.name)
+        if not found:
+            return
+        usual = "No signature" if S.STANDARD not in found else S.STANDARD
+        rest = {n: n for n in found if n != S.STANDARD}
+        without = {S.NONE: "No signature"} if S.STANDARD in found else {}
+        for field, label, hint, options in (
+            ("signature_new", "New mail starts with", "", {"": usual, **rest, **without}),
+            ("signature_reply", "Replies and forwards start with", "",
+             {"": "The same as new mail", **{n: n for n in found}, S.NONE: "No signature"}),
+        ):
+            value = getattr(acct, field)
+            kit.select_row(label, hint, id=f"{key}-{field.replace('_', '-')}", options=options,
+                           value=value if value in options else "",
+                           on_save=lambda v, f=field: _save_together(settings, acct, {f: v}))
+
+    with ui.element("div").classes("mf-sigs"):
+        signature_rows()
+    with ui.element("div").classes("mf-sigs"):
+        defaults_rows()
+    return defaults_rows.refresh
 
 
 def _password_row(ctx: Ctx, acct: Any, key: str, saved: dict[str, Any]) -> None:
