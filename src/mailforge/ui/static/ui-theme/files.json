@@ -1,7 +1,7 @@
 {
   "name": "ThemeForge",
-  "version": "2.4.4",
-  "hash": "087d8894ac66",
+  "version": "2.5.0",
+  "hash": "ff504d7cf632",
   "repo": "LaserLloyd/ThemeForge",
   "parts": {
     "core": {
@@ -22,7 +22,7 @@
       "needs": [
         "layers"
       ],
-      "use": "full-screen pictures and videos with swipe, zoom and details"
+      "use": "any file full screen: pictures and video with swipe and zoom, sound, PDF, your own views, a card for the rest"
     },
     "menus": {
       "needs": [],
@@ -44,6 +44,12 @@
       ],
       "use": "lists put in order by dragging, tables that sort and filter"
     },
+    "select": {
+      "needs": [
+        "layers"
+      ],
+      "use": "a drop-down with search, pictures, several at once, free text, choices from a server"
+    },
     "picker": {
       "needs": [
         "layers",
@@ -59,6 +65,10 @@
     "live": {
       "needs": [],
       "use": "a log that follows, jobs with progress, a lost connection"
+    },
+    "update": {
+      "needs": [],
+      "use": "\"a new version is ready, reload\" in an open tab, and the service worker registered"
     },
     "waits": {
       "needs": [],
@@ -129,17 +139,110 @@
       "use": "make such a character from one picture, with or without an image service"
     }
   },
+  "packs": {
+    "chat": {
+      "parts": [
+        "chat",
+        "waits",
+        "menus",
+        "viewer",
+        "files"
+      ],
+      "use": "an app people talk with: replies, waiting lines, menus, files in and out, full screen"
+    },
+    "files": {
+      "parts": [
+        "viewer",
+        "files",
+        "lists"
+      ],
+      "use": "an app full of files: drop, sort, look at anything"
+    },
+    "data": {
+      "parts": [
+        "lists",
+        "select",
+        "live",
+        "panes"
+      ],
+      "use": "tables, drop-downs, logs and jobs side by side"
+    }
+  },
+  "pieces": {
+    "dialogs": {
+      "needs": [],
+      "use": "confirm(), alert() and prompt(), and a press beside a dialog that closes it"
+    },
+    "toasts": {
+      "needs": [],
+      "use": "toast(), dismissToast(), toastLog()"
+    },
+    "copy": {
+      "needs": [],
+      "use": "copy() and copy buttons",
+      "marks": [
+        "data-ui-copy",
+        "ui-copy__button",
+        "ui-codeblock__button"
+      ]
+    },
+    "fields": {
+      "needs": [],
+      "use": "validate(), and text fields that grow",
+      "marks": [
+        "ui-textarea--auto",
+        "ui-composer__input"
+      ]
+    },
+    "settings": {
+      "needs": [
+        "fields",
+        "toasts"
+      ],
+      "use": "setting(), settingState(), settingsPage(), saveBar()",
+      "marks": [
+        "ui-setting",
+        "ui-savebar"
+      ]
+    },
+    "menus": {
+      "needs": [],
+      "use": "menus and popovers that open beside their button, and their keys",
+      "marks": [
+        "ui-menu",
+        "ui-popover"
+      ]
+    },
+    "emoji": {
+      "needs": [],
+      "use": "emojify(): emoji drawn as icons",
+      "marks": [
+        "data-ui-emoji"
+      ]
+    },
+    "times": {
+      "needs": [],
+      "use": "timeAgo(), duration(), and <time data-ui-ago> that stays current",
+      "marks": [
+        "data-ui-ago"
+      ]
+    },
+    "states": {
+      "needs": [],
+      "use": "empty() and fault(): nothing here yet, that did not work"
+    }
+  },
   "files": {
-    "VERSION": "f2792d1b1be9e4755e3bc8de60382b19e9ccf87ea3da05437f1cc41554dcd439",
-    "adapters/quasar.css": "1b976282cb269467d9ed65f898256685e827f85ae6ac4b3b8dcda221652f2f94",
-    "adapters/quasar.js": "ab8705e3a83baced7a1f5c5413c64974523403258862bffa380cd4c713d8228f",
-    "parts/core.md": "349fa70466533d6a4ed670b7c17fbc3f44b1d5c404b2500a08b2e513f90ce6b6",
-    "parts/index.md": "bdc1d63ee5915f184bd90102636bc92462b25264272a081dbf09c955bec75495",
-    "themes.json": "089b6f3ab38c6d419bbaf8bc337c9fb94e5593367181ad1935225ce8f9fe2f6c",
-    "ui-components.css": "b952683eff0f6cb2166891dee77c158b046765bea64bc73599023b99d611d96d",
-    "ui-theme-base.css": "15551e33a6716a272fc22e888eaa7b3c6897bf9e155a0b93532d21f61e1310b4",
-    "ui-theme.css": "d194df292c0be6b599f067fa0ec1f95ea5db31ea35903e95cb56dfbb41d1eeb6",
-    "ui-theme.js": "277c8aece7d193a55787899c0fab076641e3700e667ea5bf0c214549d1494b2d"
+    "VERSION": "6b3bdbe378e6e0c922bbe6250aa01212e1c3f5585862ec526367a21e76186c90",
+    "adapters/quasar.css": "aa674bad1182a30974917671651b93202ad7cca5b6ab25794f5e4e95c78a1760",
+    "adapters/quasar.js": "15b3091f86d0b97a2adcbc3984920c52d7418d719a87a3d42f2b8af59d34b26b",
+    "parts/core.md": "cda00f00f53d7d290dcfe6b68de0560554a0837b803a66abf9308dbc0eedaed4",
+    "parts/index.md": "c0c7b25b4bfae771d384f6847bed484769b87286274c14c222659bc40b6e5509",
+    "themes.json": "21e639c1b0b7578cc2dcbe18094fb2e2065a3a29007054b1e833b7f57a49463c",
+    "ui-components.css": "977b6a1bc2284076ef57e5806d0c5ae86615fb4c0694d54f44931fd1508cfc98",
+    "ui-theme-base.css": "4701b172a1b5a77535a42b6e29ee2c40b045d4905dea775c79c6f9a94ea9861f",
+    "ui-theme.css": "863db3b756653a23244e6536c3b38c49c8b8ce62e5c8743c864069edde789472",
+    "ui-theme.js": "3aa3a5c851500508e1488939f495004b2f7b513986a0360a5ccb7e0cb2270298"
   },
   "subset": {
     "adapters": [
