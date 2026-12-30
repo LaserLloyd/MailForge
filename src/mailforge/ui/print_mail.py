@@ -29,6 +29,7 @@ def document(subject: str, facts: Iterable[tuple[str, str]], *, html: str = "", 
             "<div></div>", '<div style="white-space:pre-wrap;overflow-wrap:anywhere">' + escape(text) + "</div>")
     head = f"<h2>{escape(subject)}</h2>" + "".join(
         f"<div><b>{escape(k)}</b> {escape(v)}</div>" for k, v in facts if v) + "<hr>"
+    doc = doc.replace(' loading="lazy"', "")  # every picture is there before the dialog opens
     doc = doc.replace("<body>", "<body>" + head, 1).replace("</body>", f"<script>{_PRINT}</script></body>", 1)
     return doc.replace("default-src 'none'", f"default-src 'none'; script-src 'sha256-{_PRINT_SHA}'", 1)
 

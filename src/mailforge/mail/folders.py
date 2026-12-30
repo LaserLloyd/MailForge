@@ -350,8 +350,11 @@ def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
                             # A star of the last minutes goes along: later the mail is out of the watched folder.
                             star = store.get_message(int(mv["message_id"]))
                             if star is not None and star["star_sync_pending"]:
-                                store_flag(mailbox, [int(mv["from_uid"])], bool(star["starred"]), r"\Flagged")
-                                store.record_star_pushed(int(star["id"]), int(star["starred"]))
+                                try:
+                                    store_flag(mailbox, [int(mv["from_uid"])], bool(star["starred"]), r"\Flagged")
+                                    store.record_star_pushed(int(star["id"]), int(star["starred"]))
+                                except IMAP_ERRORS as e:  # the mail is filed all the same
+                                    log.warning("A star could not go along with a move: %s", type(e).__name__)
                             store.conn.execute(
                                 "UPDATE messages SET move_target=? WHERE id=?",
                                 (dest, int(mv["message_id"])),

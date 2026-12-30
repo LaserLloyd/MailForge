@@ -42,16 +42,17 @@ class ContactsStoreMixin:
             raise ValueError("That is not an email address.")
         values = (address, " ".join(str(name or "").split()), str(note or "").strip(),
                   datetime.now(timezone.utc).isoformat())
-        try:
-            if contact_id is None:
-                self.conn.execute("INSERT INTO contacts(email,name,note,updated_at) VALUES(?,?,?,?)", values)
-            else:
-                self.conn.execute("UPDATE contacts SET email=?,name=?,note=?,updated_at=? WHERE id=?",
-                                  (*values, int(contact_id)))
-        except sqlite3.IntegrityError:
-            self.conn.rollback()
-            raise ValueError(f"{address} is in your contacts already.") from None
+        # Asked for by row count, not by an error: undoing a refusal on this shared connection would
+        # also undo what another thread has written and not committed yet, such as a send record.
+        if contact_id is None:
+            cur = self.conn.execute(
+                "INSERT INTO contacts(email,name,note,updated_at) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", values)
+        else:
+            cur = self.conn.execute("UPDATE OR IGNORE contacts SET email=?,name=?,note=?,updated_at=? WHERE id=?",
+                                    (*values, int(contact_id)))
         self.conn.commit()
+        if cur.rowcount == 0:
+            raise ValueError(f"{address} is in your contacts already.")
 
     def delete_contact(self, contact_id: int) -> dict[str, Any] | None:
         """Remove one and return it, for Undo."""

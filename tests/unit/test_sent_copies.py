@@ -149,7 +149,12 @@ def test_contacts_complete_first_and_with_their_name(box):
     assert box.store.suggest_recipients("mas") == [("sam@friend.example", "Sam Mason")]
     with pytest.raises(ValueError, match="already"):
         box.store.save_contact("SAM@friend.example")
-    assert not box.store.conn.in_transaction  # a refusal must not keep the database locked
+    assert not box.store.conn.in_transaction  # a refusal must not keep the database locked ...
+    box.store.conn.execute("INSERT INTO sent_messages(from_addr,to_addrs,created_at) VALUES('a','b','c')")
+    with pytest.raises(ValueError, match="already"):
+        box.store.save_contact("sam@friend.example")
+    box.store.conn.commit()
+    assert len(box.store.list_sent_messages()) == 1  # ... nor undo what the sending thread is writing
     with pytest.raises(ValueError, match="not an email"):
         box.store.save_contact("sam")
     assert box.store.delete_contact(1)["name"] == "Sam Mason" and box.store.list_contacts() == []
