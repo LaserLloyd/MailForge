@@ -89,7 +89,19 @@ def change_mailbox(settings: Any, old: str | None, new: str | None, body: str, *
     bare = _without(body, choices(settings, old)[name]) or ""
     there = choices(settings, new)
     usual = name == default_name(settings, old, reply=reply) or name not in there
-    return append_signature(bare, signature_for(settings, new, reply=reply) if usual else there[name])
+    sig = signature_for(settings, new, reply=reply) if usual else there[name]
+    return bare + block(sig) if sig else bare
+
+
+def sign_like(settings: Any, mailbox: str | None, old: str, new: str) -> str:
+    """``new`` takes the place of ``old`` and is signed the same way: with the signature it had,
+    one the owner changed by hand included, or without."""
+    sig = choices(settings, mailbox).get(chosen(settings, mailbox, old), "")
+    if not sig:
+        _own, mark, tail = ("\n" + (old or "").rstrip()).rpartition(f"\n{DELIM}\n")
+        if mark and not any(line.startswith(">") for line in tail.split("\n")):
+            sig = tail
+    return append_signature(new, sig)
 
 
 def block(signature: str) -> str:

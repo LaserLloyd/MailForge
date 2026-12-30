@@ -62,6 +62,21 @@ def test_another_mailbox_keeps_the_kind_of_signature(settings):
     assert S.change_mailbox(settings, "home", "bare", "Hello\n\n-- \nJo at home") == "Hello"
 
 
+def test_a_rewritten_text_is_signed_like_the_one_it_replaces(settings):
+    def like(old: str) -> str:
+        return S.sign_like(settings, "work", old, "New text")
+
+    assert like("Old\n\n-- \nJo") == "New text\n\n-- \nJo"
+    assert like("Old\n\n-- \nJo\nExample Ltd, Osaka") == "New text\n\n-- \nJo\nExample Ltd, Osaka"  # by hand
+    assert like("Old") == "New text"
+    assert like("Old\n\nBob wrote:\n> hi\n> \n-- \n> Bob") == "New text"  # not a signature of ours
+
+
+def test_a_text_that_ends_like_the_signature_is_signed_all_the_same(settings):
+    body = S.choose(settings, "work", "I am Jo at home", "Standard")
+    assert S.change_mailbox(settings, "work", "home", body) == "I am Jo at home\n\n-- \nJo at home"
+
+
 def test_signatures_survive_the_config_file(settings, tmp_path):
     import tomllib
 

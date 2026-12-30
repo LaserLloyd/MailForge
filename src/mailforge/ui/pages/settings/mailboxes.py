@@ -154,15 +154,19 @@ def _more_signatures(ctx: Ctx, acct: Any, key: str) -> Callable[[], None]:
         ui.run_javascript(f"document.getElementById({fold}).querySelector('summary span').textContent={json.dumps(name)}")
 
     def remove(sig: Any) -> None:
-        before = {f: getattr(acct, f) for f in ("signatures", "signature_new", "signature_reply")}
+        at = next(i for i, s in enumerate(acct.signatures) if s is sig)
+        defaults = [f for f in ("signature_new", "signature_reply") if getattr(acct, f) == sig.name]
         client = ui.context.client  # before the refresh takes this row away
         _save_together(settings, acct, {
             "signatures": [s for s in acct.signatures if s is not sig],
-            **{f: "" for f in ("signature_new", "signature_reply") if getattr(acct, f) == sig.name}})
+            **{f: "" for f in defaults}})
         redraw()
 
         def undo() -> None:
-            _save_together(settings, acct, before)
+            # Into the list as it is by then: one added meanwhile stays.
+            _save_together(settings, acct, {
+                "signatures": [*acct.signatures[:at], sig, *acct.signatures[at:]],
+                **{f: sig.name for f in defaults}})
             redraw()
 
         kit.undo_note(client, f"Signature {sig.name} removed.", undo)

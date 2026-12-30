@@ -30,6 +30,7 @@ from ..markdown import safe_markdown
 log = logging.getLogger(__name__)
 
 _send_times: deque[float] = deque(maxlen=1000)
+_SIGNATURE_PLACE = re.compile(r"\{\{\s*signature\s*\}\}")
 _UNRESOLVED_PLACEHOLDER = re.compile(r"\{\{\s*[a-zA-Z0-9_]+\s*\}\}")
 
 
@@ -916,7 +917,7 @@ def render(
                     else:
                         subject_value = str(subj_in.value or "")
                     # Put above what is written already; the signature in use stays, once, at the end.
-                    signed = bool(sig) and sig in body_value
+                    signed = _SIGNATURE_PLACE.search(str(_value(row, "body", "") or ""))
                     written = signatures.choose(settings, frm, current, signatures.NONE).strip()
                     body_value = body_value.rstrip() + (f"\n\n{written}" if written else "")
                     if sig and not signed:

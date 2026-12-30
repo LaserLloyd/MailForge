@@ -844,9 +844,8 @@ def render(
         saver.saved(saver.rev + 1)  # the revision was written as one owner's save
         # The new text is signed like the one it replaces.
         old = str(state["body"] or "")
-        sig = signatures.choices(settings, source_identity).get(
-            signatures.chosen(settings, source_identity, old), "") if old.strip() else reply_sig
-        body = append_signature(body, sig)
+        body = (signatures.sign_like(settings, source_identity, old, body) if old.strip()
+                else append_signature(body, reply_sig))
         state["body"] = body
         if state["draft_state"] != "PENDING":
             state["draft_state"] = "DRAFT"
