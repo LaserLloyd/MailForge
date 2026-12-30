@@ -365,7 +365,7 @@ def render_page(*, message: str = "", next_url: str = "/", kind_hint: str | None
 :root{{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--fg:#1c2330;--muted:#5d6778;--accent:#2f5fd0;--bad:#b3261e;--line:#d5d9e2}}
 @media(prefers-color-scheme:dark){{:root{{--bg:#12161d;--card:#1b212b;--fg:#e7ebf2;--muted:#9aa5b8;--accent:#7aa2ff;--bad:#ff8a80;--line:#333c4b}}}}
 body{{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif}}
-main{{width:min(92vw,380px);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px 24px}}
+main{{box-sizing:border-box;width:min(92vw,428px);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px 24px}}
 h1{{margin:0 0 4px;font-size:1.4rem}}p{{margin:6px 0 16px;color:var(--muted)}}
 label{{display:block;font-weight:600;margin-bottom:6px}}
 input[type=password]{{width:100%;box-sizing:border-box;padding:12px;font-size:1.1rem;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit}}
