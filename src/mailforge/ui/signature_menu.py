@@ -14,8 +14,8 @@ SETTINGS_URL = "/settings/mailboxes"
 def render(settings: Any, *, mailbox: Callable[[], str], body: Callable[[], str],
            on_pick: Callable[[str], None]) -> Callable[[], None]:
     """A button that names the signature in use and offers the others. ``on_pick`` gets the
-    text with the picked one. Returns what draws the button for the text as it is now; call it
-    once the text field exists, and after every change made for the owner."""
+    text with the picked one. Returns what names the signature of the text as it is now on the
+    button; call it once the text field exists, and whenever the text changes."""
     with ui.button(icon="draw").props(
             'flat dense no-caps color=none aria-haspopup="true" data-testid=signature-menu').classes(
             "mf-sigpick") as button:
@@ -30,6 +30,9 @@ def render(settings: Any, *, mailbox: Callable[[], str], body: Callable[[], str]
             return
         found, now = S.choices(settings, mailbox()), S.chosen(settings, mailbox(), body())
         button.set_text("Signature" if not found else "No signature" if now == S.NONE else f"Signature: {now}")
+
+    def _fill() -> None:
+        found, now = S.choices(settings, mailbox()), S.chosen(settings, mailbox(), body())
         menu.clear()
         with menu:
             if found:
@@ -49,5 +52,5 @@ def render(settings: Any, *, mailbox: Callable[[], str], body: Callable[[], str]
             ui.menu_item("Change signatures" if found else "Write one",
                          on_click=lambda: ui.navigate.to(SETTINGS_URL)).props("data-testid=signature-settings")
 
-    menu.on("before-show", _paint)  # the text may have been changed by hand since
+    menu.on("before-show", _fill)
     return _paint

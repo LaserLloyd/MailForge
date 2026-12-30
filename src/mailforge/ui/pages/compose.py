@@ -923,7 +923,6 @@ def render(
                     if sig and not signed:
                         body_value += signatures.block(sig)
                     body_in.value = body_value
-                    show_signature()
                     state.update(subject=subject_value, body=body_value)
                     _preview.refresh()
                     ui.notify("Template inserted. Review and personalize it.", type="positive")
@@ -954,6 +953,7 @@ def render(
                     value=state["body"],
                     on_change=lambda e: (
                         _typed("body", e.value),
+                        show_signature(),
                         _preview.refresh(),
                     ),
                 ).props("outlined autogrow").classes("w-full mf-body")
@@ -1171,7 +1171,6 @@ def render(
             def _reset_form(stay: bool) -> None:
                 to_field.input.value = cc_field.input.value = bcc_field.input.value = ""
                 subj_in.value = body_in.value = ""
-                show_signature()
                 if author_lbl is not None:
                     author_lbl.set_visibility(False)
                 badge_box.clear()

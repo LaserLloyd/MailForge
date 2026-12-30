@@ -808,6 +808,7 @@ def render(
                         lambda e: (
                             state.update(body=e.args or ""),
                             _typed(),
+                            show_signature(),
                             _sync_buttons(),
                             _draft_preview.refresh(),
                         ),
