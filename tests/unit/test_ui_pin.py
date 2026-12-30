@@ -10,9 +10,9 @@ import pytest
 from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
+import _uiport
 from _uiport import PORT
 from mailforge import cli
-from mailforge.config import Settings
 from mailforge.db.store import open_store
 from mailforge.paths import private_file
 from mailforge.ui import app as ui_app
@@ -200,15 +200,7 @@ HOST = f"http://127.0.0.1:{PORT}"
 @pytest.fixture()
 def client(tmp_path):
     with open_store(tmp_path / "p.db") as store:
-        try:
-            ui_app.build_app(store, Settings(imap_accounts=[]), None, port=PORT)
-        except RuntimeError:
-            # Another test already started the shared NiceGUI app; its guard (same port)
-            # stays in place. Wire just what we own.
-            ui_app._STORAGE_SECRET = ui_app._load_or_create_storage_secret()
-            ui_app._STORE = store
-            ui_app._LAUNCHER_KEY = ui_app.launcher_key()
-            ui_app._register_signin()
+        _uiport.build(store)
         yield TestClient(ui_app.nicegui_app, base_url=HOST, follow_redirects=False), store
 
 

@@ -18,9 +18,9 @@ from types import SimpleNamespace
 import pytest
 from starlette.testclient import TestClient
 
+import _uiport
 from _uiport import PORT
 from mailforge import paths, runtime
-from mailforge.config import Settings
 from mailforge.db.store import open_store
 from mailforge.ui import app as ui_app
 from mailforge.ui import pin_auth
@@ -233,13 +233,7 @@ def test_pin_signin_works_after_the_move_and_no_copy_leaks(_home, tmp_path, capl
     _old_layout(_home)
     caplog.set_level(logging.DEBUG)
     with open_store(_home / "agent.db") as store:
-        try:
-            ui_app.build_app(store, Settings(imap_accounts=[]), None, port=PORT)
-        except RuntimeError:
-            ui_app._STORAGE_SECRET = ui_app._load_or_create_storage_secret()
-            ui_app._STORE = store
-            ui_app._LAUNCHER_KEY = ui_app.launcher_key()
-            ui_app._register_signin()
+        _uiport.build(store)
         c = TestClient(ui_app.nicegui_app, base_url=HOST, follow_redirects=False)
         assert c.post("/signin", data={"secret": "000000"}).status_code != 303
         ok = c.post("/signin", data={"secret": "482913"})

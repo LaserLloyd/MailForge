@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+import _uiport
 from _uiport import PORT
 from mailforge.db.store import open_store
 from mailforge.health import health_report
@@ -56,14 +57,13 @@ def test_no_listeners_is_not_ok(tmp_path, clean_registry):
 def test_route_serves_json_without_login_but_obeys_host_guard(tmp_path, clean_registry):
     from starlette.testclient import TestClient
 
-    from mailforge.config import Settings
     from mailforge.ui import app as ui_app
 
     clean_registry.register("a")
     clean_registry.update("a", state="idle")
     clean_registry.note_check("a")
     with open_store(tmp_path / "h.db") as store:
-        ui_app.build_app(store, Settings(imap_accounts=[]), None, port=PORT)
+        _uiport.build(store)
         client = TestClient(ui_app.nicegui_app, base_url=f"http://127.0.0.1:{PORT}")
         r = client.get("/healthz")  # no cookie, no token
         assert r.status_code == 200
