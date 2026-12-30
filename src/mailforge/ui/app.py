@@ -710,6 +710,20 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         with theme.shell("sent", "Sent mail", bridge, store, max_width=1020):
             outbox_page.render_detail(store, settings, kind, row_id)
 
+    @ui.page("/folders")
+    def _folders(account: str = "", folder: str = "", page: str = "", q: str = "",
+                 uid: str = "", token: str | None = None) -> None:
+        if not _gate(token):
+            _denied()
+            return
+        from .. import runtime as _runtime
+        from .pages import folders as folders_page
+
+        _runtime.ensure_listeners(settings)  # a mail moved to Inbox is collected by one
+        with theme.shell("folders", "Folders", bridge, store, max_width=1500):
+            folders_page.render(store, settings, account=account, folder=folder, q=q,
+                                page=max(0, _int_or_none(page) or 0), uid=_int_or_none(uid) or 0)
+
     @ui.page("/spam")
     def _spam(account: str = "", token: str | None = None) -> None:
         if not _gate(token):

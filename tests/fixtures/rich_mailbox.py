@@ -102,4 +102,20 @@ def rich_messages(me: str, now: datetime | None = None) -> list[tuple[str, bytes
         "Yes, it is free. I have booked it for you.", seen=True,
         extra_headers=[("In-Reply-To", "<sent-venue@scratch.test>"),
                        ("References", "<sent-venue@scratch.test>")])
+    # folders the listener does not watch: only the Folders page shows these
+    add(40, "Garden Club <club@garden.example>", "Seed swap minutes", "Minutes from the autumn seed swap.",
+        folder="Archive", seen=True)
+    add(70, "Sam <sam@friend.example>", "Old trip photos", "The photos from the coast, as promised.",
+        folder="Archive", seen=True, attachments=("coast.pdf",))
+    for i in range(55):
+        add(80 + i, "Library <desk@library.example>", f"Loan slip {55 - i}", "You borrowed one book.",
+            folder="Archive/Library", seen=i > 2)
+    add(12, "山田太郎 <taro@example.test>", "忘年会のご案内", "今年の忘年会は駅前で開きます。\n参加できるか教えてください。",
+        folder="仕事/忘年会")
+    add(13, "Studio <accounts@studio.example>", "Signed contract", "The signed contract is attached.",
+        folder="仕事", attachments=("contract.pdf",), html=(
+            '<p>The <b>signed contract</b> is attached.</p>'
+            '<p><a href="https://studio.example.test/contract">View it online</a></p>'))
+    add(3, "Prize Office <win@prizes.example>", "You won", "Claim at https://prizes.example.test/claim",
+        folder="Junk")
     return out
