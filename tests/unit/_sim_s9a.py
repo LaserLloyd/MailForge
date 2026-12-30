@@ -102,7 +102,7 @@ async def test_known_recipient_is_not_marked_first_time(tmp_path, monkeypatch):
         await user.open("/")
         user.find(kind=ui.button, content="Send…").click()
         await user.should_see("Back to editing")
-        assert not any(l == "first time" for l in
+        assert not any(line == "first time" for line in
                        [getattr(e, "text", "") for e in user.client.elements.values()])
     store.close()
 
@@ -401,7 +401,7 @@ async def test_saving_an_agent_draft_records_the_owners_edit(tmp_path):
         from nicegui import events
 
         area = next(e for e in user.find(kind=ui.textarea).elements
-                    if any(l.type == "update:modelValue" for l in e._event_listeners.values()))
+                    if any(ln.type == "update:modelValue" for ln in e._event_listeners.values()))
         for lst in list(area._event_listeners.values()):
             if lst.type == "update:modelValue":
                 events.handle_event(lst.handler, events.GenericEventArguments(
