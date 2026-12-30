@@ -7,7 +7,9 @@ screen that reports a mailbox problem goes through :func:`explain`.
 
 from __future__ import annotations
 
+import smtplib
 from dataclasses import dataclass
+from typing import Any
 
 #: Raised words the listener uses for a credential it could not get (see imap_listener._login).
 LOCKED = "the password store is locked or not ready"
@@ -58,3 +60,17 @@ def explain(error: str | None) -> Problem:
         return refused
     return Problem("other", "the mail server reported a problem",
                    "MailForge keeps trying by itself. The details are in the sync tooltip.")
+
+
+def server_words(error: Exception) -> str:
+    """The mail server's answer as a sentence, not as the library's data structure."""
+    def said(text: Any) -> str:
+        words = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+        return " ".join(words.split())
+
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        return "The mail server refused " + "; ".join(
+            f"{addr} ({code} {said(text)})" for addr, (code, text) in error.recipients.items())
+    if isinstance(error, smtplib.SMTPResponseException):
+        return f"The mail server refused it ({error.smtp_code} {said(error.smtp_error)})"
+    return str(error)

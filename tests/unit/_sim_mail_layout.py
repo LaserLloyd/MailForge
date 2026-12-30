@@ -36,7 +36,7 @@ async def test_one_row_of_views_and_everything_else_under_filter(tmp_path):
         await user.open("/")
         (tabs,) = _by_class(user, "mf-tabs")
         assert [next(c.text for c in b.descendants() if isinstance(c, ui.label)) for b in _buttons(tabs)] \
-            == ["Today", "New", "Later", "Done"]
+            == ["Today", "New", "Later", "Done", "Drafts", "Sent"]
         (panel,) = [e for e in user.client.elements.values() if e._props.get("data-filter") == "1"]
         marks = {(k, e._props[k]) for e in panel.descendants()
                  for k in ("data-needs", "data-tag", "data-view") if k in e._props}

@@ -33,6 +33,7 @@ import smtplib
 from typing import Any, Sequence
 
 from .draft_files import OutFile
+from .problems import server_words
 
 log = logging.getLogger(__name__)
 
@@ -54,20 +55,6 @@ def _fixed_words(error: Exception) -> str:
     if codes:
         return f"The mail server refused it (SMTP {', '.join(map(str, codes))})."
     return f"The send failed ({type(error).__name__})."
-
-
-def server_words(error: Exception) -> str:
-    """The mail server's answer as a sentence, not as the library's data structure."""
-    def said(text: Any) -> str:
-        words = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
-        return " ".join(words.split())
-
-    if isinstance(error, smtplib.SMTPRecipientsRefused):
-        return "The mail server refused " + "; ".join(
-            f"{addr} ({code} {said(text)})" for addr, (code, text) in error.recipients.items())
-    if isinstance(error, smtplib.SMTPResponseException):
-        return f"The mail server refused it ({error.smtp_code} {said(error.smtp_error)})"
-    return str(error)
 
 
 def _error_fields(words: str, fixed: str, bcc: str) -> dict[str, str]:

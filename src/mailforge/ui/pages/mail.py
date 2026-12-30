@@ -1557,10 +1557,10 @@ def render(
                        lambda o: _current_url(sort="" if o == "relevance" else "newest"))
             if not re.search(r"\w:\S", q):  # tag: and from: are words of the inbox search only
                 boxes = {"q": q, **({"account": account} if account else {})}
-                from .outbox import collect_rows
+                from . import outbox as sent_page
 
                 for where, path, found in (
-                        ("Sent", "/sent", len(collect_rows(store, account=account, q=q))),
+                        ("Sent", "/sent", len(sent_page.collect_rows(store, account=account, q=q))),
                         ("Drafts", "/drafts", store.open_draft_counts(account, q)["all"])):  # type: ignore[attr-defined]
                     if found:
                         ui.link(f"{found} in {where}", f"{path}?{urlencode(boxes)}").style("font-size: 12.5px")

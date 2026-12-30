@@ -668,7 +668,7 @@ async def run_send(
                 on_failed(e)
             except Exception:  # noqa: BLE001
                 log.exception("could not record the send failure")
-        from ..mail.outbox import server_words
+        from ..mail.problems import server_words
 
         return SendResult("failed", error=server_words(e), unknown=isinstance(e, SendUnknown))
     result = SendResult("sent", record_id=record_id)
