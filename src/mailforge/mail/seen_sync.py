@@ -35,7 +35,7 @@ PUSH_CHUNK = 200
 IMAP_ERRORS = (ImapToolsError, imaplib.IMAP4.error, OSError, RuntimeError)
 
 
-def _store_flag(mailbox, uids: list[int], seen: bool, flag: str = r"\Seen") -> None:
+def store_flag(mailbox, uids: list[int], seen: bool, flag: str = r"\Seen") -> None:
     uidset = ",".join(str(u) for u in uids)
     op = "+FLAGS.SILENT" if seen else "-FLAGS.SILENT"
     typ, dat = mailbox.client.uid("STORE", uidset, op, f"({flag})")
@@ -58,7 +58,7 @@ def push_pending(mailbox, store: Store, account_id: int, folder: str) -> tuple[i
         for i in range(0, len(group), PUSH_CHUNK):
             chunk = group[i : i + PUSH_CHUNK]
             try:
-                _store_flag(mailbox, [int(r["uid"]) for r in chunk], want)
+                store_flag(mailbox, [int(r["uid"]) for r in chunk], want)
             except IMAP_ERRORS as e:
                 err = f"{type(e).__name__}: {e}"
                 first_error = first_error or err
@@ -83,9 +83,14 @@ def adopt_seen(mailbox, store: Store, account_id: int, folder: str) -> int:
 def sync_stars(mailbox, store: Store, account_id: int, folder: str) -> None:
     """Push the stars changed here (``\\Flagged``), then take over those changed elsewhere."""
     for r in store.pending_star_rows(account_id, folder):
-        _store_flag(mailbox, [int(r["uid"])], bool(r["starred"]), r"\Flagged")
+        try:
+            store_flag(mailbox, [int(r["uid"])], bool(r["starred"]), r"\Flagged")
+        except IMAP_ERRORS as e:  # it stays pending; the others go on
+            log.warning("A star could not be set on %s: %s", folder, type(e).__name__)
+            continue
         store.record_star_pushed(int(r["id"]), int(r["starred"]))
-    store.adopt_stars(account_id, folder, (int(u) for u in mailbox.uids("FLAGGED")))
+    store.adopt_stars(account_id, folder, [int(u) for u in mailbox.uids("FLAGGED")],
+                      [int(u) for u in mailbox.uids()])
 
 
 def adopt_answered(mailbox, store: Store, account_id: int, folder: str) -> int:

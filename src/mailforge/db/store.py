@@ -1949,7 +1949,7 @@ class Store(
     def pending_star_rows(self, account_id: int, folder: str) -> list[sqlite3.Row]:
         return self.conn.execute(
             "SELECT id, uid, starred FROM messages WHERE account_id=? AND folder=? AND star_sync_pending=1 "
-            "AND uid IS NOT NULL AND server_deleted_at IS NULL", (int(account_id), folder)).fetchall()
+            "AND uid>0 AND server_deleted_at IS NULL", (int(account_id), folder)).fetchall()
 
     def record_star_pushed(self, message_id: int, value: int) -> None:
         """Changed again meanwhile: it stays pending."""
@@ -1957,14 +1957,16 @@ class Store(
                           (int(message_id), int(value)))
         self.conn.commit()
 
-    def adopt_stars(self, account_id: int, folder: str, uids: Iterable[int]) -> None:
-        """The stars set or taken off in another program; an unpushed change here wins."""
-        starred = json.dumps(sorted(set(uids)))
+    def adopt_stars(self, account_id: int, folder: str, uids: Iterable[int], there: Iterable[int]) -> None:
+        """The stars set or taken off in another program; an unpushed change here wins. ``there``
+        is all mail of the folder: one that left it on the server keeps the star it had."""
+        starred, present = json.dumps(sorted(set(uids))), json.dumps(sorted(set(there)))
         self.conn.execute(
             "UPDATE messages SET starred=(uid IN (SELECT value FROM json_each(?))) "
-            "WHERE account_id=? AND folder=? AND star_sync_pending=0 AND uid IS NOT NULL "
+            "WHERE account_id=? AND folder=? AND star_sync_pending=0 "
+            "AND uid IN (SELECT value FROM json_each(?)) "
             "AND starred<>(uid IN (SELECT value FROM json_each(?)))",
-            (starred, int(account_id), folder, starred))
+            (starred, int(account_id), folder, present, starred))
         self.conn.commit()
 
     def mark_message_seen(self, message_id: int) -> None:

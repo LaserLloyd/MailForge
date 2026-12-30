@@ -279,6 +279,9 @@ def _reader(store: Any, acct: Any, folder: str, mail: S.Mail, label: str, back: 
                 log.warning("folders: a draft could not be taken over (%s)", type(e).__name__)
                 ui.notify(f"Not opened: {e}", type="negative", multi_line=True)
                 return
+            if mail.in_reply_to and store.get_draft(draft_id)["about_message_id"] is None:
+                ui.notify("It answers a mail MailForge does not have, so it goes out as a new mail.",
+                          type="warning", timeout=8000)
             for name, why in refused:
                 ui.notify(f"{name}: {why}", type="warning", timeout=0, close_button=True)
             ui.navigate.to(f"/compose?draft_id={draft_id}")

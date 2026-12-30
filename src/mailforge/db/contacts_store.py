@@ -49,6 +49,7 @@ class ContactsStoreMixin:
                 self.conn.execute("UPDATE contacts SET email=?,name=?,note=?,updated_at=? WHERE id=?",
                                   (*values, int(contact_id)))
         except sqlite3.IntegrityError:
+            self.conn.rollback()
             raise ValueError(f"{address} is in your contacts already.") from None
         self.conn.commit()
 

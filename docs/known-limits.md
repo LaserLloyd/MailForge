@@ -17,6 +17,8 @@
   Sent folder under Folders.
 - **Files on a draft are not scanned** by the checks. Look at them before you send.
 - Files of a sent or discarded draft are kept 7 days, then removed.
+- **A star on mail that is already filed** in another folder stays in MailForge; the server's flag
+  is kept in step in the watched folder only.
 - **Previews** are for PDF, PNG, JPEG, GIF, WebP and plain text. Other files can be
   downloaded. A picture over 50 megapixels is not previewed, and a long PDF is drawn a
   few pages at a time, the ones in view.

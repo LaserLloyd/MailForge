@@ -136,7 +136,11 @@ def test_stars_go_both_ways_and_a_change_here_wins(box, monkeypatch):
         box.srv.folders["INBOX"][0].flags.discard(r"\Flagged")  # taken off, and the other set, elsewhere
         box.srv.folders["INBOX"][1].flags.add(r"\Flagged")
         seen_sync.sync_stars(mailbox, store, acc, "INBOX")
-    assert [r["starred"] for r in store.conn.execute("SELECT starred FROM messages ORDER BY id")] == [0, 1]
+        assert [r["starred"] for r in store.conn.execute("SELECT starred FROM messages ORDER BY id")] == [0, 1]
+        assert [r["id"] for r in store.list_received(starred_only=True)] == [2]
+        # archived in another program: the mail is ours still, and so is its star
+        box.srv.folders["INBOX"].pop()
+        seen_sync.sync_stars(mailbox, store, acc, "INBOX")
     assert [r["id"] for r in store.list_received(starred_only=True)] == [2]
 
 
@@ -145,6 +149,7 @@ def test_contacts_complete_first_and_with_their_name(box):
     assert box.store.suggest_recipients("mas") == [("sam@friend.example", "Sam Mason")]
     with pytest.raises(ValueError, match="already"):
         box.store.save_contact("SAM@friend.example")
+    assert not box.store.conn.in_transaction  # a refusal must not keep the database locked
     with pytest.raises(ValueError, match="not an email"):
         box.store.save_contact("sam")
     assert box.store.delete_contact(1)["name"] == "Sam Mason" and box.store.list_contacts() == []

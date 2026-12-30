@@ -158,6 +158,10 @@ class SafeMessage:
         return self._recipients("cc")
 
     @cached_property
+    def bcc(self) -> tuple[str, ...]:
+        return self._recipients("bcc")
+
+    @cached_property
     def reply_to(self) -> tuple[str, ...]:
         """Where the mail asks for answers, when that is not simply its sender."""
         found = [clean(a.email)[:MAX_NAME_CHARS] for a in self._addresses("reply-to")[:10]]

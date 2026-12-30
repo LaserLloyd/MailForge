@@ -28,6 +28,7 @@ from imap_tools.utils import encode_folder
 
 from .imap_listener import FETCH_BULK, _login, folder_uidvalidity, open_mailbox
 from .safe_parse import SafeMessage, clean_message_id
+from .seen_sync import store_flag
 from .server_delete import IMAP_ERRORS, _capabilities, _check, _norm_msgid, find_trash_folder
 
 log = logging.getLogger(__name__)
@@ -346,6 +347,11 @@ def process_moves(store: Any, settings: Any, *, now_iso: str | None = None,
                             stats["done"] += 1
                             continue
                         if mv["message_id"] is not None:
+                            # A star of the last minutes goes along: later the mail is out of the watched folder.
+                            star = store.get_message(int(mv["message_id"]))
+                            if star is not None and star["star_sync_pending"]:
+                                store_flag(mailbox, [int(mv["from_uid"])], bool(star["starred"]), r"\Flagged")
+                                store.record_star_pushed(int(star["id"]), int(star["starred"]))
                             store.conn.execute(
                                 "UPDATE messages SET move_target=? WHERE id=?",
                                 (dest, int(mv["message_id"])),

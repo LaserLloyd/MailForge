@@ -21,10 +21,10 @@ from typing import Any, Iterator
 from imap_tools import AND, MailBox
 
 from .folders import move_uid, verify_uid
+from .draft_files import clean_name
 from .imap_listener import (
     _login,
     _received_at,
-    _safe_attachment_name,
     folder_uidvalidity,
     open_mailbox,
 )
@@ -275,7 +275,7 @@ def read_mail(account: Any, folder: str, uid: int) -> Mail | None:
             files = []
             for index, att in enumerate(msg.attachments):
                 try:
-                    name = _safe_attachment_name(clean(att.filename) or f"part-{index + 1}")
+                    name = clean_name(clean(att.filename) or f"part-{index + 1}")
                     files.append(Attachment(name, clean(att.content_type), att.payload or b""))
                 except Exception:  # noqa: BLE001 - one unreadable part
                     continue
