@@ -897,7 +897,7 @@ def build_app(
     if not any(m.cls is _FrameSrc for m in nicegui_app.user_middleware):
         nicegui_app.add_middleware(_FrameSrc)
     _install_theme_files()
-    _register_health(store)
+    _register_health()
     pwa.register_routes(nicegui_app)
     file_viewer.register_routes(nicegui_app)
     _register_signin()
@@ -1029,7 +1029,7 @@ def sign_out_current_browser() -> None:
     )
 
 
-def _register_health(store: object) -> None:
+def _register_health() -> None:
     """``GET /healthz``: JSON status for monitors. Deliberately outside
     ``_gate`` (no session) but still behind the Host/Origin guard, so only
     127.0.0.1:<ui_port> reaches it; it exposes no credentials or content."""
@@ -1038,7 +1038,7 @@ def _register_health(store: object) -> None:
     from ..health import health_report
 
     def _healthz() -> JSONResponse:
-        body, code = health_report(store)
+        body, code = health_report(_STORE)  # of the app as it was built last, like the sign-in
         return JSONResponse(body, status_code=code, headers={"Cache-Control": "no-store"})
 
     # NiceGUI's app is a FastAPI instance; skip a duplicate on re-entry (tests).
