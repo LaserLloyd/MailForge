@@ -5,3 +5,6 @@ Dockerfile text eol=lf
 .dockerignore text eol=lf
 deploy/** text eol=lf
 .github/workflows/containers.yml text eol=lf
+
+# Copied as it was published and checked by checksum: no line end may change.
+src/mailforge/ui/static/viewer/pdfjs/** -text

@@ -457,6 +457,7 @@ def cmd_start(args) -> int:
     # of the caller's own.
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("NICEGUI_", "PYTEST_", "MAILFORGE_"))}
+    env["PYTHONIOENCODING"] = "utf-8"  # the log is read as UTF-8, on Windows too
     with open(home / "instance.log", "ab") as log:
         proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=env,
                                 stdin=subprocess.DEVNULL, start_new_session=True)

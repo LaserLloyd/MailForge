@@ -1673,7 +1673,7 @@ class Store(
         cutoff = (datetime.now(timezone.utc) - timedelta(
             seconds=self.INTERRUPTED_SEND_S if older_than_s is None else older_than_s)).isoformat()
         ids = [int(r["id"]) for r in self.conn.execute(
-            "SELECT id FROM drafts WHERE updated_at<? AND (state='APPROVED' OR (state='DRAFT' AND EXISTS "
+            "SELECT id FROM drafts WHERE updated_at<=? AND (state='APPROVED' OR (state='DRAFT' AND EXISTS "
             "(SELECT 1 FROM sent_messages s WHERE s.draft_id=drafts.id AND s.outcome='SENT'))) ORDER BY id",
             (cutoff,))]
         released = []
