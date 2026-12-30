@@ -8,15 +8,20 @@ is shown twice on a row (one chip per tag; the mailbox once, styled apart).
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 from typing import Any, Callable
+from urllib.parse import urlencode
 
 from nicegui import ui
 
 from ..triage import actions as A
 from ..triage import needs as N
+from ..triage import today
 from ..triage.tags import MAIN_TAGS, MONEY_TAGS, TAGS
+
+log = logging.getLogger(__name__)
 
 #: Views shown as tabs, in order. Saved and Spam are places of their own in the menu;
 #: Trash and the spam list are under Filter, so no place is shown twice.
@@ -265,8 +270,81 @@ def tab_row(name: str, options: list[tuple[str, str]], current: str, url: Callab
             _tab(label, (counts or {}).get(key), current == key, url(key), "")
 
 
+def draft_count(store: Any, account: str) -> int | None:
+    """None when they cannot be read: the tab then stands without a number."""
+    try:
+        return int(store.open_draft_counts(account)["all"])
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not count drafts: %s", type(e).__name__)
+        return None
+
+
+def _box_tabs(current: str, account: str, drafts: int | None) -> None:
+    """Drafts and Sent, beside the views of the inbox and one press away from them."""
+    where = "?" + urlencode({"account": account}) if account else ""
+    ui.element("div").classes("mf-tabs__break")  # a phone has room for them on a second line
+    _tab("Drafts", drafts, current == "drafts", "/drafts" + where,
+         "Mail you or an agent started and has not been sent")
+    _tab("Sent", None, current == "sent", "/sent" + where, "What went out, also from other programs")
+
+
+def box_bar(store: Any, settings: object, *, current: str, account: str, q: str, search: str,
+            go: Callable[..., None]) -> str:
+    """The inbox's top bar for Drafts and Sent: New mail, the same tabs, the search of this
+    page and the mailbox. ``go(q=..)``, ``go(account=..)`` load the page again; returns the
+    mailbox really chosen ("" is all of them)."""
+    from .pages.mail import account_select_options
+
+    names = [a.name for a in getattr(settings, "imap_accounts", []) or []]
+    options, account = account_select_options(
+        names, account, [str(r["name"]) for r in store.list_accounts(kind="imap")])
+    where = {"account": account} if account else {}
+    counts = store.state_counts(account or None)
+    due = today.collect(store, account or None)
+    counts["now"] = len(due.needs) + len(due.waiting)
+    with ui.element("div").classes("w-full mf-topbar"):
+        ui.button("New mail", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
+            'unelevated no-caps color=primary aria-label="New mail"').classes("mf-compose")
+        with ui.element("div").classes("mf-topbar__views"):
+            with ui.row().classes("items-center mf-tabs").props('role="group" aria-label="Views"'):
+                for key, label, hint in STATE_TABS:
+                    _tab(label, counts.get(key), False, "/mail?" + urlencode({"filter": key, **where}), hint)
+                _box_tabs(current, account, draft_count(store, account))
+        field = ui.input(placeholder=search, value=q).props("dense outlined clearable").classes("mf-search")
+        field._props["aria-label"] = search
+        field.on("keydown.enter", lambda: go(q=str(field.value or "").strip()))
+        field.on("clear", lambda: go(q=""))
+        with field.add_slot("prepend"):
+            ui.button(icon="search", on_click=lambda: go(q=str(field.value or "").strip())).props(
+                'flat round dense size=sm color=none aria-label="Search"').tooltip("Search (Enter)")
+        if len(options) > 2 or account:
+            ui.select(options, value=account, on_change=lambda e: go(account=str(e.value or ""))).props(
+                'dense outlined aria-label="Mailbox"').classes("mf-boxpick")
+    return account
+
+
+def search_line(found: int, where: str, *, clear: str, everywhere: str, account: str) -> None:
+    """What a search in Drafts or Sent found, the way out of it, and the same words in all mail."""
+    with ui.row().classes("w-full items-center").style("gap: 8px"):
+        ui.label(f"{found} result{'s' if found != 1 else ''} {where}").style(
+            "font-size: 12.5px; color: var(--text-secondary)")
+        ui.link("Search received mail", "/mail?" + urlencode(
+            {"q": everywhere, **({"account": account} if account else {})})).style("font-size: 12.5px")
+        ui.space()
+        ui.button("Clear search", icon="close", on_click=lambda: ui.navigate.to(clear)).props("flat no-caps dense")
+
+
+def load_failed(what: str, error: Exception, again: Callable[[], None]) -> None:
+    with ui.column().classes("w-full items-start").style("gap: 8px").props("data-testid=load-failed"):
+        ui.label(f"{what} could not be loaded: {error}. Nothing was changed.").style(
+            "color: var(--danger-text); overflow-wrap: anywhere")
+        ui.button("Try again", on_click=again).props("outline no-caps color=primary")
+
+
 def view_tabs(
     *,
+    account: str = "",
+    drafts: int | None = None,
     current: str,
     current_tag: str,
     state_counts: dict[str, int],
@@ -291,6 +369,7 @@ def view_tabs(
             for key, label, hint in STATE_TABS:
                 _tab(label, state_counts.get(key), current == key and not current_tag,
                      url(filter=key, tag="", needs="", ready=""), hint)
+            _box_tabs("", account, drafts)
             if found:
                 _tab("Found in Trash", found, current == "found", url(filter="found", tag=""),
                      "Receipts and payments found in your provider's Trash: review them")

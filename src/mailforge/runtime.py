@@ -438,6 +438,26 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     return
                 await asyncio.sleep(1)
 
+    async def _sent_reader() -> None:
+        """Mail sent from other programs, read from each mailbox's Sent folder."""
+        from .mail.sent_sync import SYNC_EVERY_S, look_now, sync_all
+
+        while not stop_event.is_set():
+            look_now.clear()
+            if listeners:
+                try:
+                    new = await asyncio.to_thread(sync_all, store, settings)
+                    if new:
+                        log.info("Sent folders: %d new mail(s)", new)
+                except Exception:  # noqa: BLE001 - tried again at the next round
+                    log.exception("Reading the Sent folders failed")
+            for _ in range(SYNC_EVERY_S):
+                if stop_event.is_set():
+                    return
+                if look_now.is_set():
+                    break
+                await asyncio.sleep(1)
+
     async def _tagger() -> None:
         """Model tags for mail the rules left uncertain (idle unless enabled)."""
         from .triage.model_tagger import run_forever as tag_forever
@@ -472,6 +492,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
         nicegui_app.on_startup(lambda: asyncio.create_task(_private_scan()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_translator()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_mover()))
+        nicegui_app.on_startup(lambda: asyncio.create_task(_sent_reader()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_tagger()))
         nicegui_app.on_startup(lambda: asyncio.create_task(_needs()))
 
@@ -506,6 +527,7 @@ def run_serve(start_ui: bool = True, ui_port: int | None = None) -> None:
                     _private_scan,
                     _translator,
                     _mover,
+                    _sent_reader,
                     _tagger,
                     _needs,
                 )))

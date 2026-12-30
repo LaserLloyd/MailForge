@@ -368,10 +368,11 @@ class DraftWorkStoreMixin:
         out["about_message_id"] = out["about_message_id"] or out["message_id"]
         return out
 
-    def list_open_drafts(self, view: str = "all") -> list[dict[str, Any]]:
+    def list_open_drafts(self, view: str = "all", account: str = "", q: str = "") -> list[dict[str, Any]]:
         """Every open draft for the Drafts page, newest change first. ``view``: ``all``,
         ``yours`` or ``prepared`` (by an agent or MailForge's AI). A reply nobody typed in
-        is left out; only the newest draft of a mail counts, the one its reader opens."""
+        is left out; only the newest draft of a mail counts, the one its reader opens.
+        ``account`` is a mailbox name; ``q`` finds its words in the addresses, subject and text."""
         if view not in ("all", "yours", "prepared"):
             raise ValueError("view must be all, yours or prepared")
         rows = self.conn.execute(
@@ -380,7 +381,8 @@ class DraftWorkStoreMixin:
             "a.name AS m_mailbox, a.username AS m_username, "
             "w.draft_id AS w_id, w.from_addr AS w_from, w.recipient AS w_recipient, w.cc AS w_cc, "
             "w.bcc AS w_bcc, w.subject AS w_subject, w.body AS w_body, w.saved_at AS w_saved, "
-            "(SELECT COUNT(*) FROM draft_attachments f WHERE f.draft_id=d.id) AS files "
+            "(SELECT COUNT(*) FROM draft_attachments f WHERE f.draft_id=d.id) AS files, "
+            "(SELECT outcome FROM sent_messages s WHERE s.draft_id=d.id ORDER BY s.id DESC LIMIT 1) AS tried "
             "FROM drafts d "
             "LEFT JOIN messages m ON m.id=COALESCE(d.message_id, d.about_message_id) "
             "LEFT JOIN accounts a ON a.id=m.account_id "
@@ -437,15 +439,21 @@ class DraftWorkStoreMixin:
                 "state": r["state"],
                 "unsaved": copied,
                 "source_state": source,
+                "tried": str(r["tried"] or ""),  # FAILED or UNKNOWN: a send that did not end well
                 "url": (f"/compose?draft_id={did}" if r["message_id"] is None
                         else f"/mail/{int(r['message_id'])}?draft=open"),
             })
+        words = str(q or "").lower().split()
+        if account or words:
+            out = [d for d in out if (not account or d["mailbox"] == account) and all(
+                w in " ".join((d["recipient"], d["cc"], d["bcc"], d["subject"], d["body"])).lower()
+                for w in words)]
         out.sort(key=lambda d: (d["changed_at"], d["id"]), reverse=True)
         return out
 
-    def open_draft_counts(self) -> dict[str, int]:
-        rows = self.list_open_drafts()
-        prepared = len(self.list_open_drafts("prepared"))
+    def open_draft_counts(self, account: str = "", q: str = "") -> dict[str, int]:
+        rows = self.list_open_drafts("all", account, q)
+        prepared = len(self.list_open_drafts("prepared", account, q))
         return {"all": len(rows), "yours": len(rows) - prepared, "prepared": prepared}
 
     def suggest_recipients(

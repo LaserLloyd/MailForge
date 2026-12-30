@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from nicegui import ui
 
@@ -36,10 +37,16 @@ _SOURCE = {
     "trashed": "is in Trash",
     "held": "is held",
 }
+#: How the last Send of a draft ended, when it did not go out for certain.
+_TRIED = {
+    "FAILED": "The last send failed. Open it to try again.",
+    "UNKNOWN": "A send was cut off and may have gone out. Look in Sent first.",
+}
 
 
-def _url(view: str) -> str:
-    return "/drafts" + (f"?view={view}" if view != "all" else "")
+def _url(view: str, account: str = "", q: str = "") -> str:
+    query = {k: v for k, v in {"view": view if view != "all" else "", "account": account, "q": q}.items() if v}
+    return "/drafts" + ("?" + urlencode(query) if query else "")
 
 
 def first_line(body: str) -> str:
@@ -68,16 +75,20 @@ def _plural(n: int) -> str:
     return f"{n} draft{'s' if n != 1 else ''}"
 
 
-def render(store: Any, settings: object, *, view: str = "all") -> None:
+def render(store: Any, settings: object, *, view: str = "all", account: str = "", q: str = "") -> None:
     view = view if view in dict(VIEWS) else "all"
+    q = str(q or "").strip()
+
+    def _go(**changes: str) -> None:
+        ui.navigate.to(_url(view, **{"account": account, "q": q, **changes}))
+
+    account = TV.box_bar(store, settings, current="drafts", account=account, q=q,
+                         search="Search drafts", go=_go)
     mailboxes = len(getattr(settings, "imap_accounts", []) or [])
     selected: set[int] = set()
     shown: list[dict[str, Any]] = []
 
-    with ui.element("div").classes("mf-bar"):
-        tabs = ui.element("div")
-        ui.button("New mail", icon="edit", on_click=lambda: ui.navigate.to("/compose")).props(
-            "outline no-caps color=primary data-testid=drafts-new")
+    tabs = ui.element("div").classes("mf-bar")
     theme.note("Drafts stay on this computer. Nothing here can send.")
 
     def _delete(ids: list[int]) -> None:
@@ -111,20 +122,20 @@ def render(store: Any, settings: object, *, view: str = "all") -> None:
         shown.clear()
         tabs.clear()
         try:
-            counts = store.open_draft_counts()
-            shown.extend(store.list_open_drafts(view))
-            prepared = {d["id"] for d in store.list_open_drafts("prepared")}
+            counts = store.open_draft_counts(account, q)
+            shown.extend(store.list_open_drafts(view, account, q))
+            prepared = {d["id"] for d in store.list_open_drafts("prepared", account, q)}
         except Exception as e:  # noqa: BLE001 - never show an empty list for a failed read
             log.warning("could not list drafts: %s", type(e).__name__)
-            with ui.column().classes("w-full items-start").style("gap: 8px").props(
-                    "data-testid=drafts-failed"):
-                ui.label(f"Your drafts could not be loaded: {e}. Nothing was changed.").style(
-                    "color: var(--danger-text); overflow-wrap: anywhere")
-                ui.button("Try again", on_click=lambda: _list.refresh()).props(
-                    "outline no-caps color=primary")
+            TV.load_failed("Your drafts", e, _list.refresh)
             return
         with tabs:
-            TV.tab_row("Views", VIEWS, view, _url, counts)
+            TV.tab_row("Which drafts", VIEWS, view, lambda key: _url(key, account, q), counts)
+        if q:
+            TV.search_line(len(shown), "in Drafts", clear=_url(view, account), everywhere=q, account=account)
+        if not shown and q:
+            theme.empty("search_off", "No draft matches", "Try fewer words, or part of an address.")
+            return
         if not shown:
             box = theme.empty("edit_note", "No drafts here", _EMPTY[view])
             with box:
@@ -193,6 +204,10 @@ def render(store: Any, settings: object, *, view: str = "all") -> None:
                     if mailboxes > 1 and draft["mailbox"]:
                         ui.label(draft["mailbox"]).style(small)
                     ui.label(_when(draft["changed_at"])).style(small)
+                if draft["tried"] in _TRIED:
+                    ui.label(_TRIED[draft["tried"]]).style(
+                        "font-size: 12.5px; font-weight: 600; color: var(--danger-text)").props(
+                        "data-testid=draft-tried")
                 if draft["source_state"]:
                     whose = "The mail it passes on" if draft["kind"] == "forward" else "The mail it answers"
                     ui.label(f"{whose} {_SOURCE[draft['source_state']]}.").style(

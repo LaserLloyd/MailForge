@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from collections.abc import Callable
 from typing import Any
@@ -16,7 +17,7 @@ from ...security.inbound_screening import ai_may_read
 from ...triage.tags import tag_key
 from .. import links as links_ui
 from .. import markdown as markdown_ui
-from .. import file_viewer, freshness, presend, theme
+from .. import conversation, file_viewer, freshness, presend, theme
 from ..confirm import ask_first
 from ...db.triage_store import DRAFT_READY_STATES, MoveInProgress
 from . import assistant
@@ -1062,6 +1063,8 @@ def _message_reader(
         preview=not (quarantined or screening_withheld),
     )
 
+    conversation_box = ui.element("div").classes("contents")
+
     editable_draft = (
         working is not None
         and str(_value(working, "state", "") or "").upper() in detail_page.EDITABLE
@@ -1122,6 +1125,9 @@ def _message_reader(
             ui.notify(f"The mail stays open. {saver.why_not()}", type="warning")
             return
         ui.navigate.to(url)
+
+    with conversation_box:
+        conversation.render(store, message=int(message_id), go=_leave_to)
 
     def _reply() -> None:
         if editable_draft:
@@ -1345,7 +1351,7 @@ def render(
             needs_counts = store.needs_counts(needs_state, account or None)  # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001
             needs_counts = {}
-        return {"state": state_counts, "tags": tag_totals, "found": found_count,
+        return {"drafts": TV.draft_count(store, account), "state": state_counts, "tags": tag_totals, "found": found_count,
                 "legacy": legacy_tags, "needs": needs_counts}
 
     # ---- what agents changed (only shown when there is something)
@@ -1395,6 +1401,8 @@ def render(
     def _tabs_bar() -> None:
         c = _counts()
         TV.view_tabs(
+            account=account,
+            drafts=c["drafts"],
             needs_counts=c["needs"],
             current_needs=needs,
             current_ready=bool(ready),
@@ -1547,6 +1555,15 @@ def render(
             ).style("font-size: 12.5px; color: var(--text-secondary)")
             TV.tab_row("Order", [("relevance", "Best match"), ("newest", "Newest first")], order,
                        lambda o: _current_url(sort="" if o == "relevance" else "newest"))
+            if not re.search(r"\w:\S", q):  # tag: and from: are words of the inbox search only
+                boxes = {"q": q, **({"account": account} if account else {})}
+                from .outbox import collect_rows
+
+                for where, path, found in (
+                        ("Sent", "/sent", len(collect_rows(store, account=account, q=q))),
+                        ("Drafts", "/drafts", store.open_draft_counts(account, q)["all"])):  # type: ignore[attr-defined]
+                    if found:
+                        ui.link(f"{found} in {where}", f"{path}?{urlencode(boxes)}").style("font-size: 12.5px")
             ui.space()
             ui.button("Clear search", icon="close", on_click=lambda: _go(q="")).props(
                 "flat no-caps dense")

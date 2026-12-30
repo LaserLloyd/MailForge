@@ -685,27 +685,29 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
             )
 
     @ui.page("/drafts")
-    def _drafts(view: str = "all", token: str | None = None) -> None:
+    def _drafts(view: str = "all", account: str = "", q: str = "", token: str | None = None) -> None:
         if not _gate(token):
             _denied()
             return
         with theme.shell("drafts", "Drafts", bridge, store, max_width=1180):
-            drafts_page.render(store, settings, view=view)
+            drafts_page.render(store, settings, view=view, account=account, q=q)
 
     @ui.page("/sent")
-    def _outbox(view: str = "all", page: str = "", token: str | None = None) -> None:
+    def _outbox(view: str = "all", page: str = "", account: str = "", q: str = "",
+                token: str | None = None) -> None:
         if not _gate(token):
             _denied()
             return
         with theme.shell("sent", "Sent", bridge, store, max_width=1180):
-            outbox_page.render(store, settings, view=view, page=max(0, _int_or_none(page) or 0))
+            outbox_page.render(store, settings, view=view, page=max(0, _int_or_none(page) or 0),
+                               account=account, q=q)
 
     @ui.page("/sent/{kind}/{row_id}")
     def _outbox_detail(kind: str, row_id: int, token: str | None = None) -> None:
         if not _gate(token):
             _denied()
             return
-        with theme.shell("sent", "Sent entry", bridge, store, max_width=1020):
+        with theme.shell("sent", "Sent mail", bridge, store, max_width=1020):
             outbox_page.render_detail(store, settings, kind, row_id)
 
     @ui.page("/spam")

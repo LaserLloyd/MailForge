@@ -171,9 +171,13 @@ def compute_thread_id(
 # --------------------------------------------------------------------------- #
 def _find_sent_folder(mailbox: MailBox) -> str | None:
     try:
-        existing = {f.name for f in mailbox.folder.list()}
+        folders = list(mailbox.folder.list())
     except ImapToolsError:
         return None
+    for f in folders:  # what the server says comes first: the name can be in any language
+        if "\\sent" in {str(x).lower() for x in (f.flags or ())}:
+            return f.name
+    existing = {f.name for f in folders}
     for cand in SENT_FOLDER_CANDIDATES:
         if cand in existing:
             return cand

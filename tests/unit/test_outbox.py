@@ -337,7 +337,7 @@ def test_outbox_page_renders_both_populations(tmp_path):
             outbox_page.render(store, _settings())
         text = _rendered_text(container)
         assert "Not sent, awaiting approval" in text
-        assert "Sent 20" in text
+        assert "To: customer@example.test" in text and "Older reply" in text
         assert "Failed: " in text
 
 

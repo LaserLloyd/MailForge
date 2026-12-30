@@ -175,6 +175,21 @@ def fixture_messages(now: datetime | None = None) -> list[tuple[str, bytes]]:
         ("Sent", raw_mail(
             subject="Re: Project plan", sender=me, to="sam@friend.example",
             body="Sounds good, see you then.", msgid="<sent-1@scratch.test>", date=d(5))),
+        # An exchange: Sam asks, the owner answers with a file from another program, Sam comes back.
+        ("INBOX", raw_mail(
+            subject="Garden wall", sender="Sam <sam@friend.example>", to=me,
+            body="Hi! Do you have the measurements for the wall?", msgid="<wall-1@scratch.test>",
+            date=d(4))),
+        ("Sent", raw_mail(
+            subject="Re: Garden wall", sender=me, to="sam@friend.example",
+            body="Here they are. 見積もりも付けました。\n\nOn Monday, Sam wrote:\n> Hi! Do you have the measurements for the wall?",
+            attachments=("wall.pdf",), msgid="<wall-2@scratch.test>", date=d(3),
+            extra_headers=[("In-Reply-To", "<wall-1@scratch.test>"), ("References", "<wall-1@scratch.test>")])),
+        ("INBOX", raw_mail(
+            subject="Re: Garden wall", sender="Sam <sam@friend.example>", to=me,
+            body="Perfect, thank you! When can you start?", msgid="<wall-3@scratch.test>", date=d(2),
+            extra_headers=[("In-Reply-To", "<wall-2@scratch.test>"),
+                           ("References", "<wall-1@scratch.test> <wall-2@scratch.test>")])),
     ]
     return out
 

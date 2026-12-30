@@ -480,6 +480,7 @@ a { color: var(--text-link); }
 .mf-boxpick { flex: 0 1 200px; min-width: 150px; }
 .mf-viewbar { gap: 4px; flex-wrap: nowrap; min-width: 0; }
 .mf-tabs { gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.mf-tabs__break { display: none; }
 .mf-tabs::-webkit-scrollbar { display: none; }
 .mf-tab.q-btn { border: 1px solid transparent; border-radius: var(--radius-md); background: transparent;
   color: var(--text-secondary); font-weight: 600; min-height: 38px; padding: 0 12px; flex-shrink: 0; }
@@ -553,6 +554,9 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
 .mf-act.q-btn .on-left { margin-right: 6px; }
 .mf-day { font-size: 13px; font-weight: 650; color: var(--text-tertiary); padding: 12px 10px 4px; }
 .mf-day--needs { color: var(--text-primary); }
+.mf-talk + .mf-talk { border-top: 1px solid var(--border); }
+.mf-talk > .q-expansion-item__container > .q-item { min-height: 48px; padding: 6px 4px; }
+.mf-talk--here { background: var(--accent-subtle); border-radius: var(--radius-md); }
 .mf-legend { font-size: 12px; color: var(--text-tertiary); }
 .mf-empty { color: var(--text-secondary); text-align: center; }
 .mf-empty--page { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -734,6 +738,9 @@ a.mf-chip--draft:hover { border-color: var(--accent); }
   .mf-tab.q-btn { padding: 0 10px; }
   .mf-tab .mf-count { margin-left: 5px; }
   .mf-tabs .mf-tab.q-btn { padding: 0 9px; }
+  .mf-tabs { flex-wrap: wrap; overflow: visible; }  /* Drafts and Sent on a second line, never out of sight */
+  .mf-tabs__break { display: block; flex: 0 0 100%; }
+  .mf-viewbar { align-items: flex-start; }
   .mf-filter.q-btn { width: 44px; padding: 0; margin-left: 2px; }
   .mf-filter .q-btn__content { font-size: 0; }
   .mf-filter .q-icon { margin: 0; font-size: 21px; }
@@ -1218,6 +1225,8 @@ def _sync_widget(store: object | None = None) -> None:
         )
 
     async def _refresh() -> None:
+        from ..mail.sent_sync import look_now
+
         before = registry.seqs()
         if not before:
             ui.notify("No mailbox listener is running — nothing to refresh.", type="warning")
@@ -1227,6 +1236,7 @@ def _sync_widget(store: object | None = None) -> None:
         _paint()
         try:
             registry.request_refresh()
+            look_now.set()
             done = await asyncio.to_thread(registry.wait_for_check, before, 25.0)
         finally:
             try:

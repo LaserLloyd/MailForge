@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable
 from .agents_store import AgentsStoreMixin
 from .draft_files_store import DraftFilesStoreMixin
 from .draft_work_store import DraftWorkStoreMixin
+from .sent_copies_store import SentCopiesStoreMixin
 from .learning_store import LearningStoreMixin
 from .triage_store import TriageStoreMixin
 from ..security.inbound_screening import (
@@ -163,7 +164,8 @@ _HUMAN_SPAM_SQL = (
 
 
 class Store(
-    TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesStoreMixin, DraftWorkStoreMixin
+    TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesStoreMixin, DraftWorkStoreMixin,
+    SentCopiesStoreMixin,
 ):
     def __init__(self, db_path: str | Path):
         self.db_path = Path(os.path.expanduser(os.path.expandvars(str(db_path)))).resolve()
@@ -227,6 +229,7 @@ class Store(
         self._init_learning_schema()
         self._init_draft_files_schema()
         self._init_draft_work_schema()
+        self._init_sent_copies_schema()
         if self.vec_enabled:
             self.conn.execute(
                 f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_embeddings "

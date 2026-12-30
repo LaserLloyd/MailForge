@@ -196,8 +196,10 @@ def _append_copy(
         return
     try:
         from .sent_append import append_to_sent
+        from .sent_sync import look_now
 
         status, folder, note = append_to_sent(account, raw)
+        look_now.set()  # the files of this mail are opened from that copy
     except Exception as e:  # noqa: BLE001
         status, folder, note = "FAILED", "", str(e)[:200]
     _note(store, record_id, status, folder, note)
