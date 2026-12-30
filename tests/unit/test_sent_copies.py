@@ -119,6 +119,45 @@ def test_a_reply_goes_on_in_the_full_editor_as_the_same_draft(box):
     assert row["body"] == "hello" and len(store.list_draft_attachments(did)) == 1
 
 
+def test_stars_go_both_ways_and_a_change_here_wins(box, monkeypatch):
+    import imap_tools
+
+    from mailforge.mail import seen_sync
+
+    store = box.store
+    for n in (1, 2):
+        box.srv.add_message("INBOX", _mail(n))
+        _received(store, n, thread=f"<r{n}@x>")
+    acc = store.account_id("work")
+    with imap_tools.MailBoxUnencrypted("127.0.0.1", box.srv.port).login(ME, "pw") as mailbox:
+        store.set_starred(1, True)
+        seen_sync.sync_stars(mailbox, store, acc, "INBOX")
+        assert r"\Flagged" in box.srv.folders["INBOX"][0].flags
+        box.srv.folders["INBOX"][0].flags.discard(r"\Flagged")  # taken off, and the other set, elsewhere
+        box.srv.folders["INBOX"][1].flags.add(r"\Flagged")
+        seen_sync.sync_stars(mailbox, store, acc, "INBOX")
+    assert [r["starred"] for r in store.conn.execute("SELECT starred FROM messages ORDER BY id")] == [0, 1]
+    assert [r["id"] for r in store.list_received(starred_only=True)] == [2]
+
+
+def test_contacts_complete_first_and_with_their_name(box):
+    box.store.save_contact("Sam <sam@friend.example>", "Sam Mason")
+    assert box.store.suggest_recipients("mas") == [("sam@friend.example", "Sam Mason")]
+    with pytest.raises(ValueError, match="already"):
+        box.store.save_contact("SAM@friend.example")
+    with pytest.raises(ValueError, match="not an email"):
+        box.store.save_contact("sam")
+    assert box.store.delete_contact(1)["name"] == "Sam Mason" and box.store.list_contacts() == []
+
+
+def test_a_printed_mail_has_its_head_and_no_script():
+    from mailforge.ui.print_mail import document
+
+    doc = document("A <b>", [("From", "x@y"), ("Cc", "")], html="<p>hi<script>alert(1)</script></p>")
+    assert "A &lt;b&gt;" in doc and "x@y" in doc and "Cc" not in doc and "<script" not in doc
+    assert "a &lt; b" in document("s", [], text="a < b")
+
+
 def test_no_machine_path_reads_the_mirror():
     from pathlib import Path
 
@@ -126,6 +165,6 @@ def test_no_machine_path_reads_the_mirror():
 
     root = Path(mailforge.__file__).parent
     readers = {str(p.relative_to(root)) for p in root.rglob("*.py")
-               if any(w in p.read_text(encoding="utf-8") for w in ("sent_copies", "sent_copy", ".conversation("))}
+               if any(w in p.read_text(encoding="utf-8") for w in ("sent_copies", "sent_copy", ".conversation(", "_contact"))}
     assert not {r for r in readers if r.split("/")[0] in {"api", "agents", "agent", "bridge_ops", "llm", "rag", "ai"}}
     assert "bridge_cli.py" not in readers

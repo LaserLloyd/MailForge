@@ -478,7 +478,7 @@ class DraftWorkStoreMixin:
     def suggest_recipients(
         self, text: str, limit: int = 6, exclude: Iterable[str] = ()
     ) -> list[tuple[str, str]]:
-        """``(address, name)`` to complete To/Cc/Bcc: people the owner wrote to (from here or another program),
+        """``(address, name)`` to complete To/Cc/Bcc: the owner's contacts, then people the owner wrote to (from here or another program),
         then senders of readable mail the owner answered. Never an address only seen in
         incoming mail (a look-alike sender would be offered)."""
         needle = str(text or "").strip().lower()
@@ -508,9 +508,12 @@ class DraftWorkStoreMixin:
                     seen = written.setdefault(addr.lower(), ["", 0, addr])
                     seen[0] = max(seen[0], str(r["created_at"]))
                     seen[1] += 1
-        ordered = [(v[2], k) for k, v in sorted(
-            written.items(), key=lambda kv: (kv[1][0], kv[1][1]), reverse=True)]
-        ordered += [(addr, k) for k, addr in senders.items() if k not in written]
+        book = {str(c["email"]).lower(): c for c in self.list_contacts()}  # type: ignore[attr-defined]
+        names.update({k: str(c["name"]) for k, c in book.items() if c["name"]})
+        ordered = [(str(c["email"]), k) for k, c in book.items()]
+        ordered += [(v[2], k) for k, v in sorted(
+            written.items(), key=lambda kv: (kv[1][0], kv[1][1]), reverse=True) if k not in book]
+        ordered += [(addr, k) for k, addr in senders.items() if k not in written and k not in book]
         skip = {str(a).strip().lower() for a in exclude}
         out = [(addr, names.get(k, "")) for addr, k in ordered
                if k not in skip and (needle in k or needle in names.get(k, "").lower())]

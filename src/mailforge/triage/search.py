@@ -11,7 +11,7 @@ Syntax (everything combines with AND)::
     tag:receipt          has that tag (receipt, payment, invoice/to-pay, tax, ...)
     has:attachment       has a file attached (also has:pdf)
     before:2026-12-01    received before that day (after: likewise; YYYY or YYYY-MM work)
-    is:new / is:later / is:done / is:spam / in:saved / in:trash
+    is:new / is:later / is:done / is:starred / is:spam / in:saved / in:trash
     account:name         one mailbox
 
 A plain word that names a tag (``receipt``, ``領収書``, ``taxes``...) also finds
@@ -48,6 +48,7 @@ class Query:
     tags: list[str] = field(default_factory=list)
     has_attachment: bool = False
     has_pdf: bool = False
+    starred: bool = False
     before: str = ""
     after: str = ""
     states: list[str] = field(default_factory=list)
@@ -58,7 +59,7 @@ class Query:
     @property
     def empty(self) -> bool:
         return not (self.words or self.phrases or self.fields or self.tags or self.has_attachment
-                    or self.has_pdf or self.before or self.after or self.states or self.places
+                    or self.has_pdf or self.starred or self.before or self.after or self.states or self.places
                     or self.account)
 
 
@@ -122,6 +123,8 @@ def parse(text: str) -> Query:
                     q.states.append(vl)
                 elif vl == "spam":
                     q.places.append("spam")
+                elif vl in {"starred", "flagged"}:
+                    q.starred = True
                 elif vl in {"unread"}:
                     q.states.append("new")
                 else:
@@ -231,6 +234,8 @@ def search(
         params.append(t)
     if q.has_attachment:
         conds.append("m.has_attachments=1")
+    if q.starred:
+        conds.append("m.starred=1")
     if q.has_pdf:
         conds.append("m.id IN (SELECT message_id FROM attachments WHERE lower(filename) LIKE '%.pdf')")
     if q.after:

@@ -40,6 +40,7 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from . import file_viewer, pin_auth, pwa, theme
 from .pages import compose as compose_page
+from .pages import contacts as contacts_page
 from .pages import drafts as drafts_page
 from . import old_routes
 from .pages import dashboard as dashboard_page
@@ -723,6 +724,14 @@ def _register_pages(store: object, settings: object, bridge: object | None) -> N
         with theme.shell("folders", "Folders", bridge, store, max_width=1500):
             folders_page.render(store, settings, account=account, folder=folder, q=q,
                                 page=max(0, _int_or_none(page) or 0), uid=_int_or_none(uid) or 0)
+
+    @ui.page("/contacts")
+    def _contacts(token: str | None = None) -> None:
+        if not _gate(token):
+            _denied()
+            return
+        with theme.shell("contacts", "Contacts", bridge, store, max_width=1020):
+            contacts_page.render(store)
 
     @ui.page("/spam")
     def _spam(account: str = "", token: str | None = None) -> None:

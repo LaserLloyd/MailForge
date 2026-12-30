@@ -93,6 +93,9 @@ TRIAGE_COLUMNS = {
     "answered_at": "TEXT",
     # Reply-To, when it is not the sender: shown to the owner only, never used by itself.
     "reply_to_addrs": "TEXT",
+    # The owner's star: the server's \\Flagged, both ways.
+    "starred": "INTEGER NOT NULL DEFAULT 0",
+    "star_sync_pending": "INTEGER NOT NULL DEFAULT 0",
 }
 
 #: Draft states that count as "a draft is ready for you" on a list row.

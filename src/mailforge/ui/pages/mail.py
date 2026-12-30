@@ -17,10 +17,11 @@ from ...security.inbound_screening import ai_may_read
 from ...triage.tags import tag_key
 from .. import links as links_ui
 from .. import markdown as markdown_ui
-from .. import conversation, file_viewer, freshness, presend, theme
+from .. import conversation, file_viewer, freshness, presend, print_mail, theme
 from ..confirm import ask_first
 from ...db.triage_store import DRAFT_READY_STATES, MoveInProgress
 from . import assistant
+from . import contacts as contacts_page
 from . import detail as detail_page
 from ...signatures import append_signature, signature_for
 
@@ -35,6 +36,7 @@ _GO_TO_EDITOR = (
 )
 
 _VIEW_LABELS: dict[str, str] = {
+    "starred": "Starred",
     "now": "Today",
     "new": "New",
     "later": "Later",
@@ -910,6 +912,23 @@ def _message_reader(
                 next_btn.props("disable")
             if nav_buttons is not None:
                 nav_buttons.update(prev=(prev_id, prev_btn), next=(next_id, next_btn))
+        star = {"on": bool(_value(msg, "starred", 0))}
+
+        def _star() -> None:
+            star["on"] = not star["on"]
+            store.set_starred(int(message_id), star["on"])  # type: ignore[attr-defined]
+            _paint_star()
+            if on_changed is not None:
+                on_changed([int(message_id)])
+
+        def _paint_star() -> None:
+            star_btn.props(f'icon={"star" if star["on"] else "star_border"} aria-pressed={str(star["on"]).lower()}')
+            star_btn.style("color: " + ("var(--text-link)" if star["on"] else "var(--text-tertiary)"))
+
+        star_btn = ui.button(icon="star_border", on_click=_star).props(
+            'flat round dense color=none aria-label="Star" data-testid=reader-star').tooltip(
+            "Star it: find it again under Filter, Starred, and in your other mail programs")
+        _paint_star()
         if not full_page:
             ui.button(
                 icon="open_in_new",
@@ -1170,6 +1189,16 @@ def _message_reader(
             ai_btn.tooltip("Unavailable until quarantine/screening review is cleared." if held
                            else "Ask the AI for a draft. Nothing is sent by itself")
 
+    def _print() -> None:
+        name = str(_value(msg, "from_name", "") or "")
+        address = str(_value(msg, "from_addr", "") or "")
+        print_mail.open_dialog(print_mail.document(
+            subject, [("From", f"{name} <{address}>" if name else address),
+                      ("To", str(_value(msg, "to_addrs", "") or "")), ("Cc", str(_value(msg, "cc_addrs", "") or "")),
+                      ("Date", _short_time(_value(msg, "received_at")))],
+            html=str(_value(msg, "raw_html", "") or ""), text=body_text,
+            images=store.images_allowed(address.lower())))  # type: ignore[attr-defined]
+
     def _more_entries() -> None:
         """The rest of the reader's actions, for its More menu."""
         if not (editable_draft or private):
@@ -1202,6 +1231,12 @@ def _message_reader(
                 {"to": reply_to, "subject": reply_subject, "message_id": message_id})),
             act="template", disabled=held)
         ui.separator()
+        sender_addr = str(_value(msg, "from_addr", "") or "")
+        if "@" in sender_addr and store.get_contact(sender_addr) is None:  # type: ignore[attr-defined]
+            TV.menu_entry("Add to contacts", "person_add", lambda: contacts_page.edit_dialog(
+                store, email=sender_addr, name=str(_value(msg, "from_name", "") or "")),
+                testid="reader-add-contact")
+        TV.menu_entry("Print", "print", _print, testid="reader-print")
         if run_translation is not None:
             # Always on offer: the automatic pass only picks up mail its quick
             # language check flags, and only recent mail.
@@ -1501,6 +1536,10 @@ def render(
                 archived_only=filter == "archived", trashed_only=filter == "trash",
                 triage_state=filter if filter in {"new", "later", "done"} else None,
                 **narrow, **common))
+        if filter == "starred":  # wherever it is, but not in Trash
+            return list(store.list_received(  # type: ignore[attr-defined]
+                limit=page_size, offset=page * page_size, starred_only=True, any_place=True,
+                include_spam=True, **narrow, **common))
         if filter in {"new", "later", "done"}:
             return list(store.list_received(  # type: ignore[attr-defined]
                 limit=page_size, offset=page * page_size, triage_state=filter, **narrow, **common))

@@ -42,6 +42,7 @@ NAV: list[tuple[str, str, str, str]] = [
     ("saved", "Saved", "bookmark", "/mail?filter=archived"),
     ("sent", "Sent", "send", "/sent"),
     ("folders", "Folders", "folder", "/folders"),
+    ("contacts", "Contacts", "contacts", "/contacts"),
     ("spam", "Spam and held", "gpp_maybe", "/spam"),
     ("taxes", "Taxes", "receipt_long", "/taxes"),
     ("settings", "Settings", "settings", "/settings"),

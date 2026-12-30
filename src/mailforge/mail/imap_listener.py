@@ -497,6 +497,9 @@ class IMAPListener:
                 self._last_seen_adopt = now
                 seen_sync.adopt_seen(mailbox, self.store, self._account_id, folder)
                 seen_sync.adopt_answered(mailbox, self.store, self._account_id, folder)
+                seen_sync.sync_stars(mailbox, self.store, self._account_id, folder)
+            elif self.store.pending_star_rows(self._account_id, folder):
+                seen_sync.sync_stars(mailbox, self.store, self._account_id, folder)
             self.sync.update(self.account.name, seen_sync_error=err)
         except Exception as e:  # noqa: BLE001 — never let flag sync break the loop
             log.warning("Read-state sync failed for '%s': %s", self.account.name, e)

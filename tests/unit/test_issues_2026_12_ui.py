@@ -122,7 +122,7 @@ def test_default_menu_order_is_the_seven_entries():
     from mailforge.ui import nav_order, theme
 
     keys = nav_order.default_keys(theme.NAV)
-    assert keys == ["inbox", "drafts", "saved", "sent", "folders", "spam", "taxes", "settings"]
+    assert keys == ["inbox", "drafts", "saved", "sent", "folders", "contacts", "spam", "taxes", "settings"]
     assert nav_order.resolve_order(None, theme.NAV) == keys
 
 
@@ -163,7 +163,7 @@ def test_menu_order_reset_and_bad_values(tmp_path):
     # unknown and repeated keys are ignored; an item the list lacks goes after its
     # nearest default neighbour
     got = nav_order.resolve_order('["gone", "sent", "sent", "inbox"]', theme.NAV)
-    assert got == ["sent", "folders", "spam", "taxes", "settings", "inbox", "drafts", "saved"]
+    assert got == ["sent", "folders", "contacts", "spam", "taxes", "settings", "inbox", "drafts", "saved"]
 
 
 def test_custom_order_naming_removed_entries_migrates(tmp_path):
@@ -175,18 +175,18 @@ def test_custom_order_naming_removed_entries_migrates(tmp_path):
     default = nav_order.default_keys(theme.NAV)
     old = ["taxes", "later", "dashboard", "new", "done", "drafts", "outbox", "compose", "settings"]
     got = nav_order.resolve_order(json.dumps(old), theme.NAV)
-    assert got == ["taxes", "inbox", "drafts", "saved", "sent", "folders", "spam", "settings"]
+    assert got == ["taxes", "inbox", "drafts", "saved", "sent", "folders", "contacts", "spam", "settings"]
     assert sorted(got) == sorted(default) and len(got) == len(set(got))
     # the old default order lands on the new default order
     old_default = ["dashboard", "new", "later", "done", "saved", "taxes", "drafts", "spam",
                    "compose", "outbox", "settings"]
     assert nav_order.resolve_order(old_default, theme.NAV) == [
-        "inbox", "saved", "taxes", "drafts", "spam", "sent", "folders", "settings"]
+        "inbox", "saved", "taxes", "drafts", "spam", "sent", "folders", "contacts", "settings"]
     # and through the store, the landing page follows the migrated first item
     with open_store(tmp_path / "m.db") as store:
         store.set_triage_meta(nav_order.META_KEY, json.dumps(["compose", "taxes", "new"]))
         assert nav_order.load_order(store, theme.NAV) == [
-            "taxes", "settings", "inbox", "drafts", "saved", "sent", "folders", "spam"]
+            "taxes", "settings", "inbox", "drafts", "saved", "sent", "folders", "contacts", "spam"]
         assert nav_order.landing_route(store, theme.NAV) == "/taxes"
 
 

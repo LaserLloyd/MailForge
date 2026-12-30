@@ -11,7 +11,8 @@
   To, Cc and Bcc.
 - **Files you can send.** A draft carries at most 10 files, 18 MB together. A forwarded
   mail's files are added only when you press Attach them.
-- **Drafts stay on this computer.** They are not copied to the mail server's Drafts folder.
+- **Drafts stay on this computer.** They are not copied to the mail server's Drafts folder. The other
+  way works: Continue writing, on a draft under Folders.
 - **Sent reaches back twelve months** for mail sent from other programs. Older mail is in the
   Sent folder under Folders.
 - **Files on a draft are not scanned** by the checks. Look at them before you send.

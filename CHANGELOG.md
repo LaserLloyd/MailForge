@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## 0.17.0 — 2026-12-30
+
+- **A star** on an open mail. Starred mail is under Filter, Starred, and `is:starred` finds it. It is the server's own flag, so a star set in another program shows here and the other way round.
+- **Contacts**: names, addresses and notes, with Write, mail from them and mail to them. "Add to contacts" is in the More menu of a mail. To, Cc and Bcc complete from Contacts first. Agents and models never see them.
+- **Print** in the More menu prints the mail without the app around it.
+- **Continue writing** on a mail in the server's Drafts folder (Folders) opens a copy here, with its files and in its thread. The draft on the server stays as it is.
+
 ## 0.16.0 — 2026-12-30
 
 **Drafts, Sent and folders**

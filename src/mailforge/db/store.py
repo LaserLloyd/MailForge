@@ -22,6 +22,7 @@ from typing import Any, Callable, Iterable
 
 from .agents_store import AgentsStoreMixin
 from .draft_files_store import DraftFilesStoreMixin
+from .contacts_store import ContactsStoreMixin
 from .draft_work_store import DraftWorkStoreMixin
 from .sent_copies_store import SentCopiesStoreMixin
 from .learning_store import LearningStoreMixin
@@ -165,7 +166,7 @@ _HUMAN_SPAM_SQL = (
 
 class Store(
     TriageStoreMixin, AgentsStoreMixin, LearningStoreMixin, DraftFilesStoreMixin, DraftWorkStoreMixin,
-    SentCopiesStoreMixin,
+    SentCopiesStoreMixin, ContactsStoreMixin,
 ):
     def __init__(self, db_path: str | Path):
         self.db_path = Path(os.path.expanduser(os.path.expandvars(str(db_path)))).resolve()
@@ -230,6 +231,7 @@ class Store(
         self._init_draft_files_schema()
         self._init_draft_work_schema()
         self._init_sent_copies_schema()
+        self._init_contacts_schema()
         if self.vec_enabled:
             self.conn.execute(
                 f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_embeddings "
@@ -926,6 +928,7 @@ class Store(
         needs: str | None = None,
         draft_ready_only: bool = False,
         search_body: bool = True,
+        starred_only: bool = False,
     ) -> list[sqlite3.Row]:
         """Received messages for the Mail page, newest first, joined with the
         account label. Optional account filter + substring search over
@@ -955,7 +958,7 @@ class Store(
             "c.injection_risk, d.id AS draft_id, d.state AS draft_state, "
             "m.triage_state, m.preview, m.found_in_trash, m.unsubscribe, "
             "m.needs, m.needs_source, m.needs_conf, m.needs_reason, m.summary, m.remind_on, m.answered_at, "
-            "m.owner_private, m.private_rule "
+            "m.owner_private, m.private_rule, m.starred "
             "FROM messages m LEFT JOIN accounts a ON a.id = m.account_id "
             "LEFT JOIN classifications c ON c.message_id = m.id "
             "LEFT JOIN drafts d ON d.id = ("
@@ -984,6 +987,8 @@ class Store(
         if needs:
             sql += " AND COALESCE(m.needs,'fyi')=?"
             params.append(str(needs))
+        if starred_only:
+            sql += " AND m.starred=1"
         if draft_ready_only:
             sql += " AND d.state IN ('DRAFT','PENDING')"
         if triage_tag:
@@ -1933,6 +1938,34 @@ class Store(
             changed += int(cur.rowcount)
         self.conn.commit()
         return changed
+
+    # ----- the star, kept in step with the server's \\Flagged (mail/seen_sync.py) -----
+    def set_starred(self, message_id: int, on: bool) -> None:
+        self.conn.execute("UPDATE messages SET starred=?, star_sync_pending=1 WHERE id=?",
+                          (1 if on else 0, int(message_id)))
+        self.conn.commit()
+        self._poke_seen_sync()
+
+    def pending_star_rows(self, account_id: int, folder: str) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT id, uid, starred FROM messages WHERE account_id=? AND folder=? AND star_sync_pending=1 "
+            "AND uid IS NOT NULL AND server_deleted_at IS NULL", (int(account_id), folder)).fetchall()
+
+    def record_star_pushed(self, message_id: int, value: int) -> None:
+        """Changed again meanwhile: it stays pending."""
+        self.conn.execute("UPDATE messages SET star_sync_pending=0 WHERE id=? AND starred=?",
+                          (int(message_id), int(value)))
+        self.conn.commit()
+
+    def adopt_stars(self, account_id: int, folder: str, uids: Iterable[int]) -> None:
+        """The stars set or taken off in another program; an unpushed change here wins."""
+        starred = json.dumps(sorted(set(uids)))
+        self.conn.execute(
+            "UPDATE messages SET starred=(uid IN (SELECT value FROM json_each(?))) "
+            "WHERE account_id=? AND folder=? AND star_sync_pending=0 AND uid IS NOT NULL "
+            "AND starred<>(uid IN (SELECT value FROM json_each(?)))",
+            (starred, int(account_id), folder, starred))
+        self.conn.commit()
 
     def mark_message_seen(self, message_id: int) -> None:
         self.mark_messages_seen([message_id])

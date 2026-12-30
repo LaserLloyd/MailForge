@@ -116,7 +116,10 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
 - **Conversation** (under an open mail) — what was received and sent in the same exchange, joined by
   the mails' own references, never by subject.
 - **Folders** (`/folders`) — every folder on the mail server, read live: browse, search, open, and
-  Move to Inbox to answer a mail here.
+  Move to Inbox to answer a mail here. In a Drafts folder, Continue writing opens a copy here.
+- **Contacts** (`/contacts`) — your address book. To, Cc and Bcc complete from it first. No agent
+  or model sees it.
+- **Star** — the server's own flag, kept in step both ways every few minutes.
 - **AI response workshop** — a right-side chat drawer: ask for a first response,
   give feedback ("shorter", "warmer"), review revisions, apply one explicitly.
   Applying never sends, and the applied text is re-checked by the guardrails.

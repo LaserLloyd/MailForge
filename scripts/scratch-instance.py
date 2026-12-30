@@ -190,6 +190,10 @@ def fixture_messages(now: datetime | None = None) -> list[tuple[str, bytes]]:
             body="Perfect, thank you! When can you start?", msgid="<wall-3@scratch.test>", date=d(2),
             extra_headers=[("In-Reply-To", "<wall-2@scratch.test>"),
                            ("References", "<wall-1@scratch.test> <wall-2@scratch.test>")])),
+        ("Drafts", raw_mail(  # begun on another device
+            subject="Re: Garden wall", sender=me, to="sam@friend.example", body="I could start on",
+            attachments=("dates.pdf",), msgid="<wall-draft@scratch.test>", date=d(1),
+            extra_headers=[("In-Reply-To", "<wall-3@scratch.test>")])),
     ]
     return out
 

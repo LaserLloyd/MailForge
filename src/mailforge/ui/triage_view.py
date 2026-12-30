@@ -39,6 +39,7 @@ PLACES: list[tuple[str, str, str]] = [
 #: Narrower views of the inbox, under Filter.
 MORE_VIEWS: list[tuple[str, str]] = [
     ("all", "All inbox mail"),
+    ("starred", "Starred"),
     ("today", "Received today"),
     ("urgent", "Urgent"),
     ("needs-reply", "Needs reply"),
@@ -56,7 +57,7 @@ SEARCH_PLACEHOLDER = "Search all mail"
 SEARCH_HELP = (
     "Looks in the sender, subject, text and attachment names. "
     'Words match anywhere. "exact phrase" · from:shop · tag:receipt · has:attachment · '
-    "before:2026-12-01 · after:2026-01 · is:later · in:trash (Trash is left out unless asked for). "
+    "before:2026-12-01 · after:2026-01 · is:later · is:starred · in:trash (Trash is left out unless asked for). "
     "Tag words (receipt, invoice, tax, 領収書…) also find mail tagged that way."
 )
 
@@ -667,6 +668,9 @@ def mail_row(
                     else:
                         ui.label(sender).classes("bb-clip-1")
                     ui.space()
+                    if int(_v(row, "starred", 0) or 0):
+                        ui.icon("star", size="16px").props('aria-label="Starred"').style(
+                            "color: var(--text-link); flex-shrink: 0").tooltip("Starred")
                     if int(_v(row, "has_attachments", 0) or 0):
                         ui.icon("attach_file", size="15px").props('aria-label="Has attachments"').style(
                             "color: var(--text-tertiary); flex-shrink: 0").tooltip("Has attachments")

@@ -20,8 +20,8 @@ from urllib.parse import urlencode
 
 from nicegui import run, ui
 
-from ...mail import normalize, sanitize, server_folders as S
-from ...mail.draft_files import size_label
+from ...mail import html_render, normalize, sanitize, server_folders as S
+from ...mail.draft_files import DraftFileError, size_label
 from ...mail.problems import explain
 from ...mail.sync_state import registry
 from .. import file_viewer, links as links_ui, markdown as markdown_ui, theme
@@ -271,7 +271,23 @@ def _reader(store: Any, acct: Any, folder: str, mail: S.Mail, label: str, back: 
                 theme.copyable_addresses(value, prefix=name, style="font-size: 13px")
         ui.label(f"{mail.date.astimezone():%Y-%m-%d %H:%M} · in {folder}").classes("mf-legend")
 
-    if folder.upper() != "INBOX":
+    if mail.role == "drafts":
+        def _continue() -> None:
+            try:
+                draft_id, refused = continue_draft(store, acct, mail)
+            except Exception as e:  # noqa: BLE001
+                log.warning("folders: a draft could not be taken over (%s)", type(e).__name__)
+                ui.notify(f"Not opened: {e}", type="negative", multi_line=True)
+                return
+            for name, why in refused:
+                ui.notify(f"{name}: {why}", type="warning", timeout=0, close_button=True)
+            ui.navigate.to(f"/compose?draft_id={draft_id}")
+
+        with ui.row().classes("items-center").style("gap: 8px 12px"):
+            ui.button("Continue writing", icon="edit", on_click=_continue).props(
+                "unelevated no-caps color=primary data-testid=folders-continue")
+            ui.label("Opens a copy in MailForge. The draft on the mail server stays as it is.").classes("mf-legend")
+    elif folder.upper() != "INBOX":
         async def _move() -> None:
             move.props("loading")
             try:
@@ -308,6 +324,31 @@ def _reader(store: Any, acct: Any, folder: str, mail: S.Mail, label: str, back: 
     _body(store, mail)
     if mail.attachments:
         _attachments(mail.attachments)
+
+
+def continue_draft(store: Any, acct: Any, mail: S.Mail) -> tuple[int, list[tuple[str, str]]]:
+    """A draft begun in another program, as a draft here: ``(its id, [(file, why not taken)])``.
+    An answer to a mail MailForge has stays an answer to it."""
+    about = store.conn.execute(
+        "SELECT id FROM messages WHERE message_id=? AND purged_at IS NULL LIMIT 1", (mail.in_reply_to,)
+    ).fetchone() if mail.in_reply_to else None
+    kind = "reply" if about is not None else "new"
+    draft_id = store.ensure_blank_draft(acct.username, acct.site_id, kind=kind,
+                                        about=int(about["id"]) if about is not None else None)
+
+    def _plain(header: str) -> str:
+        return ", ".join(a for _n, a in getaddresses([header]) if a)
+
+    text = mail.text if mail.text.strip() else html_render.extract_text(mail.html)
+    store.autosave_draft(draft_id, from_addr=acct.username, recipient=_plain(mail.to), cc=_plain(mail.cc),
+                         bcc=_plain(mail.bcc), subject=mail.subject, body=text.replace("\r", ""), expect_rev=0)
+    refused = []
+    for f in mail.attachments:
+        try:
+            store.add_draft_attachment(draft_id, f.name, f.payload)
+        except DraftFileError as e:
+            refused.append((f.name, str(e)))
+    return draft_id, refused
 
 
 def _body(store: Any, mail: S.Mail) -> None:

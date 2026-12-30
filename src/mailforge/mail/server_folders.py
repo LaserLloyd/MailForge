@@ -28,7 +28,7 @@ from .imap_listener import (
     folder_uidvalidity,
     open_mailbox,
 )
-from .safe_parse import SafeMessage, clean
+from .safe_parse import SafeMessage, clean, clean_message_id
 from .server_delete import _check
 
 PAGE_SIZE = 50
@@ -92,6 +92,8 @@ class Mail:
     date: datetime
     text: str
     html: str
+    bcc: str = ""
+    in_reply_to: str | None = None
     attachments: list[Attachment] = field(default_factory=list)
 
     @property
@@ -281,7 +283,9 @@ def read_mail(account: Any, folder: str, uid: int) -> Mail | None:
                 uid=uid, uidvalidity=uidvalidity, role=role, message_id=msg.message_id,
                 subject=msg.subject, sender=_header_line(_people(msg, "from")),
                 to=_header_line(_people(msg, "to")), cc=_header_line(_people(msg, "cc")),
-                date=_date(msg), text=msg.text, html=msg.html, attachments=files)
+                date=_date(msg), text=msg.text, html=msg.html,
+                bcc=_header_line(_people(msg, "bcc")), in_reply_to=clean_message_id(msg.header("in-reply-to")),
+                attachments=files)
     return None
 
 

@@ -341,6 +341,8 @@ class _Handler(socketserver.StreamRequestHandler):
                 keep &= {m.uid for m in msgs if r"\Seen" not in m.flags}
             elif k == "ANSWERED":
                 keep &= {m.uid for m in msgs if r"\Answered" in m.flags}
+            elif k == "FLAGGED":
+                keep &= {m.uid for m in msgs if r"\Flagged" in m.flags}
             elif k == "SEEN":
                 keep &= {m.uid for m in msgs if r"\Seen" in m.flags}
             elif k == "DELETED":

@@ -9,6 +9,7 @@ looks and words; read it before a visible change.
 | The mail page: list, open mail, reply | `pages/mail.py`, `triage_view.py`, `presend.py` |
 | Drafts, Sent, their shared bar | `pages/drafts.py`, `pages/outbox.py`, `triage_view.box_bar`; the Sent folder is read in `mail/sent_sync.py` |
 | The conversation under a mail | `conversation.py`, `Store.conversation` |
+| Contacts, printing | `pages/contacts.py`, `print_mail.py` |
 | Server folders | `pages/folders.py`; the IMAP work is in `mail/server_folders.py` |
 | A settings section | its file in `pages/settings/`; the list and search are in `__init__.py` there |
 | Rows, saving, "Saved.", refused values, the save bar | `settings_kit.py`, `static/mf-settings.css` |
