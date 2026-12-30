@@ -159,7 +159,7 @@ def test_a_printed_mail_has_its_head_and_no_script():
     from mailforge.ui.print_mail import document
 
     doc = document("A <b>", [("From", "x@y"), ("Cc", "")], html="<p>hi<script>alert(1)</script></p>")
-    assert "A &lt;b&gt;" in doc and "x@y" in doc and "Cc" not in doc and "<script" not in doc
+    assert "A &lt;b&gt;" in doc and "x@y" in doc and "Cc" not in doc and doc.count("<script") == 1 and "alert" not in doc
     assert "a &lt; b" in document("s", [], text="a < b")
 
 

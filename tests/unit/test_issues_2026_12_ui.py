@@ -200,11 +200,11 @@ def test_a_new_menu_item_goes_after_its_default_neighbour():
     assert nav_order.resolve_order(None, theme.NAV) == nav_order.default_keys(theme.NAV)
 
 
-def test_nav_has_eight_entries():
+def test_nav_entries_in_order():
     from mailforge.ui import theme
 
     labels = [e[1] for e in theme.NAV]
-    assert labels == ["Inbox", "Drafts", "Saved", "Sent", "Folders", "Spam and held", "Taxes", "Settings"]
+    assert labels == ["Inbox", "Drafts", "Saved", "Sent", "Folders", "Contacts", "Spam and held", "Taxes", "Settings"]
     routes = {e[0]: e[3] for e in theme.NAV}
     assert routes["inbox"] == "/mail?filter=now" and routes["sent"] == "/sent"
     # every page key a page passes to the shell highlights a menu entry
