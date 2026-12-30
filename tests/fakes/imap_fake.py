@@ -22,15 +22,19 @@ loopback.
 
 from __future__ import annotations
 
+import email
 import re
 import socketserver
 import ssl
 import subprocess
 import threading
 from dataclasses import dataclass, field
+from email.header import decode_header, make_header
 from email.message import EmailMessage
-from email.utils import format_datetime
+from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
+
+from imap_tools.imap_utf7 import utf7_decode, utf7_encode
 
 _TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\(|\)|[^\s()]+')
 _SPECIAL = {"sent": r"\Sent", "trash": r"\Trash", "junk": r"\Junk", "drafts": r"\Drafts",
@@ -110,6 +114,44 @@ def _unq(tok: str) -> str:
     return tok
 
 
+def _wire(name: str) -> str:
+    """A folder name as it travels: modified UTF-7, quoted."""
+    return _q(utf7_encode(name).decode("ascii"))
+
+
+def _name(tok: str) -> str:
+    return utf7_decode(_unq(tok).encode("utf-8"))
+
+
+def _searchable(raw: bytes) -> str:
+    """Headers and text parts, decoded: what a server's TEXT search looks through."""
+    msg = email.message_from_bytes(raw)
+    found = [str(make_header(decode_header(v))) for v in msg.values()]
+    for part in msg.walk():
+        if part.get_content_maintype() == "text":
+            found.append((part.get_payload(decode=True) or b"").decode(
+                part.get_content_charset() or "utf-8", "replace"))
+    return "\n".join(found).lower()
+
+
+def _internaldate(raw: bytes) -> str:
+    try:
+        when = parsedate_to_datetime(email.message_from_bytes(raw)["Date"])
+        return when.strftime("%d-%b-%Y %H:%M:%S %z")
+    except (TypeError, ValueError):
+        return "01-Dec-2026 10:00:00 +0000"
+
+
+def _bodystructure(part) -> str:
+    """Enough of BODYSTRUCTURE for a client looking for attached files."""
+    if part.is_multipart():
+        return "(" + "".join(map(_bodystructure, part.get_payload())) + f' "{part.get_content_subtype()}")'
+    disposition = part.get_content_disposition()
+    said = f'("{disposition}" NIL)' if disposition else "NIL"
+    return (f'("{part.get_content_maintype()}" "{part.get_content_subtype()}" NIL NIL NIL "7bit" 1 '
+            f"NIL {said} NIL)")
+
+
 class _Handler(socketserver.StreamRequestHandler):
     def setup(self):
         ctx = self.server.ssl_ctx
@@ -164,6 +206,7 @@ class _Handler(socketserver.StreamRequestHandler):
         return self.srv.folders.get(self.folder, [])
 
     def _find_folder(self, name: str):
+        name = utf7_decode(name.encode("utf-8"))
         for k in self.srv.folders:
             if k.lower() == name.lower():
                 return k
@@ -206,7 +249,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 if pattern in ("*", "%", "") or name.lower() == pattern.lower():
                     special = _SPECIAL.get(name.lower())
                     fl = r"\HasNoChildren" + (" " + special if special else "")
-                    self._w(f'* {cmd} ({fl}) "/" {_q(name)}')
+                    self._w(f'* {cmd} ({fl}) "/" {_wire(name)}')
         elif cmd in ("SELECT", "EXAMINE"):
             name = self._find_folder(_unq(toks[0]))
             if name is None:
@@ -233,16 +276,22 @@ class _Handler(socketserver.StreamRequestHandler):
                     "UNSEEN": sum(1 for m in msgs if r"\Seen" not in m.flags)}
             want = [t.upper() for t in toks[2:-1]] or list(vals)
             body = " ".join(f"{k} {vals[k]}" for k in want if k in vals)
-            self._w(f"* STATUS {_q(name)} ({body})")
+            self._w(f"* STATUS {_wire(name)} ({body})")
         elif cmd in ("CREATE", "SUBSCRIBE", "UNSUBSCRIBE"):
             if cmd == "CREATE":
-                name = _unq(toks[0])
+                name = _name(toks[0])
                 self.srv.folders.setdefault(name, [])
                 self.srv.next_uid.setdefault(name, 1)
         elif cmd == "CLOSE":
             self._expunge(silent=True)
             self.folder = None
         elif cmd in ("SEARCH", "SORT"):
+            literal = re.search(r"\{(\d+)\+?\}\s*$", args)
+            if literal:  # the last search value, sent as a literal
+                self._w("+ ready")
+                value = self.rfile.read(int(literal.group(1))).decode("utf-8", "replace")
+                self.rfile.readline()
+                toks = toks[:-1] + [_q(value)]
             self._search(uid_mode, toks, cmd)
         elif cmd == "FETCH":
             self._fetch(uid_mode, args)
@@ -302,8 +351,8 @@ class _Handler(socketserver.StreamRequestHandler):
                 keep &= set(_expand(toks[i + 1], ids))
                 i += 1
             elif k in ("FROM", "TO", "SUBJECT", "TEXT", "BODY") and i + 1 < len(t):
-                needle = _unq(toks[i + 1]).lower().encode()
-                keep &= {m.uid for m in msgs if needle in m.raw.lower()}
+                needle = _unq(toks[i + 1]).lower()
+                keep &= {m.uid for m in msgs if needle in _searchable(m.raw)}
                 i += 1
             elif k in ("SINCE", "BEFORE", "ON", "SENTSINCE", "SENTBEFORE", "LARGER", "SMALLER") \
                     and i + 1 < len(t):
@@ -357,7 +406,9 @@ class _Handler(socketserver.StreamRequestHandler):
             if "RFC822.SIZE" in up:
                 parts.append(f"RFC822.SIZE {len(m.raw)}")
             if "INTERNALDATE" in up:
-                parts.append('INTERNALDATE "01-Dec-2026 10:00:00 +0000"')
+                parts.append(f'INTERNALDATE "{_internaldate(m.raw)}"')
+            if "BODYSTRUCTURE" in up:
+                parts.append(f"BODYSTRUCTURE {_bodystructure(email.message_from_bytes(m.raw))}")
             head = f"* {n} FETCH (" + " ".join(parts)
             if section is not None:
                 data = m.raw
