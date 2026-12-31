@@ -1,7 +1,7 @@
 {
   "name": "CoreForge",
   "version": "3.0.0",
-  "hash": "29178a4b2729",
+  "hash": "475ce5b709a8",
   "repo": "LaserLloyd/CoreForge",
   "parts": {
     "core": {
@@ -420,13 +420,13 @@
     }
   },
   "files": {
-    "VERSION": "1b99832f3eb23b6134d7f83188e79be7239f87ccaa57d4ad10a7ed0c35dc4379",
+    "VERSION": "49835e852de7a145bb0c5e30f782a7c662b3a47bd386412afd1f686932745277",
     "adapters/quasar.css": "293198ca571fb692496e94decdcd34591191b69cc294e24952ea9477b10c69b1",
     "adapters/quasar.js": "05c464364c2870f2c2938cbac3c7e516fb118148e6a8b9d6a06101983cdb7cde",
     "parts/core.md": "f89ebd6abed87dbcaf639dee6949ba9aadd2719cfc86adfa668328398b02dd18",
     "parts/index.md": "312d35377d68b199f08c5950e1c4f9fd9d0a9c6fcafb44176bed694e033e72f6",
     "themes.json": "1860aefa4433280fa7762e4692484ac8b050ccd14c27b86e735f432f10e33aca",
-    "ui-components.css": "8e8937f687f7c879a29f3a42db6e13c2e673f467d3c7bfd8fef6fb43a52855e8",
+    "ui-components.css": "5ee1d7e516f67de21f3e3e84422eacca3c1472416e97301300a727f00f21c625",
     "ui-theme-base.css": "e043f1ee36fd39876da350e0cacf75daeb72c96d48b820b7eb5ff8f3e69a0430",
     "ui-theme.css": "c74ab54033382c697c3406467c9c7e80af97dd6a61d5d217ed7c4c6b005d9d4a",
     "ui-theme.js": "b9121f51190129f5a10f3d8bb4252cc9101aadcb76c91d4f5db29ed629b3129b"
