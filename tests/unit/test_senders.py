@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
 from mailforge.db.store import open_store
 from mailforge.triage import actions as A
 from mailforge.triage import senders as S
 
-from test_today import _add
+from test_today import NOW, _add, one_moment  # noqa: F401  (the clock the made-up mail is dated by)
 
 
 # scrub-check: begin-allow  (synthetic sample senders)
@@ -38,7 +38,7 @@ def test_mail_that_keeps_coming_after_you_asked_is_counted(tmp_path):
             _add(store, f"m{d}", "news@garden.example", "Weekly tips", "Prune.", days=d, bulk=True)
         S.note_asked(store, "News@garden.example")
         store.set_triage_meta("unsub:news@garden.example",
-                              (datetime.now(timezone.utc) - timedelta(days=10)).isoformat())
+                              (NOW.astimezone(timezone.utc) - timedelta(days=10)).isoformat())
         s = S.bulk_senders(store)[0]
         assert s.asked_at and s.since == 2
 # scrub-check: end-allow
