@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## 0.19.0 — 2027-01-01
+
+- **One save bar.** It shows only while something differs from what is saved, stays at the top of what scrolls, and has Save and Discard. In Settings it saves the mail servers (all of them at once), a new mailbox or agent, a preset and the AI choice; the reason of a failed save is written in it and what you typed stays.
+- **In the editors** it appears as soon as a new message or a reply differs from what was opened or last saved with it. **Save draft** left the footer; **Discard changes** puts the earlier text back (a new message that was never saved leaves no draft behind), also after "Apply this version". The draft still saves by itself.
+- **Close** on Settings goes back to the page it was opened from.
+- On a wide screen, opening a reply no longer scrolls the whole page and pushes the top of the mail under the header.
+- The interface kit is now CoreForge 3.0.
+
 ## 0.18.0 — 2026-12-31
 
 - **Several signatures per mailbox.** Settings > Mailboxes: add signatures by name, and choose what new mail and what replies and forwards start with (also "No signature"). Both editors have a Signature button above the text to take another one for this mail.

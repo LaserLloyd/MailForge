@@ -63,8 +63,9 @@ and can be installed as an app from the browser (PWA; nothing is cached offline)
   over the WebSocket as mail arrives.
 - **Your reply** — under the mail it answers: To and From with what is known about the
   address, Write and Preview, the text, and *Checks on this text* (first when a check
-  found something, last when all are clear). Its last line is Redraft, Discard draft,
-  Save draft and Send…. Send opens a pre-send check popup: hard
+  found something, last when all are clear). Its last line is Redraft, Discard draft
+  and Send…. As soon as the text differs from what you opened or last saved, a bar at the
+  top offers Save and Discard changes. Send opens a pre-send check popup: hard
   failures (empty body, placeholders, an invalid or blocked recipient) hide Send;
   warnings, including an address you have never written to, need an explicit
   "I've read these warnings" tick. What you type is saved by itself about a second after

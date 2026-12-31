@@ -82,8 +82,8 @@ tokens only**, never a literal colour:
 | `--radius-sm` / `--radius-md` / `--radius-lg` | Radii; `--radius-md` is the standard. |
 | `--font-sans` / `--font-mono` | UI text / code blocks, `.bb-mono`, `<code>`/`<pre>`. |
 
-The settings and setup pages also load the bundle's component layer (`ui-components.css`):
-`.ui-settings-page`, `.ui-setting` rows, `.ui-savebar`. ThemeForge's `ui-components.js` is not
+Every page loads the bundle's component layer (`ui-components.css`):
+`.ui-settings-page`, `.ui-setting` rows, `.ui-savebar`. The kit's `ui-components.js` is not
 in the copy: NiceGUI owns the DOM, so `settings_kit.py` writes the same markup and does the
 behaviour in Python.
 
@@ -274,8 +274,12 @@ its icons, hints and the search entries are in `pages/settings/__init__.py`. Rul
 - **Switches and menus save at once** and say *Saved*. Text saves when the field is left.
 - **A refused value stays in the field**, with the reason under it and *Put back the saved
   value*. The stored setting is not touched.
-- **Values that only work together are one group** (`kit.SaveGroup`): *Test connection*,
-  *Discard changes*, *Save changes*. Nothing is stored before Save.
+- **Values that only work together are one group** (`kit.SaveGroup`), with *Test connection*.
+  Nothing is stored before Save.
+- **One save bar per pane or editor** (`kit.SaveBar`): there only while something differs from
+  what is saved, at the top of what scrolls, *Discard* and *Save* (editors: *Discard changes*).
+  A form registers with it (`kit.FormPart`, `autosave.EditorPart`); it has no save button of
+  its own. A failed save is said in the bar and the typed text stays.
 - **Facts are facts** (`kit.facts()`), not switched-off controls; a command to run is
   `kit.command()`, with Copy.
 - **Adding something is behind its button** (`kit.add_panel`). Removing asks first or gives Undo.
@@ -396,7 +400,7 @@ security actions, the user opens the provider's known site independently.
 
 - **Sentence case everywhere**: headings, buttons, badges, table heads. No capitals for
   weight.
-- **Buttons are verbs**: `"Reply"`, `"Release"`, `"Save changes"`, `"Change password"`.
+- **Buttons are verbs**: `"Reply"`, `"Release"`, `"Discard changes"`, `"Change password"`.
   A button that opens a dialog before it acts ends in "…" (`"Send…"`, `"Until…"`).
 - **Plain words.** Name what a person sees ("Incoming mail server"), not the config key.
 - **Security copy is short, factual, and names the mechanism**, not just

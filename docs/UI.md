@@ -12,7 +12,8 @@ looks and words; read it before a visible change.
 | Contacts, printing | `pages/contacts.py`, `print_mail.py` |
 | Server folders | `pages/folders.py`; the IMAP work is in `mail/server_folders.py` |
 | A settings section | its file in `pages/settings/`; the list and search are in `__init__.py` there |
-| Rows, saving, "Saved.", refused values, the save bar | `settings_kit.py`, `static/mf-settings.css` |
+| Rows, saving, "Saved.", refused values | `settings_kit.py`, `static/mf-settings.css` |
+| The save bar (settings panes and editors) | `settings_kit.SaveBar`; `autosave.EditorPart` for the editors; editor position in `theme.py` |
 | Questions before a send or delete | `confirm.py` |
 | Old addresses | `old_routes.py` |
 | The themes in the list | `settings` in `forgeui.json`, then `cp forgeui.json src/mailforge/ui/forgeui.json`; a test compares them |

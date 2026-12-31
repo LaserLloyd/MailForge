@@ -198,6 +198,11 @@
   }
 }
 
+/* Close settings: a finger-sized target below a desktop's width and on touch screens. */
+@media (max-width: 1099.98px), (pointer: coarse) {
+  #mf-settings > .ui-settings-page__close { width: 44px; height: 44px; }
+}
+
 /* ---- Tap targets on touch screens -------------------------------------------------------------- */
 @media (pointer: coarse) {
   #mf-settings .mf-pane :is(.btn-primary, .btn-secondary, .ui-btn):not(.mf-nothing) { min-height: 44px; }

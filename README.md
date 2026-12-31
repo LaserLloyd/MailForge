@@ -49,7 +49,7 @@ Email triage that runs on your own machine: it screens and sorts incoming mail, 
 - Sign-in by PIN or password, with recovery that needs only access to the machine ([Accounts](docs/accounts.md))
 - Runs as a background service or in Docker on Linux, Windows and macOS; demo mode with fictional mail ([Install](docs/install.md), [Commands](docs/commands.md#demo-mode))
 
-Current version: 0.18.0, see the [changelog](CHANGELOG.md).
+Current version: 0.19.0, see the [changelog](CHANGELOG.md).
 
 ## Quick start
 
@@ -131,6 +131,7 @@ Published by Laser Lloyd, https://www.laserlloyd.com
 
 ## Recent updates
 
+- **2027-01-01 (0.19.0):** Saving is in plain sight: a bar with Save and Discard appears at the top as soon as something differs from what is saved, in Settings and while you write. Settings has a Close button. The interface kit is now CoreForge 3.0.
 - **2026-12-31:** The interface kit is on its release 2.6.2: the Enter that ends a Japanese, Chinese or Korean word no longer saves a form, in Safari too.
 - **2026-12-31 (0.18.0):** Several signatures per mailbox: pick one for each mail in the editor, with a default for new mail and another for replies.
 - **2026-12-30 (0.17.0):** A star that your other mail programs show too, an address book, printing, and drafts begun on another device can be finished here.

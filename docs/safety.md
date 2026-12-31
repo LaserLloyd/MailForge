@@ -53,7 +53,7 @@ bypassed, the worst case stays bounded — the only thing the model can do is
   mail may already be out.
 - **Autosave never sends and is not shown to agents.** What you type is kept in a working
   copy of the draft. Agents, the API and the bridge keep seeing only what you saved with
-  Save draft (or sent); a new mail you never saved is not listed to them at all. A second
+  Save (or sent); a new mail you never saved is not listed to them at all. A second
   window cannot overwrite the first silently: the later save is refused and you choose.
   A link or a prefilled form saves nothing until you change something.
 - **Deleting a mail for good takes what was the mail's, never what you wrote.** Its text, its

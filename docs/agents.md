@@ -22,7 +22,7 @@ a test fails if a send-like one appears.
 
 ## Set one up
 
-In the web UI: Settings, Agents, Add agent. The page shows the key once.
+In the web UI: Settings, Agents, Add agent, then Add agent in the bar at the top. The page shows the key once.
 Pick a preset to start from, then adjust the grid.
 
 On the command line:
