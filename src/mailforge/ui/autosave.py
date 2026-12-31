@@ -20,6 +20,7 @@ from typing import Any, Callable
 from nicegui import ui
 
 from ..db.draft_work_store import DraftConflict
+from . import settings_kit as kit
 
 log = logging.getLogger(__name__)
 
@@ -254,3 +255,43 @@ class Autosave:
         self.rev = int(rev)
         self._say("")
         self._show_conflict()
+
+
+class EditorPart(kit.Part):
+    """An editor's text in the save bar: it waits while the text differs from what it was when
+    the page opened or Save was last pressed. Autosave keeps its own copy meanwhile.
+
+    ``read()`` gives the fields as they are, ``restore(values)`` puts them back (and saves),
+    ``on_save()`` is the Save action; both give the reason when they could not."""
+
+    def __init__(self, bar: kit.SaveBar, saver: Autosave, *, read: Callable[[], tuple[str, ...]],
+                 restore: Callable[[tuple[str, ...]], str | None], on_save: Callable[[], str | None],
+                 editable: Callable[[], bool] = lambda: True) -> None:
+        self.bar, self.saver, self.read = bar, saver, read
+        self._restore, self._save, self.editable = restore, on_save, editable
+        self.baseline = read()
+        bar.add("editor", self)
+
+    def rebase(self) -> None:
+        """What the editor shows now counts as saved."""
+        self.baseline = self.read()
+        self.bar.draw()
+
+    def count(self) -> int:
+        if self.saver.stopped or not self.editable():
+            return 0
+        return int([v.strip() for v in self.read()] != [v.strip() for v in self.baseline])
+
+    def message(self) -> str:
+        if self.saver.failed or self.saver.conflict:
+            return "Changed. Not saved yet."
+        return "Changed. A copy is saved by itself."
+
+    async def save(self) -> str | None:
+        reason = self._save()
+        if reason is None:
+            self.baseline = self.read()
+        return reason
+
+    def discard(self) -> str | None:
+        return self._restore(self.baseline)

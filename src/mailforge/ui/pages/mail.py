@@ -938,6 +938,8 @@ def _message_reader(
 
     # Filled at the end, when everything it leads to exists (the translation, the draft).
     actions_slot = ui.element("div").classes("contents")
+    # the reply's save bar goes here: above the mail, so it is in view wherever the mail is read
+    editor_bar_host = ui.element("div").classes("contents")
 
     from ..agent_history import render_history
 
@@ -1094,13 +1096,14 @@ def _message_reader(
 
     def _show_editor() -> None:
         editor_box.clear()
+        editor_bar_host.clear()
         bar["editing"] = True
         if "reply_btn" in bar:  # the editor has its own Send: one Reply is enough
             bar["reply_btn"].set_visibility(False)
         with editor_box:
             saver = detail_page.render(
                 store, settings, int(_value(working, "id")), bridge,
-                embedded=True, back_url=self_url,
+                embedded=True, back_url=self_url, bar_host=editor_bar_host,
             )
         if hooks is not None and saver is not None:
             hooks["leave"] = saver  # flushed before the editor is taken away

@@ -21,9 +21,9 @@ from ...response_templates import expand_template
 from ...security.inbound_screening import ai_may_read
 from ... import signatures
 from ...signatures import append_signature, signature_for
-from .. import draft_files, format_bar, presend, signature_menu, theme
+from .. import draft_files, format_bar, presend, settings_kit as kit, signature_menu, theme
 from ..address_field import AddressField
-from ..autosave import Autosave
+from ..autosave import Autosave, EditorPart
 from ..confirm import ask_first
 from ..markdown import safe_markdown
 
@@ -656,6 +656,7 @@ def render(
         "loaded": original.strip(),
         "edited": bool(int(_value(saved, "human_edited", 0) or 0)) if saved is not None else True,
     }
+    state["new"] = saved is None  # not yet saved with a button
     if saved is None:
         # New message or reply: sign it with the From mailbox's signature.
         state["body"] = append_signature(state["body"], signature_for(
@@ -745,6 +746,10 @@ def render(
     def _typed(key: str, value: Any) -> None:
         state[key] = value or ""
         saver.touch()
+        bar.draw()
+
+    bar = kit.SaveBar(discard_label="Discard changes")
+    bar.el.classes("mf-editorbar").style("max-width: 820px")
 
     with ui.card().classes("w-full bb-card mf-autosave").style(
         "gap: 12px; padding: 16px; max-width: 820px"
@@ -762,6 +767,7 @@ def render(
             state.update({"from": value})
             show_signature()
             saver.touch()
+            bar.draw()
 
         if saved is not None and saved["about_message_id"] is not None and (
                 saved["compose_kind"] is None or (shown_kind == "reply" and in_reply_to is None)):
@@ -1040,14 +1046,12 @@ def render(
                 state["edited"] = True
             return bool(state["edited"] or not state["author"] or changed)
 
-        def _save() -> None:
+        def _save() -> str | None:
             frm, to_addr, cc_v, bcc_v, subject_v, body_v = _values()
             if not any((to_addr, cc_v, bcc_v, subject_v, body_v)):
-                ui.notify("Add a recipient, subject, or message before saving.", type="warning")
-                return
+                return "Add a recipient, subject, or message before saving."
             if saver.conflict:
-                ui.notify(saver.why_not(), type="warning")
-                return
+                return saver.why_not()
             try:
                 _ensure()
                 _id, rev = save_for_send(
@@ -1057,13 +1061,47 @@ def render(
                 )
                 saver.saved(rev)
                 _note_edit(body_v)
+                state["new"] = False
                 ui.notify("Draft saved locally.", type="positive")
             except DraftConflict as e:
                 saver.set_conflict(e.reason)
-                ui.notify(f"Not saved: {e}", type="negative")
+                return f"Not saved: {e}"
             except Exception as e:  # noqa: BLE001
                 log.exception("manual draft save failed")
-                ui.notify(f"Save draft failed: {e}", type="negative")
+                return f"Save draft failed: {e}"
+            return None
+
+        def _read() -> tuple[str, ...]:
+            return (str(from_sel.value or ""), to_field.value, cc_field.value, bcc_field.value,
+                    str(subj_in.value or ""), str(body_in.value or ""))
+
+        def _restore(values: tuple[str, ...]) -> str | None:
+            """Discard changes: the text goes back and that is saved. A new mail never saved
+            with the button leaves no draft behind, unless files hang on it."""
+            frm, to_v, cc_v, bcc_v, subject_v, body_v = values
+            from_sel.value = frm  # first: it moves the signature, the body below has the last word
+            to_field.input.value, cc_field.input.value, bcc_field.input.value = to_v, cc_v, bcc_v
+            subj_in.value, body_in.value = subject_v, body_v
+            _refresh_warn()
+            if state["new"] and (state["id"] is None
+                                 or not store.list_draft_attachments(state["id"])):  # type: ignore[attr-defined]
+                if state["id"] is not None:
+                    rev = saver.rev
+                    saver.stop()
+                    try:
+                        store.delete_open_draft(int(state["id"]))  # type: ignore[attr-defined]
+                    except Exception as e:  # noqa: BLE001
+                        log.exception("could not remove the unsaved new draft")
+                        saver.resume(rev)
+                        return f"Not discarded: {e}"
+                    state["id"] = None
+                    discard_btn.set_visibility(False)
+                    badge_box.clear()
+                    ui.run_javascript("history.replaceState(history.state, '', '/compose')")
+                saver.resume(0)
+                return None
+            saver.touch()
+            return None if saver.save_now() else saver.why_not()
 
         def _discard() -> None:
             if state["id"] is None:
@@ -1180,6 +1218,8 @@ def render(
                 ui.run_javascript("history.replaceState(history.state, '', '/compose')")
                 title_lbl.set_text("New mail")
                 saver.resume(0)  # whatever is typed from here on is a new mail, and is saved
+                state["new"] = True
+                part.rebase()
 
                 def _fresh_page() -> None:
                     if state["id"] is None and not saver.dirty and not refresh_files.busy():
@@ -1234,10 +1274,8 @@ def render(
                 "Discard draft", _discard,
             )).props("outline no-caps color=negative data-testid=compose-discard")
             discard_btn.set_visibility(state["id"] is not None)
-            with ui.row().classes("no-wrap").style("gap: 8px"):  # they wrap as one
-                ui.button("Save draft", icon="save", on_click=_save).props(
-                    "outline no-caps color=primary data-testid=compose-save"
-                )
-                ui.button("Send…", icon="send", on_click=_confirm).props(
-                    "unelevated no-caps color=primary data-testid=editor-send"
-                )
+            ui.button("Send…", icon="send", on_click=_confirm).props(
+                "unelevated no-caps color=primary data-testid=editor-send"
+            )
+
+        part = EditorPart(bar, saver, read=_read, restore=_restore, on_save=_save)

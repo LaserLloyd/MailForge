@@ -27,6 +27,7 @@ Approvals are rate-limited per hour via ``settings.security.approvals_per_hour``
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -40,14 +41,14 @@ from ...db.draft_work_store import DraftConflict
 from ...mail.markdown import markdown_to_safe_html
 from ...security import run_output_guardrails
 from ...security.inbound_screening import ai_may_read
-from .. import format_bar, signature_menu, theme
+from .. import format_bar, settings_kit as kit, signature_menu, theme
 from ... import signatures
 from ...signatures import append_signature, signature_for
 from .. import links as links_ui
 from .. import markdown as markdown_ui
 from ..interrupt import ApprovalRecord
 from .. import draft_files, presend
-from ..autosave import Autosave
+from ..autosave import Autosave, EditorPart
 from ..confirm import ask_first
 from . import assistant
 
@@ -497,6 +498,7 @@ def render(
     *,
     embedded: bool = False,
     back_url: str = "/drafts",
+    bar_host: Any = None,
 ) -> Autosave | None:
     """Render the draft editor (spec §5, §9).
 
@@ -548,6 +550,7 @@ def render(
         "draft_state": str(draft["state"] or "").upper(),
         "loaded": original.strip(),
         "orig_edited": bool(int(_value(draft, "human_edited", 0) or 0)),
+        "applied": False,
     }
 
     # --- header row -----------------------------------------------------------
@@ -657,6 +660,13 @@ def render(
     def _typed() -> None:
         if state["draft_state"] in EDITABLE:
             saver.touch()
+        bar.draw()
+
+    # The save bar: at the top of the page, or under the reader's actions (``bar_host``), so it
+    # stays in view while a long mail scrolls.
+    with bar_host or contextlib.nullcontext():
+        bar = kit.SaveBar(discard_label="Discard changes")
+    bar.el.classes("mf-editorbar")
 
     if not embedded:
         with ui.row().classes("w-full no-wrap").style("gap: 10px"):
@@ -739,6 +749,7 @@ def render(
 
     # --- the reply: who it goes to, the text, what can be done with it ----------
     editor = ui.element("div").classes("bb-card w-full mf-editor mf-autosave")
+    kit.props(editor, data_ui_savebar="top")  # a field the keyboard moves to stops below the bar
     with editor:
         with ui.column().classes("mf-editor__head"):
             with ui.row().classes("w-full items-center").style("gap: 4px 12px"):
@@ -842,6 +853,7 @@ def render(
         _sync_buttons()
 
     def _apply_ai_body(body: str, _draft_id: int) -> None:
+        state["applied"] = True  # the saved text changed, not just the editor's
         saver.saved(saver.rev + 1)  # the revision was written as one owner's save
         # The new text is signed like the one it replaces.
         old = str(state["body"] or "")
@@ -893,7 +905,7 @@ def render(
         source_ok = source_identity != "unresolved"
         people_btn.set_visibility(_sendable())  # a held or blocked reply is not a way around that
         approve_btn.set_enabled(_sendable() and body_ok and source_ok)
-        save_btn.set_enabled(_editable())
+        bar.draw()
         reject_btn.set_enabled(state["draft_state"] not in {"SENT", "REJECTED", "APPROVED"})
         if files_state["shown"] != state["draft_state"]:  # not on every keystroke
             files_state["shown"] = state["draft_state"]
@@ -907,19 +919,16 @@ def render(
             except Exception:  # noqa: BLE001
                 log.exception("could not record the owner's edit")
 
-    def _save_changes() -> None:
+    def _save_changes() -> str | None:
         if not _editable():
-            ui.notify("This draft is immutable in its current state.", type="warning")
-            return
+            return "This draft is immutable in its current state."
         if _refuse_if_stale(EDITABLE):
-            return
+            return "Not saved: the draft changed in the meantime."
         if saver.conflict:
-            ui.notify(saver.why_not(), type="warning")
-            return
+            return saver.why_not()
         body = str(state["body"] or "").strip()
         if not _has_text(body):
-            ui.notify("Draft body is empty. Draft or write a response first.", type="negative")
-            return
+            return "Draft body is empty. Draft or write a response first."
         participants = _participants()
         edited = {
             "recipient": recipient,
@@ -941,8 +950,7 @@ def render(
             )
         except Exception as e:  # noqa: BLE001
             log.exception("guardrail re-run failed")
-            ui.notify(f"Guardrail error (send blocked): {e}", type="negative")
-            return
+            return f"Guardrail error (send blocked): {e}"
 
         guard_box.clear()
         # One write. Blocked text is kept, but the draft's state does not move.
@@ -957,13 +965,12 @@ def render(
         except DraftConflict as e:
             if not _refuse_if_stale(EDITABLE):
                 saver.set_conflict(e.reason)
-                ui.notify(f"Not saved: {e}", type="negative")
-            return
+            return f"Not saved: {e}"
         except Exception as e:  # noqa: BLE001
             log.exception("saving the draft failed")
-            ui.notify(f"Save draft failed: {e}", type="negative")
-            return
+            return f"Save draft failed: {e}"
         saver.saved(rev)
+        state["applied"] = False
         _mark_edited(body)
         if not report.passed:
             _audit(store, "guardrail", "block", draft["id"], {"reasons": report.reasons})
@@ -975,10 +982,26 @@ def render(
                     ui.label(f"• {reason}").style("color: var(--danger-text); font-size: 13px")
                 ui.code(json.dumps(report.flags, indent=2, default=str)).classes("w-full")
             ui.notify("Current draft is blocked by guardrails.", type="negative")
-            return
+            return None
         state["draft_state"] = new_state
         ui.notify("Draft saved; checks passed. Nothing was sent.", type="positive")
         _sync_buttons()
+        return None
+
+    def _restore(values: tuple[str, ...]) -> str | None:
+        """Discard changes: the text goes back to what it was, and that is saved."""
+        _set_text(values[0])
+        if state["applied"]:  # an AI version was saved into the draft: take it out again
+            try:
+                rev = store.save_draft_by_hand(  # type: ignore[attr-defined]
+                    int(draft["id"]), **_fields(), body=values[0], expect_rev=saver.rev)
+            except Exception as e:  # noqa: BLE001
+                log.exception("could not put the earlier text back")
+                return f"Not discarded: {e}"
+            saver.saved(rev)
+            state["applied"] = False
+            return None
+        return None if saver.save_now() else saver.why_not()
 
     def _participants() -> set[str]:
         people: set[str] = set()
@@ -1161,13 +1184,11 @@ def render(
         )).props(
             "outline no-caps color=negative data-testid=editor-discard"
         )
-        with ui.row().classes("no-wrap").style("gap: 8px"):  # they wrap as one
-            save_btn = ui.button("Save draft", icon="save", on_click=_save_changes).props(
-                "outline no-caps color=primary data-testid=editor-save"
-            )
-            approve_btn = ui.button(
-                "Send…", icon="send", on_click=_approve_and_send
-            ).props("unelevated no-caps color=primary data-testid=editor-send")
+        approve_btn = ui.button(
+            "Send…", icon="send", on_click=_approve_and_send
+        ).props("unelevated no-caps color=primary data-testid=editor-send")
 
     _sync_buttons()
+    EditorPart(bar, saver, read=lambda: (str(state["body"] or ""),), restore=_restore,
+               on_save=_save_changes, editable=_editable)
     return saver

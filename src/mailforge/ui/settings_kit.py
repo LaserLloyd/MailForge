@@ -921,6 +921,7 @@ class SaveBar:
             self.words = _tag("", "span", "ui-savebar__text", role="status", aria_live="polite")
             self.discard_button = button(discard_label, "secondary", on_click=self.discard, id=f"{id}-discard")
             self.discard_button._props["data-ui-discard"] = True
+            self.discard_button.mark("save-bar-discard")
             self.save_button = button("Save", "primary", on_click=self.save, id=f"{id}-save")
             self.save_button._props["data-ui-save"] = True
             self.save_button.mark("save-bar-save")

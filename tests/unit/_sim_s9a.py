@@ -407,7 +407,7 @@ async def test_saving_an_agent_draft_records_the_owners_edit(tmp_path):
                 events.handle_event(lst.handler, events.GenericEventArguments(
                     sender=area, client=area.client, args="Sure, Friday works. And a change."))
         await asyncio.sleep(0.3)
-        user.find(kind=ui.button, content="Save draft").click()
+        user.find(marker="save-bar-save").click()
         await asyncio.sleep(0.6)
         assert store.get_draft(did)["body"].endswith("And a change.")
         assert int(store.get_draft(did)["human_edited"]) == 1

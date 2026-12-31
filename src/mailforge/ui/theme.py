@@ -725,7 +725,9 @@ a.mf-folder:hover { background: var(--surface-3); }
 }
 
 /* the open mail */
-.bb-mail-pane { min-width: 0; container: pane / inline-size; overflow-y: auto; padding: 18px 24px 32px; gap: 12px;
+/* positioned: the hidden file picker inside stays in this scroller, else the whole page scrolls and the
+   top of the pane goes under the header */
+.bb-mail-pane { position: relative; min-width: 0; container: pane / inline-size; overflow-y: auto; padding: 18px 24px 32px; gap: 12px;
   flex-wrap: nowrap; }
 .bb-mail-pane > * { flex: 0 0 auto; }
 .bb-mail-pane--page { overflow: visible; padding: 0 0 32px; }

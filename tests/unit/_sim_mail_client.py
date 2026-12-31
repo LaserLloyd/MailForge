@@ -352,6 +352,46 @@ async def test_discard_deletes_the_draft(tmp_path):
     store.close()
 
 
+# --- the save bar ------------------------------------------------------------
+def _bar(user):
+    return next(e for e in user.client.elements.values() if e._props.get("id") == "mf-savebar")
+
+
+async def test_discarding_a_new_mail_leaves_an_empty_form_and_no_draft(tmp_path):
+    store, _ = _store(tmp_path)
+    async with user_simulation(_compose_root(store)) as user:
+        await user.open("/")
+        assert not _bar(user).visible, "nothing typed, nothing shown"
+        message = _labelled(user, ui.textarea, "Message")
+        opened = message.value
+        message.value = "half a thought"
+        assert _bar(user).visible
+        assert await _until(lambda: len(_rows(store)) == 1)
+        user.find(marker="save-bar-discard").click()
+        assert await _until(lambda: _rows(store) == [])
+        await asyncio.sleep(0.3)  # the autosave does not bring it back
+        assert _rows(store) == [] and message.value == opened and not _bar(user).visible
+    store.close()
+
+
+async def test_discard_changes_goes_back_to_what_the_button_saved(tmp_path):
+    store, _ = _store(tmp_path)
+    did = _manual(store)
+    async with user_simulation(_compose_root(store, draft_id=did)) as user:
+        await user.open("/")
+        message = _labelled(user, ui.textarea, "Message")
+        message.value = "Hi Bob, and more"
+        user.find(marker="save-bar-save").click()
+        assert await _until(lambda: store.get_draft(did)["body"] == "Hi Bob, and more")
+        assert await _until(lambda: not _bar(user).visible)
+        message.value = "scrap that"
+        assert _bar(user).visible
+        user.find(marker="save-bar-discard").click()
+        assert message.value == "Hi Bob, and more" and not _bar(user).visible
+        assert store.get_draft(did)["body"] == "Hi Bob, and more"
+    store.close()
+
+
 # --- sending keeps the thread, then a clean form ---------------------------
 class _Server:
     sent: list = []
@@ -408,10 +448,12 @@ async def test_a_reopened_reply_stays_in_its_thread_and_the_form_is_clean(
         await asyncio.sleep(0.4)
         assert len(_rows(store)) == 1 and _rows(store)[0]["state"] == "SENT"
         assert store.get_message(mid)["answered_at"]
+        assert not _bar(user).visible, "after Send nothing waits"
         # a new mail begun before the page would have gone to a fresh one is kept, and stays
         gone: list[str] = []
         monkeypatch.setattr(ui.navigate, "to", lambda url, *a, **k: gone.append(url))
         _labelled(user, ui.textarea, "Message").value = "the next mail"
+        assert _bar(user).visible
         assert await _until(lambda: len(_rows(store)) == 2)
         new = _rows(store)[1]
         assert store.working_copy(new["id"])["body"] == "the next mail"
@@ -510,7 +552,7 @@ async def test_reply_editor_autosaves_and_save_is_one_write(tmp_path):
         _type_reply(user, "typed by hand")
         assert await _until(lambda: store.working_copy(did) is not None)
         assert store.get_draft(did)["body"] == "Sure."  # machines still see the saved text
-        user.find(kind=ui.button, content="Save draft").click()
+        user.find(marker="save-bar-save").click()
         assert await _until(lambda: store.get_draft(did)["body"] == "typed by hand")
         assert store.working_copy(did) is None and store.get_draft(did)["edit_rev"] == 2
     async with user_simulation(root) as user:
