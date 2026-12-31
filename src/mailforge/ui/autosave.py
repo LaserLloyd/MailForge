@@ -264,6 +264,8 @@ class EditorPart(kit.Part):
     ``read()`` gives the fields as they are, ``restore(values)`` puts them back (and saves),
     ``on_save()`` is the Save action; both give the reason when they could not."""
 
+    asks_on_leave = False  # autosave has the text already
+
     def __init__(self, bar: kit.SaveBar, saver: Autosave, *, read: Callable[[], tuple[str, ...]],
                  restore: Callable[[tuple[str, ...]], str | None], on_save: Callable[[], str | None],
                  editable: Callable[[], bool] = lambda: True) -> None:

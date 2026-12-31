@@ -367,7 +367,8 @@ def _add_form(ctx: Ctx, sites: dict[str, str], default_site: str, *, open: bool 
         except Exception as e:  # noqa: BLE001
             log.exception("add mailbox failed")
             return f"Could not add the mailbox: {kit.reason_of(e)}"
-        form.clear("secret")
+        form.reset()  # the mailbox exists now: nothing waits, so the reload asks nothing
+        ctx.bar.draw()
         presend.safe_notify(client, f"Added {account.username}. MailForge starts collecting its "
                                     "mail the next time you open the inbox.", type="positive", timeout=10000)
         presend.safe_ui(client, ui.navigate.reload)

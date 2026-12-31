@@ -10,6 +10,7 @@ Published by Laser Lloyd — https://www.laserlloyd.com
 - **Close** on Settings goes back to the page it was opened from.
 - On a wide screen, opening a reply no longer scrolls the whole page and pushes the top of the mail under the header.
 - The interface kit is now CoreForge 3.0.
+- Leaving a Settings page while its bar shows asks first, on every pane as it did for mail servers. Mail you are writing never asks: it is saved by itself.
 
 ## 0.18.0 — 2026-12-31
 

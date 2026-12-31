@@ -881,8 +881,8 @@ class Part:
     """Something a :class:`SaveBar` saves. ``count()`` is how many changes wait (0: nothing)."""
 
     save_label = "Save"
-    #: leaving the page with these changes asks first (the browser's own question)
-    asks_on_leave = False
+    #: leaving the page with these changes asks first (the browser's own question), as the kit's bar does
+    asks_on_leave = True
 
     def count(self) -> int:
         raise NotImplementedError
@@ -1036,8 +1036,6 @@ class SaveGroup(Part):
     every field first, and a field that is wrong keeps its text with the reason under it.
     ``Test connection`` tries what is in the fields now.
     """
-
-    asks_on_leave = True
 
     def __init__(self, prefix: str, *, bar: SaveBar, on_save: Callable[[dict[str, Any]], None],
                  on_test: Callable[[dict[str, Any]], str] | None = None,
