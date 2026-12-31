@@ -373,10 +373,10 @@ async def test_spam_page_follows_changes_made_in_another_tab(tmp_path):
 
 async def test_taxes_export_leaves_out_mail_deleted_after_the_page_was_drawn(tmp_path):
     store, ids = build_store(tmp_path / "l.db")
-    from datetime import datetime
+    year = int(str(store.get_message(ids["receipt_coffee"])["received_at"])[:4])  # the made-up mail's
 
     def root():
-        taxes_page.render(store, year=datetime.now().year)
+        taxes_page.render(store, year=year)
 
     async with user_simulation(root) as user:
         await user.open("/")
