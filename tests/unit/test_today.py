@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -12,7 +13,21 @@ from mailforge.triage import needs as N
 from mailforge.triage import tags as T
 from mailforge.triage import today as TD
 
-NOW = datetime.now().astimezone()
+# One moment for the whole file. With the real clock a run over midnight counted a day more than the test had written down.
+NOW = datetime(2026, 12, 15, 12, 0).astimezone()
+
+
+class Clock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
+
+@pytest.fixture(autouse=True)
+def one_moment(monkeypatch):
+    for name, module in list(sys.modules.items()):
+        if name.startswith("mailforge") and getattr(module, "datetime", None) is datetime:
+            monkeypatch.setattr(module, "datetime", Clock)
 
 
 def _day(n: int) -> str:
@@ -26,7 +41,7 @@ def _add(store, key, sender, subject, body, *, days=0.0, state="new", bulk=False
     mid = store.insert_message(
         account_id=acc, folder="INBOX", uid=uid, message_id=f"<{key}@example.test>", thread_id=key,
         from_addr=sender, from_name=key, to_addrs="me@example.com", cc_addrs="", subject=subject,
-        received_at=(datetime.now(timezone.utc) - timedelta(days=days)).isoformat(), raw_html=None,
+        received_at=(NOW.astimezone(timezone.utc) - timedelta(days=days)).isoformat(), raw_html=None,
         sanitized_text=body, has_attachments=0, link_count=0, screening_status=status,
         header_meta='{"list_unsubscribe": true}' if bulk else None)
     store.on_ingested(mid)
@@ -175,7 +190,7 @@ def test_remind_choices_are_all_in_the_future_on_every_weekday():
 def _sent(store, to, subject, body, days):
     rid = store.begin_send_record("me@example.com", to, subject, body)
     store.finish_send_record(rid, "SENT")
-    at = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    at = (NOW.astimezone(timezone.utc) - timedelta(days=days)).isoformat()
     store.conn.execute("UPDATE sent_messages SET created_at=?, completed_at=? WHERE id=?", (at, at, rid))
     store.conn.commit()
     return rid
@@ -197,7 +212,7 @@ def test_unanswered_questions_are_listed_until_any_answer_or_stop(store):
 
 def test_an_unconfirmed_or_failed_send_is_never_waiting(store):
     rid = store.begin_send_record("me@example.com", "a@b.example", "Q", "Can you?")
-    at = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    at = (NOW.astimezone(timezone.utc) - timedelta(days=8)).isoformat()
     store.conn.execute("UPDATE sent_messages SET created_at=? WHERE id=?", (at, rid))
     assert TD.unanswered(store) == []
 
