@@ -300,11 +300,11 @@ def test_git_commit_pin_in_a_vcs_requirement_is_not_a_secret():
 
 def test_the_shared_parts_public_address_is_allowed(tmp_path):
     probe = tmp_path / "rules.local.txt"
-    probe.write_text("themeforge\nzorblat\n", encoding="utf-8")
+    probe.write_text("themeforge\ncoreforge\nzorblat\n", encoding="utf-8")
     rules = scrub.load_local_rules(probe)
-    address = "https://github.com/LaserLloyd/ThemeForge"
-    link = f"[ThemeForge]({address}) and are committed here"
-    assert scrub.scan_text(link, rules=rules) == []
+    for address in ("https://github.com/LaserLloyd/ThemeForge", "https://github.com/LaserLloyd/CoreForge"):
+        link = f"[{address.rsplit('/', 1)[1]}]({address}) and are committed here"
+        assert scrub.scan_text(link, rules=rules) == []
     other = f"[x]({address.rsplit('/', 1)[0]}/zorblat-notes)"
     assert [h.match for h in scrub.scan_text(other, rules=rules)] == ["zorblat"]
 
