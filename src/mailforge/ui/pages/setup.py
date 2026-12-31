@@ -110,9 +110,7 @@ def render(store: object, settings: Any, bridge: object | None, *, draft: dict[s
     from . import settings as settings_pkg
 
     theme.apply()
-    ui.add_head_html(
-        f'<link rel="stylesheet" href="{theme.THEME_URL}/ui-components.css">\n'
-        f'<link rel="stylesheet" href="{settings_pkg.css_href()}">')
+    ui.add_head_html(f'<link rel="stylesheet" href="{settings_pkg.css_href()}">')
     ctx = Ctx(store=store, settings=settings, bridge=bridge)
     state: dict[str, Any] = {"step": "mailbox", "draft": dict(draft or {}), "account": None, "sel": "none",
                              "gate": ch.Gate(), "prefill": None, "probe": None}
@@ -289,6 +287,7 @@ def _ai(ctx: Ctx, state: dict[str, Any], go: Any) -> None:
                          "your mail text would stay on this computer.", id="setup-probe")
     state["prefill"] = local_prefill(found)
     state["after_save"] = lambda: go("pin")
+    ctx.bar = kit.SaveBar()
     with kit.section("Where the AI runs", "No AI is the default.", id="setup-ai"):
         ai_pane.picker(ctx, state, lambda: go("ai"))
     res = kit.result(id="setup-ai-result")

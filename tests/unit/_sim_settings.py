@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import pytest
+from nicegui import events
 from nicegui.testing import user_simulation
 
 from mailforge.config import IMAPAccount, Settings, SMTPAccount
@@ -168,9 +169,19 @@ async def test_ai_pane_shows_status_four_levels_and_the_chosen_form(tmp_path):
         hints = [e for e in els if "ui-check__hint" in e.classes]
         assert len(hints) == 4 and all(len(h._text) > 20 for h in hints)  # a sentence each
         ids = {e._props["id"] for e in els if "id" in e._props}
-        assert {"ai-hosted-provider-c", "ai-hosted-url-c", "ai-hosted-model-c", "ai-hosted-key-c", "ai-save"} <= ids
-        save = next(e for e in els if e._props.get("id") == "ai-save")
+        assert {"ai-hosted-provider-c", "ai-hosted-url-c", "ai-hosted-model-c", "ai-hosted-key-c"} <= ids
+        by_id = {e._props["id"]: e for e in els if "id" in e._props}
+        bar = by_id["mf-savebar"]
+        assert not bar.visible, "nothing differs from what is stored"
+        key = by_id["ai-hosted-key-c"]
+        for listener in list(key._event_listeners.values()):
+            if listener.type == "change":
+                events.handle_event(listener.handler, events.GenericEventArguments(
+                    sender=key, client=key.client, args={"value": "sk-made-up"}))
+        save = by_id["mf-savebar-save"]
+        assert bar.visible, "a first typed key is a change"
         assert save._props.get("disabled") is True, "Save for a hosted service is locked until Test passes"
+        assert any(getattr(c, "_text", "") == "Test it first, then save" for c in bar.default_slot.children)
     store.close()
 
 

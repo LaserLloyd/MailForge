@@ -240,18 +240,15 @@ def render_page(section: str | None, sub: str, arg: str, query: dict[str, str],
     ctx = Ctx(store=store, settings=settings, bridge=bridge)
     index = section is None
     key = section or DEFAULT_SECTION
-    from ... import theme
-
-    ui.add_head_html(  # the theme's component layer (badges, buttons, empty states), then ours
-        f'<link rel="stylesheet" href="{theme.THEME_URL}/ui-components.css">\n'
-        f'<link rel="stylesheet" href="{css_href()}">')
+    ui.add_head_html(f'<link rel="stylesheet" href="{css_href()}">')
 
     mod = SECTIONS.get(key)
     # The theme's own settings page: list first, then one section, on anything narrow. Which section
     # shows is a page of its own here, so its "ready" and "open" states are set by us, not its script.
     wrap = ui.element("div").classes("mf-settings-wrap ui-settings-page w-full")
-    kit.props(wrap, id="mf-settings", data_ui_ready=True, data_open=not index)
+    kit.props(wrap, id="mf-settings", data_ui_ready=True, data_open=not index, data_ui_closable=True)
     with wrap:
+        kit.close_button("Close settings", _CLOSE_JS, id="mf-settings-close")
         _nav(key if not index else None)
         with ui.element("div").classes("ui-settings-page__main"):
             pane = ui.element("section").classes("mf-pane ui-settings-pane")
@@ -268,8 +265,13 @@ def render_page(section: str | None, sub: str, arg: str, query: dict[str, str],
                     _back("/settings", "All settings", icon_only=True)
                 kit.heading(mod.TITLE)
                 kit.intro(mod.INTRO)
+            ctx.bar = kit.SaveBar()
             mod.render(ctx)
     ui.timer(0.05, lambda: ui.run_javascript(_JUMP_JS + SEARCH_JS), once=True)
+
+
+#: The page Settings was opened from (written by every other page, see ``theme.shell``), else the inbox.
+_CLOSE_JS = "() => { location.href = sessionStorage.getItem('mf-settings-from') || '/mail'; }"
 
 
 def _back(href: str, text: str, *, icon_only: bool = False) -> None:
@@ -296,6 +298,7 @@ def _sub_page(ctx: Ctx, key: str, mod: ModuleType, sub: str, arg: str, query: di
             return
         _back(f"/settings/{key}", mod.TITLE)
         kit.heading(name)
+        ctx.bar = kit.SaveBar()
         mod.sub(ctx, sub, arg, query)
         return
     pane.classes("mf-pane--wide")

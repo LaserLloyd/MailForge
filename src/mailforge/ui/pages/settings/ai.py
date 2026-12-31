@@ -114,11 +114,34 @@ def _build(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
     _advanced(ctx, ai)
 
 
+class _LevelPart(kit.Part):
+    """The chosen level and its form, as part of the pane's bar: it waits while the level or a
+    field differs from what is stored (a first typed key counts)."""
+
+    def __init__(self, form: kit.Form, *, level: str, stored: str, save: Any, discard: Any,
+                 blocked: Any) -> None:
+        self.form, self.level, self.stored = form, level, stored
+        self._save, self._discard, self._blocked = save, discard, blocked
+
+    def count(self) -> int:
+        return (self.level != self.stored) + len(self.form.changed())
+
+    def blocked(self) -> str:
+        return self._blocked()
+
+    async def save(self) -> str | None:
+        return await self._save()
+
+    def discard(self) -> None:
+        self._discard()
+
+
 def picker(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
     """The four level radios and the form of the chosen level (shared with the first-run wizard).
 
     ``state`` holds ``sel`` (the chosen level), ``gate`` and, optionally, ``prefill`` (url, model
-    to offer for the local level) and ``after_save`` (called instead of ``rebuild`` once saved)."""
+    to offer for the local level) and ``after_save`` (called instead of ``rebuild`` once saved).
+    Saving is the job of ``ctx.bar``, the pane's save bar."""
     holder: dict[str, Any] = {}
 
     def choose(level: str) -> None:
@@ -127,22 +150,31 @@ def picker(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
         slot = holder["slot"]
         slot.clear()
         with slot:
-            _level_form(ctx, state, rebuild)
+            _level_form(ctx, state, rebuild, discard)
+        ctx.bar.draw()
+
+    def discard() -> None:
+        level = effective_ai(ctx.settings).backend
+        ui.run_javascript(f"var e=document.querySelector('input[name=\"ai-level-level\"][value=\"{level}\"]');"
+                          "if(e)e.checked=true;")
+        form.now["level"] = level
+        choose(level)
 
     form = kit.Form("ai-level")
     form.radios("level", "Level", LEVEL_OPTIONS, state["sel"], on_change=choose)
     holder["slot"] = slot = ui.element("div").classes("mf-stack").style("margin-top: var(--space-1)")
     with slot:
-        _level_form(ctx, state, rebuild)
+        _level_form(ctx, state, rebuild, discard)
+    ctx.bar.draw()
 
 
 # ----------------------------------------------------------------------- one level's form
-def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
+def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any, discard: Any) -> None:
     settings = ctx.settings
     ai = effective_ai(settings)
     level = state["sel"]
     gate: ch.Gate = state["gate"]
-    form = kit.Form(f"ai-{level}")
+    form = kit.Form(f"ai-{level}", on_change=ctx.bar.draw)
     remote = level in ch.REMOTE_LEVELS
     holder: dict[str, Any] = {}
 
@@ -161,8 +193,8 @@ def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
 
             def fill(value: str) -> None:
                 url, model = ch.hosted_defaults(value)
-                kit.set_dom("ai-hosted-url-c", "value", url)
-                kit.set_dom("ai-hosted-model-c", "value", model)
+                form.set("url", url)
+                form.set("model", model)
 
             form.select("provider", "Provider", "Fills in the address and a model for you.",
                         ch.HOSTED_CHOICES, cur, on_change=fill)
@@ -184,11 +216,9 @@ def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
     if state.get("note"):
         kit.say(res, state["note"], True, clear_after=5.0)
         state["note"] = ""
-    with kit.actions():
-        if level != "none":
+    if level != "none":
+        with kit.actions():
             kit.button("Test", "secondary", on_click=lambda: _test(), id="ai-test")
-        save = kit.button("Save" if level != "none" else "Use no AI", "primary",
-                          on_click=lambda: _save(), id="ai-save", disabled=remote and gate.tested == "")
     if remote:
         kit.tag("Save unlocks after Test passes. You then see exactly what is sent before anything is saved.",
                 "p", "dev-group-hint", id="ai-gate-note")
@@ -220,7 +250,10 @@ def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
                 raise ValueError(why)
             backend = ch.backend_for(cand, typed) if level != "none" else None
         except ValueError as exc:
-            kit.say(res, f"Not saved: {kit.reason_of(exc)}" if holder.get("saving") else kit.reason_of(exc), False)
+            why = f"Not saved: {kit.reason_of(exc)}" if holder.get("saving") else kit.reason_of(exc)
+            holder["why"] = why
+            if not holder.get("saving"):
+                kit.say(res, why, False)
             return None
         return cand, backend, typed, ch.fingerprint(cand, typed)
 
@@ -236,41 +269,52 @@ def _level_form(ctx: Ctx, state: dict[str, Any], rebuild: Any) -> None:
         gate.tested = fp if ok else ""
         gate.confirmed = ""
         kit.say(res, text, ok)
-        if remote:
-            kit.props(save, disabled=not ok)
+        ctx.bar.draw()
 
-    async def _save() -> None:
+    async def _save() -> str | None:
         holder["saving"] = True
         prep = await _prepare()
         if prep is None:
-            return
+            return holder.get("why")
         cand, backend, typed, fp = prep
         if remote:
             if gate.tested != fp:
-                kit.say(res, "Not saved: " + ch.may_save(cand, fp, gate), False)
-                return
-            _disclosure_dialog(backend, lambda: _commit(cand, typed, fp, backend))
-            return
-        _commit(cand, typed, fp, backend)
+                return "Not saved: " + ch.may_save(cand, fp, gate)
 
-    def _commit(cand: Any, typed: str, fp: str, backend: Any) -> None:
+            def confirmed() -> None:
+                why = _commit(cand, typed, fp, backend)
+                if why:
+                    ctx.bar.fail(why)
+
+            _disclosure_dialog(backend, confirmed)  # nothing is saved until it is confirmed
+            return None
+        return _commit(cand, typed, fp, backend)
+
+    def _commit(cand: Any, typed: str, fp: str, backend: Any) -> str | None:
         if remote:
             gate.confirmed = fp
             why = ch.may_save(cand, fp, gate)
             if why:
-                kit.say(res, f"Not saved: {why}", False)
-                return
+                return f"Not saved: {why}"
         snap = ch.snapshot(settings)
         try:
             if typed.strip():
                 _store_key(level, typed)
             kit.persist(settings, lambda: ch.apply(settings, cand), lambda: ch.restore(settings, snap))
         except Exception as exc:  # noqa: BLE001 - shown, state rolled back
-            kit.say(res, f"Not saved: {kit.reason_of(exc)}", False)
-            return
+            return f"Not saved: {kit.reason_of(exc)}"
         _bridge_follows(ctx)
         state["note"] = "Saved."
+        form.reset()
+        form.on_change = None
+        ctx.bar.parts.pop("ai", None)
+        ctx.bar.draw()
         (state.get("after_save") or rebuild)()
+        return None
+
+    ctx.bar.add("ai", _LevelPart(
+        form, level=level, stored=ai.backend, save=_save, discard=discard,
+        blocked=lambda: "Test it first, then save" if remote and gate.tested == "" else ""))
 
 
 def _key_stored(ai: Any, level: str) -> bool:

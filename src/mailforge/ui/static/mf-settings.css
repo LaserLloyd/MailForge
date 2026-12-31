@@ -116,8 +116,10 @@
 #mf-settings .mf-more-body > .set-note:first-child { margin-top: var(--space-3); }
 #mf-settings .ui-details + .ui-details { margin-top: calc(var(--space-3) - var(--space-6)); }
 #mf-settings .ui-settings-group > .ui-details + .ui-details { margin-top: 0; }
-#mf-settings .ui-savebar { margin-top: 0; }
+/* The pane's save bar, under the app's header; the pane's own gap spaces it. */
+#mf-settings .ui-savebar { top: calc(56px + var(--space-2) + env(safe-area-inset-top)); margin: 0; }
 #mf-settings .ui-savebar.hidden { display: none; }
+#setup #mf-settings .ui-savebar { top: var(--space-2); }
 
 /* ---- Facts: things to know, drawn so nobody tries to change them ------------------- */
 #mf-settings .mf-facts { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-1) 0; }

@@ -96,6 +96,7 @@ def _theme_head() -> str:
         f' data-storage-key="{v["storage_key"]}"{optional}></script>\n'
         f'<script src="{THEME_URL}/adapters/quasar.js"></script>\n'
         f'<link rel="stylesheet" href="{THEME_URL}/ui-theme-base.css">\n'
+        f'<link rel="stylesheet" href="{THEME_URL}/ui-components.css">\n'  # the save bar, settings parts
         f"<style>{_CSS}</style>\n"
         f'<link rel="stylesheet" href="{THEME_URL}/ui-theme.css">\n'
         f'<link rel="stylesheet" href="{THEME_URL}/adapters/quasar.css">\n'
@@ -820,6 +821,13 @@ a.mf-folder:hover { background: var(--surface-3); }
 .q-dialog .set-result:empty { display: none; }
 .q-dialog .set-result[data-state="error"] { color: var(--danger-text); font-weight: 600; }
 .q-dialog .set-result[data-state="saved"] { color: var(--success-text); }
+/* The save bar of an editor: at the top of what scrolls, under the header (and under the mail's
+   actions where those are at the top). */
+.mf-editorbar.ui-savebar { top: calc(56px + var(--space-2) + env(safe-area-inset-top)); margin: 0;
+  width: 100%; box-sizing: border-box; }
+.mf-editorbar.ui-savebar.hidden { display: none; }
+.bb-mail-pane .mf-editorbar.ui-savebar { top: 44px; }
+.bb-mail-pane--page .mf-editorbar.ui-savebar { top: calc(56px + 58px + var(--space-2)); }
 /* one thing at a time: an open mail gets the screen, its actions the bottom edge */
 @container page (max-width: 779px) {
   .bb-mail-workspace { display: block; height: auto; overflow: visible; }
@@ -833,6 +841,8 @@ a.mf-folder:hover { background: var(--surface-3); }
   .bb-mail-pane { overflow: visible; padding: 0; position: relative; gap: 10px;
     min-height: calc(100dvh - 80px); }
   .has-selection .mf-step { position: absolute; top: 0; right: 0; }
+  .bb-mail-pane .mf-editorbar.ui-savebar, .bb-mail-pane--page .mf-editorbar.ui-savebar {
+    top: calc(56px + var(--space-2) + env(safe-area-inset-top)); }
   /* the mail comes first; its label and tags follow it */
   .bb-mail-pane .mf-quiet { order: 50; margin-top: 0; }
   .bb-mail-pane .mf-reader-actions { order: 99; position: sticky; top: auto; bottom: 0; z-index: 6; flex-wrap: nowrap;
@@ -1449,6 +1459,15 @@ def _nav_menu(active: str, store: object | None) -> None:
     _menu()
 
 
+_REMEMBER_JS = """<script>
+(function(){
+  function keep(){ if(!location.pathname.startsWith('/settings'))
+    sessionStorage.setItem('mf-settings-from', location.pathname + location.search); }
+  keep(); window.addEventListener('pagehide', keep);
+})();
+</script>"""
+
+
 @contextmanager
 def shell(
     active: str,
@@ -1459,6 +1478,8 @@ def shell(
 ) -> Iterator[None]:
     """Page chrome: palette + icon sidebar + header; yields the content column."""
     apply()
+    if active != "settings":  # Close on Settings goes back to the page it was opened from
+        ui.add_head_html(_REMEMBER_JS)
 
     drawer = ui.left_drawer(value=None, fixed=True).props(":breakpoint=1100 :width=210")
     with drawer:

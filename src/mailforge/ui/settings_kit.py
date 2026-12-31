@@ -14,16 +14,19 @@ How a value is saved (rule 6 of the standard):
   either step fails (:func:`persist`). A refused switch or select goes back to what is stored;
   a refused text keeps what was typed, with the reason under the field and a button that puts
   the stored value back;
-* values that only work together (one mail server) save as one group (:class:`SaveGroup`):
-  Test connection, and a bar with Discard and Save while something is not saved;
-* a form card (add a mailbox, the AI backend) saves with its ONE primary button and reads
-  its fields at that moment (:class:`Form`), so half-typed text is never saved;
+* values that only work together (one mail server) save as one group (:class:`SaveGroup`),
+  with Test connection beside the fields;
+* a form card (add a mailbox, the AI backend) reads its fields when it is saved
+  (:class:`Form`), so half-typed text is never saved;
+* both are saved by the one bar of the pane (:class:`SaveBar`), which shows only while
+  something is not saved;
 * a secret never comes back to the page: the field is always empty and says
   "Saved. Type a new one to replace it." when one is stored (``Form.text(stored_secret=...)``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
@@ -633,6 +636,14 @@ def button(text: str, kind: str = "secondary", *, on_click: Callable[..., Any] |
     return b
 
 
+def close_button(label: str, js: str, *, id: str) -> Any:
+    """The settings page's Close (the kit's finished markup): first in the page; ``js`` runs on a press."""
+    b = ui.element("button").classes("ui-settings-page__close")
+    _props(b, id=id, type="button", aria_label=label, title=label)
+    b.on("click", js_handler=js)
+    return b
+
+
 def link_button(text: str, href: str, *, label: str | None = None, new_tab: bool = False) -> Any:
     """A link that opens another page, drawn as a button. ``label``: the full name when the
     word on it ("Open") is not enough by itself."""
@@ -640,8 +651,31 @@ def link_button(text: str, href: str, *, label: str | None = None, new_tab: bool
     return _props(a, aria_label=label)
 
 
+class AddPanel:
+    """What :func:`add_panel` hands to its form. Calling it draws Cancel; ``close`` folds the
+    panel away; while the pane's bar waits for this form, Cancel is not there (Discard is)."""
+
+    def __init__(self, close: Callable[[], None] | None) -> None:
+        self._close = close
+        self.button: Any = None
+
+    def __call__(self) -> None:
+        if self._close is not None:
+            self.button = button("Cancel", "ghost", on_click=self._close, id=self.cancel_id)
+
+    cancel_id = ""
+
+    def close(self) -> None:
+        if self._close is not None:
+            self._close()
+
+    def waiting(self, on: bool) -> None:
+        if self.button is not None:
+            self.button.set_visibility(not on)
+
+
 @contextmanager
-def add_panel(text: str, *, id: str, focus: str, open: bool) -> Iterator[Any]:
+def add_panel(text: str, *, id: str, focus: str, open: bool) -> Iterator[AddPanel]:
     """A form that is there when you ask for it: a button, and the form in its place once pressed.
     ``open`` shows the form at once (nothing exists yet, so adding is the next step)."""
     closed, panel = actions_box(), ui.element("div").classes("mf-addpanel")
@@ -655,9 +689,10 @@ def add_panel(text: str, *, id: str, focus: str, open: bool) -> Iterator[Any]:
 
     with closed:
         _props(button(text, "secondary", on_click=lambda: show(True), id=f"{id}-open"), data_jump_open=True)
+    ctl = AddPanel(None if open else lambda: show(False))
+    ctl.cancel_id = f"{id}-cancel"
     with panel:
-        yield (lambda: button("Cancel", "ghost", on_click=lambda: show(False), id=f"{id}-cancel")) if not open \
-            else (lambda: None)
+        yield ctl
     closed.set_visibility(not open)
     panel.set_visibility(open)
 
@@ -709,11 +744,58 @@ def actions() -> Iterator[Any]:
 
 # --------------------------------------------------------------------------- forms
 class Form:
-    """The fields of one form card, read together when its primary button is pressed."""
+    """The fields of one form card, read together when it is saved. ``on_change`` hears of every
+    edit; ``initial`` is what each field held when drawn, ``now`` what it holds."""
 
-    def __init__(self, prefix: str) -> None:
+    def __init__(self, prefix: str, *, on_change: Callable[[], None] | None = None) -> None:
         self.prefix = prefix
+        self.on_change = on_change
+        self.initial: dict[str, Any] = {}
+        self.now: dict[str, Any] = {}
         self._fields: dict[str, tuple[str, str]] = {}  # key -> (dom id or radio name, kind)
+
+    def _start(self, key: str, value: Any) -> None:
+        self.initial[key] = self.now[key] = value
+
+    def took(self, key: str, value: Any) -> None:
+        if self.now.get(key) == value:
+            return
+        self.now[key] = value
+        if self.on_change is not None:
+            self.on_change()
+
+    def _watch(self, el: Any, key: str, *, check: bool = False) -> None:
+        js = "(e) => emit({value: e.target.value, checked: e.target.checked})"
+
+        def heard(e: Any) -> None:
+            a = e.args or {}
+            self.took(key, bool(a.get("checked")) if check else str(a.get("value") or ""))
+
+        if not check:
+            el.on("input", heard, throttle=0.15, js_handler=js)
+        el.on("change", heard, js_handler=js)
+
+    def changed(self) -> list[str]:
+        return [k for k in self.initial if self.now[k] != self.initial[k]]
+
+    def set(self, key: str, value: str) -> None:
+        """Put a value into a field from here, as if it was typed."""
+        set_dom(self._fields[key][0], "value", value)
+        self.took(key, value)
+
+    def reset(self) -> None:
+        """Every field back to what it held when drawn."""
+        for key, (cid, kind) in self._fields.items():
+            value = self.initial[key]
+            if kind == "radio":
+                ui.run_javascript(f"document.querySelectorAll('input[name=\"{cid}\"]').forEach("
+                                  f"function(e){{e.checked=e.value==={json.dumps(value)};}})")
+            elif kind == "checks":
+                ui.run_javascript(f"document.querySelectorAll('input[name=\"{cid}\"]').forEach("
+                                  f"function(e){{e.checked={json.dumps(value)}.indexOf(e.value)>=0;}})")
+            else:
+                set_dom(cid, "checked" if kind == "check" else "value", value)
+            self.now[key] = value
 
     def text(self, key: str, label: str, hint: str = "", *, value: str = "", type_: str = "text",
              placeholder: str | None = None, number: bool = False, stored_secret: bool | None = None) -> RowParts:
@@ -722,10 +804,12 @@ class Form:
             ph = placeholder
             if stored_secret is not None:
                 ph = SECRET_STORED if stored_secret else SECRET_EMPTY
-            _field("input", f"{cid}-c", type_=("number" if number else type_), value=None, placeholder=ph,
-                   label=label, autocomplete="new-password" if type_ == "password" else "off",
-                   aria_describedby=f"{cid}-desc" if hint else None)
+            el = _field("input", f"{cid}-c", type_=("number" if number else type_), value=None, placeholder=ph,
+                        label=label, autocomplete="new-password" if type_ == "password" else "off",
+                        aria_describedby=f"{cid}-desc" if hint else None)
             _prefill(f"{cid}-c", value)
+            self._watch(el, key)
+        self._start(key, value or "")
         self._fields[key] = (f"{cid}-c", "text")
         return p
 
@@ -739,6 +823,8 @@ class Form:
                 for k, text in options.items():
                     _tag(text, "option", value=k)
             _prefill(f"{cid}-c", value)
+            self._watch(sel, key)
+            self._start(key, value)
             if on_change is not None:
                 sel.on("change", lambda e: on_change(str(e.args.get("value") or "")),
                        js_handler="(e) => emit({value: e.target.value})")
@@ -748,19 +834,29 @@ class Form:
     def switch(self, key: str, label: str, hint: str, value: bool) -> RowParts:
         cid = f"{self.prefix}-{key}"
         with row(label, hint, id=cid) as p:
-            switch(f"{cid}-c", label=label, value=value, described_by=f"{cid}-desc" if hint else None)
+            el = switch(f"{cid}-c", label=label, value=value, described_by=f"{cid}-desc" if hint else None)
+            self._watch(el, key, check=True)
+        self._start(key, bool(value))
         self._fields[key] = (f"{cid}-c", "check")
         return p
 
     def radios(self, key: str, legend: str, options: list[tuple[str, str, str]], value: str,
                on_change: Callable[[str], None] | None = None) -> Any:
-        grp = choices(f"{self.prefix}-{key}", legend, options, value, on_change)
+        def picked(v: str) -> None:
+            self.took(key, v)
+            if on_change is not None:
+                on_change(v)
+
+        self._start(key, value)
+        grp = choices(f"{self.prefix}-{key}", legend, options, value, picked)
         self._fields[key] = (f"{self.prefix}-{key}", "radio")
         return grp
 
     def checks(self, key: str, legend: str, options: dict[str, str], selected: set[str] | None = None) -> Any:
         """A list of tick boxes; ``values()`` gives the ticked option keys."""
-        grp = checks(f"{self.prefix}-{key}", legend, options, set(selected or ()))
+        self._start(key, [k for k in options if k in (selected or ())])
+        grp = checks(f"{self.prefix}-{key}", legend, options, set(selected or ()),
+                     on_change=lambda ticked: self.took(key, ticked))
         self._fields[key] = (f"{self.prefix}-{key}", "checks")
         return grp
 
@@ -780,23 +876,178 @@ class Form:
         set_dom(self._fields[key][0], "value", "")
 
 
-class SaveGroup:
+# --------------------------------------------------------------------------- the save bar
+class Part:
+    """Something a :class:`SaveBar` saves. ``count()`` is how many changes wait (0: nothing)."""
+
+    save_label = "Save"
+    #: leaving the page with these changes asks first (the browser's own question)
+    asks_on_leave = False
+
+    def count(self) -> int:
+        raise NotImplementedError
+
+    def blocked(self) -> str:
+        """Why Save is off for now, or ""."""
+        return ""
+
+    def message(self) -> str:
+        """The bar's words, when "N changes not saved" is not the right thing to say."""
+        return ""
+
+    async def save(self) -> str | None:
+        """Save; None when done, else the reason (what was typed stays)."""
+        raise NotImplementedError
+
+    def discard(self) -> str | None:
+        """Put the saved values back; a reason when that could not be done."""
+        raise NotImplementedError
+
+    def on_draw(self, waiting: bool) -> None:
+        """The bar shows (or not) because of this part."""
+
+
+class SaveBar:
+    """The one bar of a pane or an editor: there only while something differs from what is saved,
+    at the top of what scrolls, with Discard and Save. The kit's finished markup; the server
+    sets its states (hidden, "N changes not saved", "Saving...", failed with the reason)."""
+
+    def __init__(self, id: str = "mf-savebar", *, discard_label: str = "Discard") -> None:
+        self.parts: dict[str, Part] = {}
+        self._busy = False
+        self._asks = False
+        with ui.element("div").classes("ui-savebar") as self.el:
+            _props(self.el, id=id, role="group", aria_label="Changes that are not saved")
+            self.words = _tag("", "span", "ui-savebar__text", role="status", aria_live="polite")
+            self.discard_button = button(discard_label, "secondary", on_click=self.discard, id=f"{id}-discard")
+            self.discard_button._props["data-ui-discard"] = True
+            self.save_button = button("Save", "primary", on_click=self.save, id=f"{id}-save")
+            self.save_button._props["data-ui-save"] = True
+            self.save_button.mark("save-bar-save")
+        self.el.set_visibility(False)
+        parent = self.el.parent_slot.parent if self.el.parent_slot else None
+        if parent is not None:  # a field the keyboard moves to stops below the bar
+            _props(parent, data_ui_savebar="top")
+
+    def add(self, key: str, part: Part) -> None:
+        self.parts[key] = part
+
+    def _dirty(self) -> list[Part]:
+        return [p for p in self.parts.values() if p.count()]
+
+    def draw(self) -> None:
+        """Show what waits now. Called after every change."""
+        if self.el.is_deleted:
+            return
+        dirty = self._dirty()
+        for part in self.parts.values():
+            part.on_draw(part in dirty)
+        self.el.set_visibility(bool(dirty))
+        asks = any(p.asks_on_leave for p in dirty)
+        if asks != self._asks:
+            self._asks = asks
+            ui.run_javascript(f"(window.mfUnsaved=window.mfUnsaved||{{}})"
+                              f"[{json.dumps(self.el._props['id'])}]={json.dumps(asks)};")
+        if not dirty or self._busy:
+            return
+        _props(self.el, data_state=None)
+        n = sum(p.count() for p in dirty)
+        why = next((p.blocked() for p in dirty if p.blocked()), "")
+        self.words.set_text(why or (dirty[0].message() if len(dirty) == 1 else "")
+                            or f"{n} change{'s' if n != 1 else ''} not saved")
+        labels = {p.save_label for p in dirty}
+        self.save_button.set_text(labels.pop() if len(labels) == 1 else "Save")
+        _props(self.save_button, disabled=bool(why))
+
+    def fail(self, reason: str) -> None:
+        if self.el.is_deleted:
+            return
+        self.el.set_visibility(True)
+        _props(self.el, data_state="error")
+        self.words.set_text(reason)
+
+    def _working(self, on: bool) -> None:
+        self._busy = on
+        _props(self.save_button, aria_busy="true" if on else None, disabled=on)
+        _props(self.discard_button, disabled=on)
+
+    async def save(self, _e: Any = None) -> None:
+        dirty = self._dirty()
+        if self._busy or not dirty:
+            return
+        # a part that reloads the page (an add form) goes last
+        dirty.sort(key=lambda p: p.save_label != "Save")
+        self._working(True)
+        _props(self.el, data_state=None)
+        self.words.set_text("Saving\u2026")
+        reason = None
+        try:
+            await asyncio.sleep(0.05)  # let "Saving..." reach the page
+            for part in dirty:
+                reason = await part.save()
+                if reason:
+                    break
+        except Exception as exc:  # noqa: BLE001 - shown in the bar, the typed text stays
+            log.exception("save failed")
+            reason = f"Not saved: {reason_of(exc)}. What you typed is still here."
+        finally:
+            if not self.el.is_deleted:
+                self._working(False)
+        self.draw()
+        if reason:
+            self.fail(reason)
+
+    def discard(self, _e: Any = None) -> None:
+        reasons = [why for why in [part.discard() for part in self._dirty()] if why]
+        self.draw()
+        if reasons:
+            self.fail(reasons[0])
+
+
+class FormPart(Part):
+    """A form as part of the bar: it waits while a field differs from what it held when drawn."""
+
+    def __init__(self, form: Form, *, on_save: Callable[[], Any], on_discard: Callable[[], None] | None = None,
+                 save_label: str = "Save", on_draw: Callable[[bool], None] | None = None) -> None:
+        self.form, self._save, self._discard, self._draw_hook = form, on_save, on_discard, on_draw
+        self.save_label = save_label
+
+    def count(self) -> int:
+        return len(self.form.changed())
+
+    async def save(self) -> str | None:
+        return await self._save()
+
+    def discard(self) -> None:
+        self.form.reset()
+        if self._discard is not None:
+            self._discard()
+
+    def on_draw(self, waiting: bool) -> None:
+        if self._draw_hook is not None:
+            self._draw_hook(waiting)
+
+
+class SaveGroup(Part):
     """Values that only work together (the address, port and name of one mail server).
 
-    Nothing is stored while you type. A bar appears with the first change (how many are not
-    saved, Discard, Save); Save checks every field first, and a field that is wrong keeps its
-    text with the reason under it. ``Test connection`` tries what is in the fields now.
+    Nothing is stored while you type. The pane's bar appears with the first change; Save checks
+    every field first, and a field that is wrong keeps its text with the reason under it.
+    ``Test connection`` tries what is in the fields now.
     """
 
-    def __init__(self, prefix: str, *, on_save: Callable[[dict[str, Any]], None],
+    asks_on_leave = True
+
+    def __init__(self, prefix: str, *, bar: SaveBar, on_save: Callable[[dict[str, Any]], None],
                  on_test: Callable[[dict[str, Any]], str] | None = None,
                  restart_note: str = "") -> None:
         self.prefix, self.on_save, self.on_test = prefix, on_save, on_test
+        self.bar = bar
+        bar.add(prefix, self)
         self.restart_note = restart_note
         self.stored: dict[str, str | bool] = {}
         self.now: dict[str, str | bool] = {}
         self._fields: dict[str, dict[str, Any]] = {}
-        self.bar: Any = None
 
     # -- fields
     def _add(self, key: str, parts: RowParts, el: Any, stored: str | bool, prop: str,
@@ -851,23 +1102,20 @@ class SaveGroup:
         self._add(key, p, sw, bool(value), "checked", bool)
         return p
 
-    # -- the test button and the bar
+    # -- the test button
     def footer(self) -> None:
-        """Test connection and its result, then the bar. Call once, after the card of fields."""
+        """Test connection and its result. Call once, after the card of fields."""
         if self.on_test is not None:
             with actions():
                 button("Test connection", "secondary", on_click=self._test, id=f"{self.prefix}-test")
                 self.test_res = result(id=f"{self.prefix}-test-result")
         self.note = band("warn", self.restart_note, id=f"{self.prefix}-restart", hidden=True)
-        with ui.element("div").classes("ui-savebar") as self.bar:
-            _props(self.bar, id=f"{self.prefix}-bar", role="group", aria_label="Changes that are not saved")
-            self.bar_text = _tag("", "span", "ui-savebar__text", role="status", aria_live="polite")
-            button("Discard changes", "ghost", on_click=self.discard, id=f"{self.prefix}-discard")
-            button("Save changes", "primary", on_click=self.save, id=f"{self.prefix}-save")
-        self.bar.set_visibility(False)
 
     def dirty(self) -> list[str]:
         return [k for k in self.stored if self.now[k] != self.stored[k]]
+
+    def count(self) -> int:
+        return len(self.dirty())
 
     def changed(self, key: str, value: str | bool) -> None:
         if value == self.now[key]:
@@ -876,15 +1124,7 @@ class SaveGroup:
         self._field_error(key, "")
         if self.on_test is not None:
             say(self.test_res, "")  # the last test was of other values
-        self._draw()
-
-    def _draw(self) -> None:
-        n = len(self.dirty())
-        self.bar.set_visibility(bool(n))
-        _props(self.bar, data_state=None)
-        self.bar_text.set_text(f"{n} change{'s' if n != 1 else ''} not saved")
-        # leaving the page with unsaved changes asks first (the browser's own question)
-        ui.run_javascript(f"(window.mfUnsaved=window.mfUnsaved||{{}})[{json.dumps(self.prefix)}]={json.dumps(bool(n))};")
+        self.bar.draw()
 
     def _field_error(self, key: str, why: str) -> None:
         f = self._fields[key]
@@ -907,41 +1147,33 @@ class SaveGroup:
             return None
         return out
 
-    def _refuse(self, text: str) -> None:
-        self.bar.set_visibility(True)
-        _props(self.bar, data_state="error")
-        self.bar_text.set_text(text)
-
-    def discard(self, _e: Any = None) -> None:
+    def discard(self) -> None:
         for key, f in self._fields.items():
             set_dom(f["cid"], f["prop"], self.stored[key])
             self.now[key] = self.stored[key]
             self._field_error(key, "")
-        self._draw()
 
-    def save(self, _e: Any = None) -> None:
+    async def save(self) -> str | None:
         keys = self.dirty()
         if not keys:
-            return
+            return None
         values = self._checked()
         if values is None:
-            self._refuse("Not saved. Fix the marked field first.")
-            return
+            return "Not saved. Fix the marked field first."
         try:
             self.on_save({k: values[k] for k in keys})
         except Exception as exc:  # noqa: BLE001 - SaveError or not: the reason is shown, nothing is stored
             if not isinstance(exc, SaveError):
                 log.exception("group save failed")
-            self._refuse(f"Not saved: {reason_of(exc)}. What you typed is still here.")
-            return
+            return f"Not saved: {reason_of(exc)}. What you typed is still here."
         self.stored = dict(self.now)
-        self._draw()
         if self.on_test is not None:
             say(self.test_res, "")
         if self.restart_note:
             self.note.set_visibility(True)
         elif self.on_test is not None:
             say(self.test_res, SAVED_WORDS, True, clear_after=3.0)
+        return None
 
     async def _test(self, _e: Any = None) -> None:
         from nicegui import run

@@ -254,7 +254,7 @@ def _server_group(ctx: Ctx, acct: Any, key: str, sites: dict[str, str], default_
         test_imap_login(v["host"], v["port"], v["user"], _saved_password("imap", acct.name), acct.auth_method)
         return f"It works: {v['host']} accepted {v['user']}."
 
-    group = kit.SaveGroup(key, on_save=save, on_test=try_it, restart_note=RESTART_NOTE)
+    group = kit.SaveGroup(key, bar=ctx.bar, on_save=save, on_test=try_it, restart_note=RESTART_NOTE)
     with kit.card():
         group.text("host", "Incoming mail server", "Its address (IMAP), for example imap.example.com.",
                    value=acct.host, check=non_empty)
@@ -278,7 +278,7 @@ def _server_group(ctx: Ctx, acct: Any, key: str, sites: dict[str, str], default_
 
 def _add_form(ctx: Ctx, sites: dict[str, str], default_site: str, *, open: bool = False) -> None:
     settings = ctx.settings
-    form = kit.Form("add")
+    form = kit.Form("add", on_change=ctx.bar.draw)
     result_holder: dict[str, Any] = {}
 
     with kit.section("Add a mailbox" if open else "", "", id="mailboxes-add"):
@@ -305,9 +305,11 @@ def _add_form(ctx: Ctx, sites: dict[str, str], default_site: str, *, open: bool 
             result_holder["res"] = res
             kit.tag("Test it first: nothing is stored until you add it.", "p", "set-note")
             with kit.actions():
-                kit.button("Add mailbox", "primary", on_click=lambda: _add(), id="add-save")
                 kit.button("Test connection", "secondary", on_click=lambda: _test(), id="add-test")
                 cancel()
+    ctx.bar.add("add", kit.FormPart(form, on_save=lambda: _add(), save_label="Add mailbox",
+                                    on_discard=lambda: (kit.say(result_holder["res"], ""), cancel.close()),
+                                    on_draw=cancel.waiting))
 
     def _fields(v: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -346,10 +348,8 @@ def _add_form(ctx: Ctx, sites: dict[str, str], default_site: str, *, open: bool 
             return
         kit.say(res, f"The login for {fields['username']} works.", True)
 
-    async def _add() -> None:
+    async def _add() -> str | None:
         from ....accounts import AccountError, add_account
-
-        res = result_holder["res"]
         v = await form.values()
         secret = str(v.get("secret") or "")
         client = ui.context.client
@@ -363,16 +363,15 @@ def _add_form(ctx: Ctx, sites: dict[str, str], default_site: str, *, open: bool 
                 settings, imap_secret=secret, smtp_host=str(v.get("smtp_host") or "").strip(),
                 smtp_port=smtp_port, **fields))
         except AccountError as e:
-            kit.say(res, str(e), False)
-            return
+            return str(e)
         except Exception as e:  # noqa: BLE001
             log.exception("add mailbox failed")
-            kit.say(res, f"Could not add the mailbox: {kit.reason_of(e)}", False)
-            return
+            return f"Could not add the mailbox: {kit.reason_of(e)}"
         form.clear("secret")
         presend.safe_notify(client, f"Added {account.username}. MailForge starts collecting its "
                                     "mail the next time you open the inbox.", type="positive", timeout=10000)
         presend.safe_ui(client, ui.navigate.reload)
+        return None
 
 
 def _confirm_remove(ctx: Ctx, account: Any) -> None:
@@ -430,7 +429,7 @@ def _smtp(ctx: Ctx) -> None:
             test_smtp_login(v["host"], v["port"], v["user"], _saved_password("smtp", v["user"]), v["starttls"])
             return f"It works: {v['host']} accepted {v['user']}. No mail was sent."
 
-        group = kit.SaveGroup("smtp", on_save=save, on_test=try_it, restart_note=RESTART_NOTE)
+        group = kit.SaveGroup("smtp", bar=ctx.bar, on_save=save, on_test=try_it, restart_note=RESTART_NOTE)
         with kit.card():
             group.text("host", "Outgoing mail server", "Its address (SMTP), for example smtp.example.com.",
                        value=smtp.host, check=non_empty)

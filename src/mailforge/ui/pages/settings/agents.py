@@ -270,7 +270,7 @@ def _agent_row(ctx: Ctx, a: Any) -> None:
 
 def _add_form(ctx: Ctx, *, open: bool = False) -> None:
     boxes = {m: m for m in _mailboxes(ctx)}
-    form = kit.Form("newagent")
+    form = kit.Form("newagent", on_change=ctx.bar.draw)
     with kit.section("Add an agent" if open else "", "", id="agents-add"):
         with kit.add_panel("Add agent", id="newagent", focus="newagent-name-c", open=open) as cancel:
             with kit.card():
@@ -299,33 +299,32 @@ def _add_form(ctx: Ctx, *, open: bool = False) -> None:
                     form.checks("mailboxes", "Mailboxes it may use", boxes, set())
                 else:
                     kit.empty("No mailbox yet", "Add a mailbox first (Settings, Mailboxes).")
-            res = kit.result(id="newagent-result")
             kit.tag("You get its key once, after adding.", "p", "set-note")
             with kit.actions():
-                kit.button("Add agent", "primary", on_click=lambda: _add())
                 cancel()
+    ctx.bar.add("newagent", kit.FormPart(
+        form, on_save=lambda: _add(), save_label="Add agent", on_draw=cancel.waiting,
+        on_discard=lambda: (kit.say(preview, ""), cancel.close())))
 
-    async def _add() -> None:
+    async def _add() -> str | None:
         v = await form.values()
         name = str(v.get("name") or "").strip()
         aid = agent_id_from_name(str(v.get("id") or "") or name)
         preset = str(v.get("preset") or "reader")
         chosen = [m for m in (v.get("mailboxes") or []) if m in boxes]
         if not aid:
-            kit.say(res, "Give the agent a name or a short id.", False)
-            return
+            return "Give the agent a name or a short id."
         try:
             created = create_agent(ctx, aid, name, preset, chosen)
         except astore.AgentError as e:
-            kit.say(res, str(e), False)
-            return
+            return str(e)
         except Exception as e:  # noqa: BLE001
             log.exception("add agent failed")
-            kit.say(res, f"Could not add the agent: {kit.reason_of(e)}", False)
-            return
-        kit.say(res, "", None)
+            return f"Could not add the agent: {kit.reason_of(e)}"
         show_key(created["key"], created["key_id"], created["name"],
                  lambda i=aid: ui.navigate.to(f"/settings/agents/agent/{quote(i)}"))
+        form.reset()  # the agent exists now: nothing waits
+        return None
 
 
 def create_agent(ctx: Ctx, agent_id: str, name: str, preset: str, mailboxes: list[str]) -> dict[str, str]:
@@ -581,31 +580,36 @@ def _preset_section(ctx: Ctx, aid: str) -> None:
     mailboxes = _mailboxes(ctx)
     if not mailboxes:
         return
-    form = kit.Form("preset")
+    form = kit.Form("preset", on_change=ctx.bar.draw)
     with kit.section("Start from a preset", "Fills a mailbox's ticks in one go. It replaces every tick "
                                             "for that mailbox, so check the grid afterwards.",
                      id="agent-preset"):
         if len(mailboxes) > 1:
             with kit.card():
                 form.select("mailbox", "Mailbox", "", {m: m for m in mailboxes}, mailboxes[0])
-        form.radios("preset", "Preset", PRESET_CHOICES[:3], "reader")
+        form.radios("preset", "Preset", PRESET_CHOICES[:3], "")
         res = kit.result(id="preset-result")
-        with kit.actions():
-            kit.button("Apply preset", "secondary", on_click=lambda: _apply())
 
-    async def _apply() -> None:
+    async def _apply() -> str | None:
         v = await form.values()
         mailbox = str(v.get("mailbox") or mailboxes[0])
-        preset = str(v.get("preset") or "reader")
+        preset = str(v.get("preset") or "")
         try:
             astore.apply_preset(ctx.store, aid, mailbox, preset, known_mailboxes=_mailboxes(ctx))
         except (astore.AgentError, ValueError) as e:
-            kit.say(res, str(e), False)
-            return
+            return str(e)
         _audit(ctx, "preset applied", agent=aid, mailbox=mailbox, preset=preset)
         beyond = [c.value for c in PRESETS[preset] if astore.beyond_reading(c.value)]
         kit.say(res, f"Applied {preset} to {mailbox}." + (f" {KEY_WARNING}" if beyond else ""), True)
+        form.reset()
         ui.timer(1.2, ui.navigate.reload, once=True)
+        return None
+
+    class Preset(kit.FormPart):
+        def count(self) -> int:  # which mailbox is only where it goes; a preset is the change
+            return 1 if form.now["preset"] else 0
+
+    ctx.bar.add("preset", Preset(form, on_save=_apply))
 
 
 def _limits(ctx: Ctx, aid: str) -> None:

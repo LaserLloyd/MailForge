@@ -3,6 +3,8 @@ as one group, a deleted note can come back. Run by test_settings_save.py in its 
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from nicegui import events, ui
 from nicegui.testing import user_simulation
@@ -46,6 +48,11 @@ def _type(user, cid: str, value: str) -> None:
     _fire(_ids(user)[cid], "change", {"value": value})
 
 
+async def _press(user, cid: str) -> None:
+    _fire(_ids(user)[cid], "click")
+    await asyncio.sleep(0.3)  # Save says "Saving..." first
+
+
 def _said(user, rid: str) -> tuple[str, str]:
     el = _ids(user)[rid]
     return el._text or "", str(el._props.get("data-state") or "")
@@ -86,21 +93,21 @@ async def test_a_mail_server_saves_as_one_group_or_not_at_all(tmp_path):
     store, root = _page(tmp_path, "mailboxes", settings)
     async with user_simulation(root) as user:
         await user.open("/")
-        bar = _ids(user)["mb-main-box-bar"]
+        bar = _ids(user)["mf-savebar"]
         assert not bar.visible
         _type(user, "mb-main-box-host-c", "new.example")
         _type(user, "mb-main-box-port-c", "70000")
         assert bar.visible and (acct.host, acct.port) == ("imap.example", 993), "typing stores nothing"
-        _fire(_ids(user)["mb-main-box-save"], "click")
+        await _press(user, "mf-savebar-save")
         assert (acct.host, acct.port) == ("imap.example", 993), "one wrong field holds back the whole group"
         assert _said(user, "mb-main-box-port-result")[1] == "error"
         assert bar._props.get("data-state") == "error"
         _type(user, "mb-main-box-port-c", "1993")
-        _fire(_ids(user)["mb-main-box-save"], "click")
+        await _press(user, "mf-savebar-save")
         assert (acct.host, acct.port) == ("new.example", 1993)
         assert not bar.visible and _ids(user)["mb-main-box-restart"].visible
         _type(user, "mb-main-box-host-c", "third.example")
-        _fire(_ids(user)["mb-main-box-discard"], "click")
+        await _press(user, "mf-savebar-discard")
         assert acct.host == "new.example" and not bar.visible
     store.close()
 
@@ -118,9 +125,9 @@ async def test_a_group_the_config_refuses_keeps_the_old_values_and_the_typed_tex
         await user.open("/")
         _type(user, "mb-main-box-host-c", "new.example")
         _type(user, "mb-main-box-user-c", "someone@else.example")
-        _fire(_ids(user)["mb-main-box-save"], "click")
+        await _press(user, "mf-savebar-save")
         assert (acct.host, acct.username) == ("imap.example", "inbox@main.example")
-        bar = _ids(user)["mb-main-box-bar"]
+        bar = _ids(user)["mf-savebar"]
         assert bar.visible and bar._props.get("data-state") == "error"
     store.close()
 
@@ -172,4 +179,24 @@ async def test_facts_are_words_not_controls(tmp_path):
         for e in user.client.elements.values():
             if "mf-facts" in e.classes or "mf-fact" in e.classes:
                 assert not [x for x in e.descendants() if x.tag in {"input", "select", "textarea"}]
+    store.close()
+
+
+async def test_one_bar_saves_every_group_and_says_why_an_add_failed(tmp_path):
+    settings = _settings()
+    acct, smtp = settings.imap_accounts[0], settings.smtp
+    store, root = _page(tmp_path, "mailboxes", settings)
+    async with user_simulation(root) as user:
+        await user.open("/")
+        bar, save = _ids(user)["mf-savebar"], _ids(user)["mf-savebar-save"]
+        assert not bar.visible
+        _type(user, "mb-main-box-host-c", "new.example")
+        _type(user, "smtp-host-c", "out.example")
+        assert bar.visible and any(getattr(c, "_text", "") == "2 changes not saved" for c in bar.default_slot.children)
+        await _press(user, "mf-savebar-save")
+        assert (acct.host, smtp.host) == ("new.example", "out.example") and not bar.visible
+        _type(user, "add-name-c", "two")
+        assert bar.visible and save._text == "Add mailbox" and not _ids(user)["add-cancel"].visible
+        await _press(user, "mf-savebar-discard")
+        assert not bar.visible and len(settings.imap_accounts) == 1
     store.close()
