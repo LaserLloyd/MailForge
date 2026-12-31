@@ -200,3 +200,50 @@ async def test_one_bar_saves_every_group_and_says_why_an_add_failed(tmp_path):
         await _press(user, "mf-savebar-discard")
         assert not bar.visible and len(settings.imap_accounts) == 1
     store.close()
+
+
+async def test_a_hosted_ai_saves_from_the_bar_after_test_and_confirm(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mailforge.ui.pages.settings import ai as ai_pane
+
+    settings = _settings()
+
+    async def passed():
+        return SimpleNamespace(passed=True, plan_limit=False, model="made-up", latency_ms=1)
+
+    real = ai_pane.ch.backend_for
+    stored: list = []
+
+    def backend_for(cand, typed):
+        backend = real(cand, typed)
+        backend.test = passed
+        return backend
+
+    monkeypatch.setattr(ai_pane.ch, "backend_for", backend_for)
+    monkeypatch.setattr(ai_pane, "_store_key", lambda level, value: stored.append(level))
+    monkeypatch.setattr(ai_pane, "_key_stored", lambda ai, level: False)
+    store, root = _page(tmp_path, "ai", settings)
+    async with user_simulation(root) as user:
+        await user.open("/")
+        radio = next(e for e in user.client.elements.values()
+                     if e._props.get("name") == "ai-level-level" and e._props.get("value") == "hosted")
+        _fire(radio, "change")
+        bar, save = _ids(user)["mf-savebar"], _ids(user)["mf-savebar-save"]
+        assert bar.visible and save._props.get("disabled") is True
+
+        async def fields(self):
+            return {"provider": "minimax", "url": "https://api.minimax.io/v1", "model": "made-up", "key": "sk-made-up"}
+
+        monkeypatch.setattr(kit.Form, "values", fields)
+        _fire(_ids(user)["ai-test"], "click")
+        await asyncio.sleep(0.3)
+        assert not save._props.get("disabled")
+        await _press(user, "mf-savebar-save")
+        assert ai_pane.effective_ai(settings).backend != "hosted", "nothing is saved before the confirmation"
+        assert bar.visible
+        user.find(kind=ui.button, content="Send mail text to").click()
+        await asyncio.sleep(0.3)
+        assert ai_pane.effective_ai(settings).backend == "hosted" and stored == ["hosted"]
+        assert not _ids(user)["mf-savebar"].visible
+    store.close()
