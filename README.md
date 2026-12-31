@@ -131,6 +131,7 @@ Published by Laser Lloyd, https://www.laserlloyd.com
 
 ## Recent updates
 
+- **2026-12-31:** The interface kit is on its release 2.6.2: the Enter that ends a Japanese, Chinese or Korean word no longer saves a form, in Safari too.
 - **2026-12-31 (0.18.0):** Several signatures per mailbox: pick one for each mail in the editor, with a default for new mail and another for replies.
 - **2026-12-30 (0.17.0):** A star that your other mail programs show too, an address book, printing, and drafts begun on another device can be finished here.
 - **2026-12-30 (0.16.0):** Drafts and Sent are one press from the inbox, on a phone too, with their own search. Drafts save by themselves, with Cc and Bcc. Sent also shows what you sent from other programs, with its files. An open mail shows its whole conversation. Folders opens every folder on your mail server.
