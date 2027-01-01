@@ -1,7 +1,7 @@
 {
   "name": "CoreForge",
   "version": "3.0.0",
-  "hash": "475ce5b709a8",
+  "hash": "e49f89d083ff",
   "repo": "LaserLloyd/CoreForge",
   "parts": {
     "core": {
@@ -114,6 +114,16 @@
       "needs": [],
       "use": "bars, lines, small trend lines, gauges, rings and maps of heat, from numbers or from a table"
     },
+    "numbers": {
+      "needs": [],
+      "use": "rows of numbers to set: a slider and a field each, back to the default, a mark on what changed, groups that fold, presets"
+    },
+    "trace": {
+      "needs": [
+        "charts"
+      ],
+      "use": "a small graph of values while they change: one to four curves over time, a line for now, a band to reach"
+    },
     "picker": {
       "needs": [
         "layers",
@@ -218,6 +228,12 @@
         "menus"
       ],
       "use": "a frame editor on a picture: panels, crops, regions"
+    },
+    "regions": {
+      "needs": [
+        "viewer"
+      ],
+      "use": "paint the regions of a picture with a brush, and place points and lines on it; each region a small grey picture"
     },
     "stage": {
       "needs": [],
@@ -420,13 +436,13 @@
     }
   },
   "files": {
-    "VERSION": "49835e852de7a145bb0c5e30f782a7c662b3a47bd386412afd1f686932745277",
+    "VERSION": "0c5b92749c33e1adf677ac02869383b94d29c4818882eec315de9d68fe96d657",
     "adapters/quasar.css": "293198ca571fb692496e94decdcd34591191b69cc294e24952ea9477b10c69b1",
     "adapters/quasar.js": "05c464364c2870f2c2938cbac3c7e516fb118148e6a8b9d6a06101983cdb7cde",
     "parts/core.md": "f89ebd6abed87dbcaf639dee6949ba9aadd2719cfc86adfa668328398b02dd18",
-    "parts/index.md": "312d35377d68b199f08c5950e1c4f9fd9d0a9c6fcafb44176bed694e033e72f6",
+    "parts/index.md": "77c7a170eb06abe86500cfecffe06e16dee31837690cf372de3bc155d81e7f1d",
     "themes.json": "1860aefa4433280fa7762e4692484ac8b050ccd14c27b86e735f432f10e33aca",
-    "ui-components.css": "5ee1d7e516f67de21f3e3e84422eacca3c1472416e97301300a727f00f21c625",
+    "ui-components.css": "0dbef52e5f3fea9a5214b0ab7a6ad5e86da63c2a0e2d1d592365e64eca0d7eaa",
     "ui-theme-base.css": "e043f1ee36fd39876da350e0cacf75daeb72c96d48b820b7eb5ff8f3e69a0430",
     "ui-theme.css": "c74ab54033382c697c3406467c9c7e80af97dd6a61d5d217ed7c4c6b005d9d4a",
     "ui-theme.js": "b9121f51190129f5a10f3d8bb4252cc9101aadcb76c91d4f5db29ed629b3129b"

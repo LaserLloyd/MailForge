@@ -1,10 +1,10 @@
 {
   "note": "Written by python -m forgeui refresh. Do not edit.",
   "version": "3.0.0",
-  "commit": "8e36acbde633",
+  "commit": "2c3eb6e0e0d3",
   "kind": "dev",
-  "date": "2027-01-01T07:34:29+09:00",
-  "hash": "475ce5b709a8",
+  "date": "2027-01-01T09:32:53+09:00",
+  "hash": "e49f89d083ff",
   "parts": [
     "core"
   ],
@@ -13,15 +13,15 @@
   ],
   "files": {
     "scripts/themeforge/check.py": "c51e244c62a0f7b58ec377c031316917a00c17de8506c710dc37f71d5a0fb90b",
-    "src/mailforge/ui/static/ui-theme/VERSION": "49835e852de7a145bb0c5e30f782a7c662b3a47bd386412afd1f686932745277",
+    "src/mailforge/ui/static/ui-theme/VERSION": "0c5b92749c33e1adf677ac02869383b94d29c4818882eec315de9d68fe96d657",
     "src/mailforge/ui/static/ui-theme/adapters/quasar.css": "293198ca571fb692496e94decdcd34591191b69cc294e24952ea9477b10c69b1",
     "src/mailforge/ui/static/ui-theme/adapters/quasar.js": "05c464364c2870f2c2938cbac3c7e516fb118148e6a8b9d6a06101983cdb7cde",
     "src/mailforge/ui/static/ui-theme/app.json": "a3220ec9d651daf7b8dac8a786b0a471fbbc0fa9b91d40cf1e40e5ad82fc720b",
-    "src/mailforge/ui/static/ui-theme/files.json": "3e857ee5a352abbfdc178e70af4dd59a065684371fc8d705c9ea82d02516c6eb",
+    "src/mailforge/ui/static/ui-theme/files.json": "5d32cb24d8987be2b79f9ab4025beb5e2fde9140c8221b205b9e1517c9bebd13",
     "src/mailforge/ui/static/ui-theme/parts/core.md": "f89ebd6abed87dbcaf639dee6949ba9aadd2719cfc86adfa668328398b02dd18",
-    "src/mailforge/ui/static/ui-theme/parts/index.md": "312d35377d68b199f08c5950e1c4f9fd9d0a9c6fcafb44176bed694e033e72f6",
+    "src/mailforge/ui/static/ui-theme/parts/index.md": "77c7a170eb06abe86500cfecffe06e16dee31837690cf372de3bc155d81e7f1d",
     "src/mailforge/ui/static/ui-theme/themes.json": "1860aefa4433280fa7762e4692484ac8b050ccd14c27b86e735f432f10e33aca",
-    "src/mailforge/ui/static/ui-theme/ui-components.css": "5ee1d7e516f67de21f3e3e84422eacca3c1472416e97301300a727f00f21c625",
+    "src/mailforge/ui/static/ui-theme/ui-components.css": "0dbef52e5f3fea9a5214b0ab7a6ad5e86da63c2a0e2d1d592365e64eca0d7eaa",
     "src/mailforge/ui/static/ui-theme/ui-theme-base.css": "e043f1ee36fd39876da350e0cacf75daeb72c96d48b820b7eb5ff8f3e69a0430",
     "src/mailforge/ui/static/ui-theme/ui-theme.css": "c74ab54033382c697c3406467c9c7e80af97dd6a61d5d217ed7c4c6b005d9d4a",
     "src/mailforge/ui/static/ui-theme/ui-theme.js": "b9121f51190129f5a10f3d8bb4252cc9101aadcb76c91d4f5db29ed629b3129b"
