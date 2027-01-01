@@ -52,3 +52,12 @@ def build_store(path, mails=MAILS):
         ids[key] = mid
     store.conn.commit()
     return store, ids
+
+
+def build_one_year(path):
+    """:func:`build_store` with every mail on one day of 2026, for the tests of a tax year: counted
+    back from today, the made-up mail falls into two years every January."""
+    store, ids = build_store(path)
+    store.conn.execute("UPDATE messages SET received_at='2026-06-15T12:00:00+00:00'")
+    store.conn.commit()
+    return store, ids, 2026

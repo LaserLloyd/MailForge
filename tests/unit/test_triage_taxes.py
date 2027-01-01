@@ -5,14 +5,11 @@ from __future__ import annotations
 import csv
 import io
 import zipfile
-from datetime import datetime, timezone
 
 from mailforge.triage import taxes as T
 from mailforge.triage.tags import tag_message
 
-from _triage_data import build_store
-
-YEAR = datetime.now(timezone.utc).year
+from _triage_data import build_one_year
 
 
 def test_receipts_and_payments_are_exclusive():
@@ -31,13 +28,13 @@ def test_receipts_and_payments_are_exclusive():
 
 
 def test_year_view_totals_and_csv(tmp_path):
-    store, ids = build_store(tmp_path / "t.db")
+    store, ids, year_of_mail = build_one_year(tmp_path / "t.db")
     store.set_user_tag(ids["newsletter"], "receipt", True)  # no amount: listed, not totalled
     # A formula-looking subject must not run in a spreadsheet.
     store.conn.execute("UPDATE messages SET subject='=HYPERLINK(\"x\")' WHERE id=?",
                        (ids["receipt_coffee"],))
     store.conn.commit()
-    year = T.tax_year(store, YEAR)
+    year = T.tax_year(store, year_of_mail)
     tags = {r.id: r.tag for r in year.rows}
     assert tags[ids["receipt_coffee"]] == "receipt" and tags[ids["invoice"]] == "invoice"
     assert ids["friend"] not in tags and ids["spammy"] not in tags
@@ -53,16 +50,16 @@ def test_year_view_totals_and_csv(tmp_path):
 
 
 def test_zip_export_holds_csv_eml_and_pdfs(tmp_path):
-    store, ids = build_store(tmp_path / "z.db")
+    store, ids, year_of_mail = build_one_year(tmp_path / "z.db")
     pdf = tmp_path / "INV-9.pdf"
     pdf.write_bytes(b"%PDF-1.4 x")
     store.conn.execute("UPDATE attachments SET stored_path=? WHERE message_id=?",
                        (str(pdf), ids["invoice"]))
     store.conn.commit()
-    data = T.to_zip(store, T.tax_year(store, YEAR))
+    data = T.to_zip(store, T.tax_year(store, year_of_mail))
     z = zipfile.ZipFile(io.BytesIO(data))
     names = z.namelist()
-    assert f"mailforge-taxes-{YEAR}.csv" in names and "README.txt" in names
+    assert f"mailforge-taxes-{year_of_mail}.csv" in names and "README.txt" in names
     assert any(n.startswith("messages/") and n.endswith(".eml") for n in names)
     assert any(n.endswith("_INV-9.pdf") for n in names)
     store.close()

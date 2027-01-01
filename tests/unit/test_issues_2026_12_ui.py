@@ -12,7 +12,6 @@ import csv
 import io
 import json
 import re
-from datetime import datetime, timezone
 
 import pytest
 
@@ -27,7 +26,7 @@ from pathlib import Path
 from mailforge.ui import app as ui_app
 from mailforge.ui import markdown as markdown_ui
 
-from _triage_data import build_store
+from _triage_data import build_one_year
 
 # --------------------------------------------------------------------------- 1
 
@@ -79,8 +78,8 @@ def test_text_view_has_no_markdown_link_syntax():
 
 
 def test_taxes_csv_marks_unpaid(tmp_path):
-    store, ids = build_store(tmp_path / "tx.db")
-    year = T.tax_year(store, datetime.now(timezone.utc).year)
+    store, _ids, year_of_mail = build_one_year(tmp_path / "tx.db")
+    year = T.tax_year(store, year_of_mail)
     rows = list(csv.reader(io.StringIO(T.to_csv(year))))
     header = rows[0]
     assert header[: len(T.CSV_HEADER) - 1] == [
