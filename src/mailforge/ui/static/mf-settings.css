@@ -198,8 +198,6 @@
   }
 }
 
-/* On a narrow page Close stands in the room the save bar leaves for it, so it is drawn above the bar. */
-#mf-settings > .ui-settings-page__close { z-index: calc(var(--z-sticky) + 1); }
 /* Close settings: a finger-sized target below a desktop's width and on touch screens. */
 @media (max-width: 1099.98px), (pointer: coarse) {
   #mf-settings > .ui-settings-page__close { width: 44px; height: 44px; }
