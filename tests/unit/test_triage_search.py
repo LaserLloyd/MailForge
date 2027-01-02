@@ -139,3 +139,18 @@ def test_trash_is_left_out_unless_asked_for(mailbox):
     assert _ids(store, "bulbs", place="saved") == []
     assert _ids(store, "bulbs in:trash") == [ids["newsletter"]]
     assert _ids(store, "bulbs", place="trash") == [ids["newsletter"]]
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone of a process cannot be set here")
+def test_after_and_before_are_local_days(mailbox, monkeypatch):
+    store, ids = mailbox
+    store.conn.execute("UPDATE messages SET received_at='2026-03-09T15:30:00+00:00' WHERE id=?",
+                       (ids["receipt_coffee"],))  # 00:30 on 10 March in Tokyo
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    try:
+        assert ids["receipt_coffee"] in _ids(store, "coffee after:2026-03-10 before:2026-03-11")
+        assert ids["receipt_coffee"] not in _ids(store, "coffee before:2026-03-10")
+    finally:
+        monkeypatch.undo()
+        time.tzset()

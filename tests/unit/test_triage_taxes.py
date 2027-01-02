@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import csv
 import io
+import time
 import zipfile
+
+import pytest
 
 from mailforge.triage import taxes as T
 from mailforge.triage.tags import tag_message
@@ -63,3 +66,21 @@ def test_zip_export_holds_csv_eml_and_pdfs(tmp_path):
     assert any(n.startswith("messages/") and n.endswith(".eml") for n in names)
     assert any(n.endswith("_INV-9.pdf") for n in names)
     store.close()
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone of a process cannot be set here")
+def test_the_tax_year_is_cut_at_local_midnight(tmp_path, monkeypatch):
+    store, ids, _year = build_one_year(tmp_path / "y.db")
+    put = "UPDATE messages SET received_at=? WHERE id=?"
+    store.conn.execute(put, ("2026-12-31T14:59:00+00:00", ids["invoice"]))  # 23:59 on the 31st in Tokyo
+    store.conn.execute(put, ("2026-12-31T15:30:00+00:00", ids["receipt_coffee"]))  # 00:30 on 1 January
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    try:
+        assert T.years(store)[:2] == [2027, 2026]
+        assert [(r.id, r.date) for r in T.tax_year(store, 2027).rows] == [(ids["receipt_coffee"], "2027-01-01")]
+        assert ids["invoice"] in {r.id for r in T.tax_year(store, 2026).rows}
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+        store.close()

@@ -70,7 +70,7 @@ class TaxYear:
 
 def years(store: Any) -> list[int]:
     rows = store.conn.execute(
-        "SELECT DISTINCT substr(m.received_at,1,4) AS y FROM messages m JOIN message_tags t "
+        "SELECT DISTINCT strftime('%Y',m.received_at,'localtime') AS y FROM messages m JOIN message_tags t "
         "ON t.message_id=m.id WHERE t.removed=0 AND t.tag IN (" + ",".join("?" * len(TAX_VIEW_TAGS))
         + ") AND m.purged_at IS NULL ORDER BY y DESC",
         TAX_VIEW_TAGS,
@@ -91,7 +91,8 @@ def tax_year(store: Any, year: int, *, tags: tuple[str, ...] = TAX_VIEW_TAGS,
     ``min_confidence`` or more (a tag set by hand always counts). Mail the
     rules call uncertain (a promotion that mentions receipts) stays out.
     Tags an agent added never count, whatever their confidence. ``mailbox``
-    limits the list to one mailbox (an agent's export)."""
+    limits the list to one mailbox (an agent's export). The year is this
+    machine's, as the date in each row is, not UTC's."""
     placeholders = ",".join("?" * len(tags))
     extra = " AND a.name=?" if mailbox else ""
     rows = store.conn.execute(
@@ -103,7 +104,8 @@ def tax_year(store: Any, year: int, *, tags: tuple[str, ...] = TAX_VIEW_TAGS,
         "AND (t.confidence>=? OR t.source IN ('user','sender_rule')) "
         "AND t.source NOT LIKE 'agent:%' "
         "AND m.purged_at IS NULL AND m.trashed=0 AND m.found_in_trash=0 "
-        "AND datetime(m.received_at)>=datetime(?) AND datetime(m.received_at)<datetime(?)"
+        "AND datetime(m.received_at,'localtime')>=datetime(?) "
+        "AND datetime(m.received_at,'localtime')<datetime(?)"
         + extra + " ORDER BY datetime(m.received_at), m.id",
         (*tags, float(min_confidence), f"{int(year):04d}-01-01", f"{int(year) + 1:04d}-01-01",
          *((mailbox,) if mailbox else ())),

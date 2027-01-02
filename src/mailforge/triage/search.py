@@ -238,11 +238,11 @@ def search(
         conds.append("m.starred=1")
     if q.has_pdf:
         conds.append("m.id IN (SELECT message_id FROM attachments WHERE lower(filename) LIKE '%.pdf')")
-    if q.after:
-        conds.append("datetime(m.received_at) >= datetime(?)")
+    if q.after:  # a day is a day of this machine, as the dates on screen are
+        conds.append("datetime(m.received_at,'localtime') >= datetime(?)")
         params.append(q.after)
     if q.before:
-        conds.append("datetime(m.received_at) < datetime(?)")
+        conds.append("datetime(m.received_at,'localtime') < datetime(?)")
         params.append(q.before)
     if q.states:
         conds.append("m.triage_state IN (" + ",".join("?" for _ in q.states) + ")")
