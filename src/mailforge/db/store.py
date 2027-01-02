@@ -2117,7 +2117,7 @@ class Store(
         user taught by marking the message as spam — and ``drafts`` /
         ``classifications`` reference it without a cascade, so a hard DELETE
         would fail outright once a draft existed. What is destroyed is
-        everything that carries content: body, HTML, recipients, links, and the
+        everything that carries content: body, HTML, the AI summary, recipients, links, and the
         attachment rows (their files are removed by the caller, which knows the
         paths from :meth:`attachment_paths`).
         """
@@ -2145,7 +2145,8 @@ class Store(
             )
             cur = self.conn.execute(
                 "UPDATE messages SET purged_at=?,trashed=1,raw_html=NULL,sanitized_text=NULL,"
-                "to_addrs=NULL,cc_addrs=NULL,reply_to_addrs=NULL,has_attachments=0,link_count=0 "
+                "to_addrs=NULL,cc_addrs=NULL,reply_to_addrs=NULL,has_attachments=0,link_count=0,"
+                "summary=NULL "
                 f"WHERE id IN ({placeholders}) AND purged_at IS NULL",
                 (_now(), *ids),
             )
@@ -2218,7 +2219,8 @@ class Store(
 
         Rows already expunged (``server_deleted_at`` set) are omitted so a
         repeated delete is a no-op rather than a second round-trip, and rows
-        with no UID (hand-inserted/demo mail) can never be targeted.
+        with no UID can never be targeted: hand-inserted/demo mail, and mail a server
+        move left without one (a negative number, see ``relocate_message``).
         """
         ids = self._message_ids(message_ids)
         if not ids:
@@ -2228,7 +2230,7 @@ class Store(
             "SELECT m.id AS message_id, m.folder, m.uid, a.name AS account_name, "
             "m.message_id AS header_message_id "
             f"FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id IN ({placeholders}) "
-            "AND m.uid IS NOT NULL AND m.server_deleted_at IS NULL",
+            "AND m.uid>0 AND m.server_deleted_at IS NULL",
             tuple(ids),
         ).fetchall()
 
@@ -2249,7 +2251,7 @@ class Store(
             for r in self.conn.execute(
                 "SELECT id FROM messages WHERE purged_at IS NOT NULL "
                 "AND server_deleted_at IS NULL AND server_delete_error IS NOT NULL "
-                "AND uid IS NOT NULL AND server_delete_error NOT LIKE ? "
+                "AND uid>0 AND server_delete_error NOT LIKE ? "
                 "ORDER BY id LIMIT ?",
                 (self.UID_MISMATCH_ERROR + "%", int(limit)),
             ).fetchall()

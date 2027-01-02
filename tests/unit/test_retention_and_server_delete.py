@@ -367,3 +367,29 @@ def test_pre_existing_trash_gets_its_clock_started_at_upgrade(tmp_path):
     reopened = open_store(path)  # runs _migrate_schema again
     assert reopened.get_message(message_id)["trashed_at"]
     assert reopened.trash_due_ids(retention_days=60) == []
+
+
+def test_purge_takes_the_ai_summary_too(tmp_path):
+    store = _store(tmp_path)
+    mid = _message(store)
+    store.conn.execute("UPDATE messages SET summary='The sender wants the body text' WHERE id=?", (mid,))
+    store.purge_messages([mid])
+    assert store.get_message(mid)["summary"] is None
+
+
+def test_mail_a_move_left_without_a_uid_does_not_stop_a_purge(tmp_path, monkeypatch):
+    """A server that does not report the new UID leaves the row with a negative one."""
+    store = _store(tmp_path)
+    moved, plain = _message(store, uid=1), _message(store, uid=2)
+    store.relocate_message(moved, "Receipts", None)
+    asked = {}
+
+    def _fake(account, targets, *, mode, expected_ids=None):
+        asked.update(targets)
+        return DeleteOutcome(account=account.name, mode=mode, deleted_ids=[plain])
+
+    monkeypatch.setattr(retention, "delete_uids", _fake)
+    report = retention.purge_now(store, _settings(), [moved, plain])
+    assert asked == {"INBOX": [(plain, 2)]} and report.purged == 2
+    store.record_server_delete([moved], error="OSError: connection refused")  # from before this rule
+    assert store.server_retry_ids() == []
