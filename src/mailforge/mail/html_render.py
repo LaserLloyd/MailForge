@@ -74,10 +74,15 @@ _DROP_TAGS = frozenset(
 )
 _HIDDEN_STYLE = re.compile(
     r"(?i)(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all"
-    r"|max-height\s*:\s*0(?:px)?\s*(?:[;!]|$)|font-size\s*:\s*0(?:px)?\s*(?:[;!]|$)"
+    r"|max-height\s*:\s*0(?:px)?\s*(?:[;!]|$)"
     r"|opacity\s*:\s*0(?:\.0+)?\s*(?:[;!]|$)|(?<![-\w])height\s*:\s*0(?:px)?\s*(?:[;!]|$)"
     r"|(?<![-\w])width\s*:\s*0(?:px)?\s*(?:[;!]|$))"
 )
+# Most newsletter and receipt builders put font-size:0 on every wrapper and the real size on the text
+# inside. So a zero size does not hide the element: it hides the text that inherits it.
+_FONT = re.compile(r"(?i)(?<![-\w])font(?:-size)?\s*:([^;]*)")
+_SIZE = re.compile(r"(?i)(?<![\w.#])(\d+(?:\.\d+)?|\.\d+)(px|pt|pc|rem|em|%|mm|cm|in|vw|vh)?(?![\w.])")
+_SIZE_WORD = re.compile(r"(?i)\b(?:small|medium|large)\b")
 _CLICKABLE = ("http://", "https://", "mailto:")
 
 
@@ -158,6 +163,21 @@ def _is_hidden(el) -> bool:
         return True
     style = el.get("style") or ""
     return bool(style and _HIDDEN_STYLE.search(style))
+
+
+def _zero_font(el, inherited: bool) -> bool:
+    """Is this element's own text at size zero? ``inherited``: its parent's is."""
+    fonts = _FONT.findall(el.get("style") or "")
+    if not fonts:
+        return inherited
+    for number, unit in _SIZE.findall(fonts[-1]):
+        if float(number) == 0:
+            return True
+        if unit.lower() in ("em", "%"):  # a share of the parent's size
+            return inherited
+        if unit:
+            return False
+    return inherited and not _SIZE_WORD.search(fonts[-1])
 
 
 def _tag(el) -> str:
@@ -268,16 +288,16 @@ def _link_text(el, href: str, inner: str) -> str:
     return f"[{inner.replace('[', '(').replace(']', ')')}]({href})"
 
 
-def _inline_text(el) -> str:
+def _inline_text(el, zero: bool = False) -> str:
     """Flattened text of an element, links kept as Markdown links."""
     out = _Text()
-    _walk(el, out, inline_only=True)
+    _walk(el, out, inline_only=True, zero=zero)
     return " ".join(out.result().split())
 
 
-def _table_markdown(table) -> str:
+def _table_markdown(table, zero: bool = False) -> str:
     rows = [r for r in _rows(table) if not _is_hidden(r)]
-    grid = [[_inline_text(c).replace("|", "/") for c in _cells(r)] for r in rows]
+    grid = [[_inline_text(c, _zero_font(r, zero)).replace("|", "/") for c in _cells(r)] for r in rows]
     width = max(len(r) for r in grid)
     grid = [r + [""] * (width - len(r)) for r in grid]
     lines = ["| " + " | ".join(grid[0]) + " |", "| " + " | ".join(["---"] * width) + " |"]
@@ -285,61 +305,64 @@ def _table_markdown(table) -> str:
     return "\n".join(lines)
 
 
-def _walk(el, out: _Text, inline_only: bool = False) -> None:
+def _walk(el, out: _Text, inline_only: bool = False, zero: bool = False) -> None:
+    """``zero``: the text around ``el`` is at font size zero, so nobody sees it."""
+    tail = el.tail if not zero else " " if el.tail else ""
     tag = _tag(el)
     if not tag:  # comment / processing instruction
-        if el.tail:
-            out.inline(el.tail)
+        if tail:
+            out.inline(tail)
         return
     if tag in _DROP_TAGS or _is_hidden(el):
-        if el.tail:
-            out.inline(el.tail)
+        if tail:
+            out.inline(tail)
         return
     if tag == "img":
-        if el.tail:
-            out.inline(el.tail)
+        if tail:
+            out.inline(tail)
         return
     if tag == "br":
         out.br() if not inline_only else out.inline(" ")
-        if el.tail:
-            out.inline(el.tail)
+        if tail:
+            out.inline(tail)
         return
+    zero = _zero_font(el, zero)
     if tag == "a":
         href = (el.get("href") or "").strip()
-        out.inline(_link_text(el, href, _inline_text_children(el)))
-        if el.tail:
-            out.inline(el.tail)
+        out.inline(_link_text(el, href, _inline_text_children(el, zero)))
+        if tail:
+            out.inline(tail)
         return
     if tag == "table" and not inline_only and is_data_table(el):
-        out.raw_block(_table_markdown(el))
-        if el.tail:
-            out.inline(el.tail)
+        out.raw_block(_table_markdown(el, zero))
+        if tail:
+            out.inline(tail)
         return
     is_block = tag in _BLOCK_TAGS and not inline_only
     if is_block:
         out.block()
-        if tag == "li":
+        if tag == "li" and not zero:
             out.inline("* ")
         if tag == "hr":
             out.block()
-    if el.text:
+    if el.text and not zero:
         out.inline(el.text)
     for child in el:
-        _walk(child, out, inline_only)
+        _walk(child, out, inline_only, zero)
     if is_block:
         out.block()
     elif inline_only and tag in _BLOCK_TAGS:
         out.inline(" ")
-    if el.tail:
-        out.inline(el.tail)
+    if tail:
+        out.inline(tail)
 
 
-def _inline_text_children(el) -> str:
+def _inline_text_children(el, zero: bool = False) -> str:
     out = _Text()
-    if el.text:
+    if el.text and not zero:
         out.inline(el.text)
     for child in el:
-        _walk(child, out, inline_only=True)
+        _walk(child, out, inline_only=True, zero=zero)
     return out.result()
 
 

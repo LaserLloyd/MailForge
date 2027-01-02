@@ -192,3 +192,25 @@ def test_huge_mail_is_handled_quickly():
 def test_empty_inputs(value):
     assert hr.extract_text(value) == ""
     assert hr.preview(value) == ""
+
+
+def test_a_mail_whose_wrappers_are_at_font_size_zero_keeps_its_text():
+    """What the common newsletter and receipt builders emit: zero on every wrapper, the real size on
+    the text. The mail was stored empty."""
+    text = hr.extract_text(_load("builder_receipt.html"))
+    assert "Thanks for your order at Example Tea." in text
+    assert "| Total | $115.00 |" in text
+    assert "[View the order](https://tea.example/order/7)" in text
+    for unseen in ("Preheader", "hidden line", "this one"):
+        assert unseen not in text
+
+
+@pytest.mark.parametrize(("style", "seen"), [
+    ("font-size:0", False), ("font-size:0px !important", False), ("font:0/0 a", False), ("font-size:0.0em", False),
+    ("color:red", False), ("font-size:1em", False), ("font-size:120%", False), ("font:inherit", False),
+    ("font-size:14px", True), ("font-size:.9rem", True), ("font:bold 12pt/1.4 Arial", True), ("font-size:small", True),
+])
+def test_text_inside_a_zero_size_wrapper_shows_only_at_a_size_of_its_own(style, seen):
+    text = hr.extract_text(f'<div style="font-size:0px">outer<p style="{style}">inner</p>tail</div><p>after</p>')
+    assert ("inner" in text) is seen
+    assert "outer" not in text and "tail" not in text and "after" in text
