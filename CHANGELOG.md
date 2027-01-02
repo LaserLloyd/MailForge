@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. Dates are ISO-8601.
 Published by Laser Lloyd — https://www.laserlloyd.com
 
+## 0.19.1 — 2027-01-02
+
+- Mail from the common newsletter and receipt builders is read in full. It was stored with no text (every wrapper is at font size zero), so search, tags, spam and screening saw only the subject. Mail already stored keeps the text it has.
+- The amount of a receipt is its total, not its subtotal. Lines with both are read right too.
+- Taxes cuts the year, and search cuts `after:` and `before:`, at your local midnight instead of UTC's.
+- Deleting for good removes the AI summary with the text.
+- One mail that a server move left without a number no longer stops every later permanent delete.
+
 ## 0.19.0 — 2027-01-01
 
 - **One save bar.** It shows only while something differs from what is saved, stays at the top of what scrolls, and has Save and Discard. In Settings it saves the mail servers (all of them at once), a new mailbox or agent, a preset and the AI choice; the reason of a failed save is written in it and what you typed stays.
