@@ -137,3 +137,16 @@ def test_marketing_about_payments_is_not_a_payment():
     real = T.tag_message(subject="Your recurring payment of $9.99 was processed",
                          text="Charged $9.99", from_addr="billing@app.example")  # scrub-check: allow
     assert real.hits["payment"].confidence >= T.CONFIDENT
+
+
+@pytest.mark.parametrize(("body", "value"), [
+    ("Subtotal: $100.00\nTax: $15.00\nTotal: $115.00", 115.0),
+    ("Sub-total $100.00\nAmount due $115.00", 115.0),
+    ("Subtotal $120.00 Discount $20.00 Total $100.00", 100.0),
+    ("Subtotal amount: $100.00 Total paid: $115.00", 115.0),
+    ("Subtotal see below. Total $115.00", 115.0),
+    ("小計 1,000円\n消費税 100円\n合計 1,100円", 1100.0),
+    ("Subtotal: $100.00", 100.0),
+])
+def test_the_subtotal_is_not_the_total(body, value):
+    assert T.find_amount(body)[1] == value

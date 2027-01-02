@@ -294,6 +294,8 @@ _AMOUNT = re.compile(
     r"|(?<!\d)(?P<n2>\d{1,3}(?:,\d{3})+|\d+)(?P<d2>\.\d{1,2})?\s?(?P<post>円|JPY|USD|EUR|GBP|AUD|CAD)",
     re.I,
 )
+_SUBTOTAL = re.compile(r"(?i)sub-?\s?total|小計")
+_FINAL_WORDS = _rx(r"total|due|paid|charged|合計|総額")
 _TOTAL_WORDS = _rx(
     r"total|amount|grand\s+total|charged|paid|payment|balance|due|合計|総額|金額|ご請求|お支払い|"
     r"お支払金額|ご利用金額|請求金額|税込"
@@ -327,11 +329,22 @@ def parse_amount(match: re.Match[str]) -> tuple[str, float, str] | None:
     return shown, value, cur
 
 
+def _without_subtotal(line: str) -> str:
+    """The line without "Subtotal" and the amount after it: before tax and shipping it is not the total."""
+    m = _SUBTOTAL.search(line)
+    if not m:
+        return line
+    amount = _AMOUNT.search(line, m.end())
+    if amount and _FINAL_WORDS.search(line, m.end(), amount.start()):
+        amount = None  # that one is the total's
+    return line[:m.start()] + line[amount.end() if amount else m.end():]
+
+
 def find_amount(text: str) -> tuple[str, float, str] | None:
     """The mail's total: an amount on a line with a total/paid/due word, else the
     only distinct amount in the mail. Returns None when it is not clear."""
     lines = [ln for ln in (text or "").split("\n") if ln.strip()][:400]
-    for line in lines:
+    for line in map(_without_subtotal, lines):
         if _TOTAL_WORDS.search(line):
             found = [parse_amount(m) for m in _AMOUNT.finditer(line)]
             found = [f for f in found if f]
